@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gallery · Facet</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:,">
+<style>
+  body { overflow: auto; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 18px; padding: 24px; max-width: 1200px; margin: 0 auto; }
+  figure { margin: 0; text-align: center; }
+  canvas { width: 100%; aspect-ratio: 1; border-radius: 12%; background: #000; display: block; }
+  figcaption { margin-top: 8px; color: var(--muted); font-size: 14px; }
+  .bar { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; padding: 20px 20px 0; }
+  .bar button { border: 1px solid var(--line); background: var(--panel); padding: 6px 12px; border-radius: 999px; cursor: pointer; }
+  h1 { text-align: center; color: var(--accent); font-size: 20px; margin: 24px 0 0; }
+</style>
+</head>
+<body>
+<h1>Persona gallery</h1>
+<div class="bar" id="bar"></div>
+<div class="grid" id="grid"></div>
+<script type="module">
+  import "./keys.js";
+  import { Face, EXPRESSIONS } from "./face.js";
+  import { loadPack, onlyAvailable } from "./store.js";
+  const pack = onlyAvailable(await loadPack());
+  const faces = pack.personas.map((p) => {
+    const fig = document.createElement("figure");
+    const cv = document.createElement("canvas"); cv.width = cv.height = 480;
+    const cap = document.createElement("figcaption"); cap.textContent = p.name;
+    fig.append(cv, cap); document.getElementById("grid").append(fig);
+    const f = new Face(cv); f.setPersona(p, false); f.setState("idle");
+    return f;
+  });
+  let talking = false;
+  const talk = () => {
+    talking = true; faces.forEach((f) => f.setState("speaking"));
+    const t0 = performance.now();
+    const iv = setInterval(() => {
+      const t = (performance.now() - t0) / 1000;
+      faces.forEach((f, i) => { f.audioLevel = Math.max(0, Math.sin(t * 17 + i) * 0.5 + Math.sin(t * 6.3 + i * 2) * 0.35 + 0.25); f.audioBright = 0.5 + Math.sin(t * 3.1 + i) * 0.4; });
+      if (t > 4) { clearInterval(iv); talking = false; faces.forEach((f) => { f.audioLevel = 0; f.setState("idle"); }); }
+    }, 16);
+  };
+  const bar = document.getElementById("bar");
+  for (const name of Object.keys(EXPRESSIONS)) {
+    const b = document.createElement("button"); b.textContent = name;
+    b.onclick = () => faces.forEach((f) => f.setExpression(name)); bar.append(b);
+  }
+  for (const s of ["listening", "thinking", "idle"]) {
+    const b = document.createElement("button"); b.textContent = s;
+    b.onclick = () => faces.forEach((f) => f.setState(s)); bar.append(b);
+  }
+  const t = document.createElement("button"); t.textContent = "talk"; t.onclick = talk; bar.append(t);
+  window.gallery = { faces, talk };
+</script>
+</body>
+</html>

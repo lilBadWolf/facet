@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Build the firmware and publish a merged image + ESP Web Tools manifest into web/firmware/,
+# so web/flash.html can flash it from the browser.
+#
+# Run from an ESP-IDF v5.5+ shell (idf.py on PATH):
+#   ./tools/release_firmware.sh
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+python "$ROOT/tools/build_pack.py"          # firmware embeds web/pack.json
+cd "$ROOT/firmware"
+idf.py set-target esp32s3 >/dev/null 2>&1 || true
+idf.py build
+idf.py merge-bin -o facet-merged.bin   # bootloader + partitions + app at offset 0
+VERSION="$(git -C "$ROOT" describe --tags --always --dirty 2>/dev/null || echo dev)"
+mkdir -p "$ROOT/web/firmware"
+cp build/facet-merged.bin "$ROOT/web/firmware/facet.bin"
+cat > "$ROOT/web/firmware/manifest.json" <<EOF
+{
+  "name": "Facet",
+  "version": "$VERSION",
+  "new_install_prompt_erase": true,
+  "builds": [
+    { "chipFamily": "ESP32-S3", "parts": [ { "path": "facet.bin", "offset": 0 } ] }
+  ]
+}
+EOF
+echo "Published web/firmware/facet.bin ($VERSION)"

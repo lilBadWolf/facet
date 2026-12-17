@@ -1,0 +1,11 @@
+dependencies:
+  idf: ">=5.5"
+  # Waveshare's official board support package: CO5300 QSPI display, CST9220 touch,
+  # ES8311/ES7210 audio codecs, AXP2101 PMU. Same version their examples use.
+  waveshare/esp32_s3_touch_amoled_2_16: "^2.0.1"
+  lvgl/lvgl:
+    version: ">=9.6,<10"   # per-flag setters (lv_obj_set_hidden…) arrived in 9.6
+    public: true
+  espressif/mdns: "^1.4"           # resolve .local names
+  joltwallet/littlefs: "^1.14"    # /storage: the pack, voice clips and face sprites sent from Studio
+  espressif/qoi: "*"               # face sprites (fast to decode; the BSP already pulls it in)

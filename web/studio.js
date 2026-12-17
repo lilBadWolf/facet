@@ -1,0 +1,473 @@
+// Persona Studio: create and edit personas with a live, talking preview.
+
+import "./keys.js";   // first: moves saved data from older key names
+import { Face, EXPRESSIONS, RIGS } from "./face.js";
+import { screenLook } from "./puppet.js";
+import { Brain } from "./brain.js";
+import { AudioIO } from "./audio.js";
+import { loadPack, upsertCustom, deleteCustom, slugify, download, loadSettings } from "./store.js";
+import { sharedServers } from "./share.js";
+import { TTS_LABEL, modelFor, loadRefClip, wavBlob } from "./voices.js";
+import { hostOf, deviceSettings } from "./servers.js";
+import { deviceAddress, setDeviceAddress, sendToDevice } from "./device.js";
+
+const $ = (id) => document.getElementById(id);
+let pack = await loadPack();
+const settings = loadSettings(pack);                         // the same settings as the face page
+const shared = await sharedServers();                       // opened via the desktop app's "Share on network"
+if (shared) Object.assign(settings, shared, { routes: {} });
+
+const face = new Face($("preview"));
+const audio = new AudioIO();
+const brain = new Brain(pack, settings);
+let draft = null;           // persona being edited
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+let placing = null;         // which anchor the next preview click sets
+
+const BLANK = {
+  id: "", name: "", aliases: [], voice: "am_michael", speed: 1, greeting: "", idle_lines: [], system_prompt: "",
+  face: { rig: "facet", rest: "neutral", palette: { primary: "#7FE7FF", accent: "#FFFFFF", glow: "#1C8FB0", bg: "#000000" }, scanlines: 0.12 },
+};
+
+// ---- voices -------------------------------------------------------------------
+// Every persona speaks with Qwen3-TTS, cloned from its own reference clip.
+let models = null;          // speech model ids on all the servers, null if none could be reached
+async function loadVoices() {
+  if (!brain.servers.checked) await brain.servers.refresh();
+  models = brain.servers.anyOk ? brain.ttsModels : null;
+  if (draft) edit(draft, true);
+}
+
+// ---- list ---------------------------------------------------------------------
+// The sidebar list on wide windows, a grouped picker in the top bar otherwise.
+const kindOf = (p) => (p.custom ? (pack.builtinIds.has(p.id) ? "edited" : "custom") : "built-in");
+function renderList() {
+  $("list").replaceChildren(...pack.personas.map((p) => {
+    const b = document.createElement("button");
+    b.innerHTML = `<span></span><small>${p.available === false ? `hidden · ${kindOf(p)}` : kindOf(p)}</small>`;
+    b.classList.toggle("hidden-persona", p.available === false);
+    b.firstChild.textContent = p.name;
+    b.setAttribute("aria-current", String(draft?.id === p.id));
+    b.onclick = () => open(p.id);
+    return b;
+  }));
+  const group = (label, list) => {
+    const g = document.createElement("optgroup");
+    g.label = label;
+    g.append(...list.map((p) => new Option(
+      p.name + (kindOf(p) === "edited" ? " · edited" : "") + (p.available === false ? " · hidden" : ""), p.id)));
+    return g;
+  };
+  const builtins = pack.personas.filter((p) => pack.builtinIds.has(p.id));
+  const mine = pack.personas.filter((p) => !pack.builtinIds.has(p.id));
+  const isNew = draft && !pack.personas.some((p) => p.id === draft.id);
+  $("pick").replaceChildren(...(isNew ? [new Option(draft.name || "New persona", "")] : []),
+    group("Built-in", builtins), ...(mine.length ? [group("Yours", mine)] : []));
+  $("pick").value = isNew ? "" : draft?.id ?? "";
+}
+
+// Unsaved edits: marked on the Save button, and confirmed before they'd be thrown away.
+let dirty = false;
+function setDirty(on) { dirty = on; document.body.classList.toggle("dirty", on); }
+function discardOk() { return !dirty || confirm(`Discard your unsaved changes to ${draft?.name || "this persona"}?`); }
+function open(id) {
+  if (id === draft?.id) return;
+  if (!discardOk()) return renderList();          // puts the picker back
+  edit(structuredClone(pack.personas.find((p) => p.id === id)));
+}
+$("pick").onchange = (e) => open(e.target.value);
+addEventListener("beforeunload", (e) => { if (dirty) e.preventDefault(); });
+
+// ---- form <-> draft -------------------------------------------------------------
+function edit(p, keepDirty = false) {
+  loading = true;
+  draft = p;
+  draft.face ||= structuredClone(BLANK.face);
+  draft.face.palette ||= structuredClone(BLANK.face.palette);
+  const f = draft.face, pal = f.palette;
+  $("name").value = p.name;
+  $("aliases").value = (p.aliases || []).join(", ");
+  $("greeting").value = p.greeting || "";
+  $("idle-lines").value = (p.idle_lines || []).join("\n");
+  $("available").checked = p.available !== false;
+  $("prompt").value = p.system_prompt || "";
+  $("speed").value = p.speed ?? 1;
+  $("ref-text").value = p.qwen?.ref_text || "";
+  $("ref-file").value = "";
+  $("rig").value = f.rig in RIGS ? f.rig : "facet";   // an old built-in cartoon: Facet's face
+  $("rest").value = f.rest || "neutral";
+  $("crt").checked = !!f.crt;
+  for (const k of ["primary", "accent", "glow", "bg"]) $("c-" + k).value = pal[k] || BLANK.face.palette[k];
+  $("scan").value = f.scanlines ?? 0.3;
+  $("beauty").checked = !!f.rig_overrides?.beauty_mark;
+  $("screen-look").value = screenLook(f);
+  $("bright").value = f.brightness ?? 1;
+  $("eyeW").value = f.anchors?.eyeW ?? 40;
+  $("mouthW").value = f.anchors?.mouthW ?? 70;
+  // Built-ins can't be deleted, only restored to the shipped version once edited.
+  const builtin = pack.builtinIds.has(p.id);
+  $("delete").textContent = builtin ? "Restore default" : "Delete";
+  $("delete").classList.toggle("danger", !builtin);
+  $("delete").disabled = !p.custom;
+  $("delete").title = builtin ? (p.custom ? "Undo your edits and go back to the built-in version" : "Not edited: already the default") : "";
+  sync(false);
+  loading = false;
+  setDirty(keepDirty && dirty);
+  renderList();
+  if (!keepDirty) msg("");
+}
+
+let loading = false;
+// Pull the form into the draft without counting it as an edit (Hear, Try, Save, Export).
+function readForm() { const was = loading; loading = true; sync(false); loading = was; }
+function sync(animate = false) {
+  if (!draft) return;
+  if (!loading) setDirty(true);
+  draft.name = $("name").value.trim();
+  draft.aliases = $("aliases").value.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+  draft.greeting = $("greeting").value.trim();
+  draft.idle_lines = $("idle-lines").value.split("\n").map((s) => s.trim()).filter(Boolean);
+  if ($("available").checked) delete draft.available; else draft.available = false;
+  draft.system_prompt = $("prompt").value;
+  draft.speed = Number($("speed").value);
+  $("speed-v").textContent = `${draft.speed.toFixed(2)}×`;
+  syncVoice();
+  const f = draft.face;
+  f.rig = $("rig").value;
+  f.rest = $("rest").value;
+  delete f.character;                               // the old built-in cartoons
+  f.crt = $("crt").checked;
+  for (const k of ["primary", "accent", "glow", "bg"]) f.palette[k] = $("c-" + k).value;
+  f.scanlines = Number($("scan").value);
+  f.rig_overrides = { ...(f.rig_overrides || {}), beauty_mark: $("beauty").checked };
+  f.screen = $("screen-look").value;
+  delete f.tint;                                   // older personas: tint: true = phosphor
+  f.brightness = Number($("bright").value);
+  f.anchors = { ...(f.anchors || {}), eyeW: Number($("eyeW").value), mouthW: Number($("mouthW").value) };
+  $("image-tools").hidden = f.rig !== "image";
+  document.documentElement.style.setProperty("--accent", f.palette.primary);
+  face.setPersona(draft, animate);
+}
+
+for (const id of ["name", "aliases", "greeting", "idle-lines", "prompt", "speed", "scan", "beauty", "screen-look", "bright", "eyeW", "mouthW",
+  "c-primary", "c-accent", "c-glow", "c-bg"]) $(id).addEventListener("input", () => sync(false));
+$("rig").addEventListener("change", () => sync(true));
+$("rest").replaceChildren(...Object.keys(EXPRESSIONS).map((n) => new Option(n, n)));
+for (const id of ["rest", "crt", "available", "ref-text"]) $(id).addEventListener("input", () => sync(false));
+
+// ---- the cloned voice ----------------------------------------------------------
+function syncVoice() {
+  const q = draft.qwen;
+  if (q) q.ref_text = $("ref-text").value.trim();
+  const model = modelFor(models);
+  $("ref-play").disabled = $("ref-clear").disabled = !q?.ref_audio;
+  $("ref-info").textContent = q?.ref_audio ? `${q.ref_name || "Clip"} · ${(q.ref_seconds || 0).toFixed(1)} s`
+    : "No clip: Qwen3-TTS speaks in its plain default voice.";
+  const note = $("voice-note");
+  note.classList.toggle("warn", !!models && !model);
+  note.textContent = !models ? "Couldn't reach the model server to check its speech models."
+    : !model ? `${TTS_LABEL} (a Base model) isn't on any model server: personas can't talk until it's loaded on one.`
+    : `Speaking with ${model}` + (brain.servers.list.length > 1 && !shared ? `, on ${hostOf(brain.servers.serverFor(model, "tts")?.url || "")}.` : ".");
+}
+
+$("ref-file").onchange = async (e) => {
+  const file = e.target.files[0];
+  if (!file || !draft) return;
+  try {
+    const clip = await loadRefClip(file);
+    draft.qwen = { ...(draft.qwen || {}), ref_audio: clip.wav, ref_seconds: clip.seconds, ref_name: file.name };
+    sync(false);
+    msg(clip.trimmed ? "Clip trimmed to 15 s. Shorter clips (5–11 s) usually clone better." :
+      clip.seconds < 4 ? "That clip is short: 5–11 s of speech clones much better." : "Clip loaded. Finding its words…");
+    const words = await brain.transcribe(wavBlob(clip.wav)).catch(() => "");
+    if (words) {
+      $("ref-text").value = words;
+      sync(false);
+      if (!clip.trimmed && clip.seconds >= 4) msg("Clip loaded. Check the words match it exactly, then ▶ Hear the greeting.");
+    } else if (!clip.trimmed && clip.seconds >= 4) msg("Clip loaded. Type its exact words below (no speech-to-text model found).");
+  } catch (err) { msg(`Couldn't read that audio file: ${err.message}`, true); }
+};
+let refAudio = null;
+$("ref-play").onclick = () => {
+  if (!draft?.qwen?.ref_audio) return;
+  refAudio?.pause();
+  refAudio = new Audio(URL.createObjectURL(wavBlob(draft.qwen.ref_audio)));
+  refAudio.onended = () => URL.revokeObjectURL(refAudio.src);
+  refAudio.play();
+};
+$("ref-clear").onclick = () => {
+  if (!draft?.qwen) return;
+  delete draft.qwen;
+  $("ref-text").value = "";
+  sync(false);
+  msg("Clip removed. Save to keep the change.");
+};
+
+// ---- picture upload + anchors ----------------------------------------------------
+$("image").onchange = async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const img = await createImageBitmap(file);
+  const cv = document.createElement("canvas");
+  cv.width = cv.height = 480;
+  const s = Math.max(480 / img.width, 480 / img.height);
+  cv.getContext("2d").drawImage(img, (480 - img.width * s) / 2, (480 - img.height * s) / 2, img.width * s, img.height * s);
+  draft.face.image = cv.toDataURL("image/jpeg", 0.85);      // ~50-90 KB: fits localStorage and flash
+  draft.face.anchors ||= {};
+  if (!draft.face.anchors.eyeL) Object.assign(draft.face.anchors, { eyeL: [195, 210], eyeR: [285, 210], mouth: [240, 330] });
+  sync(false);
+  setPlacing("eyeL");
+  msg("Picture loaded. Click the left eye on the preview, then the right eye, then the middle of the mouth.");
+};
+const PLACE_HINT = {
+  eyeL: "Click the center of the left eye (as you look at the picture).",
+  eyeR: "Now click the center of the right eye.",
+  mouth: "Now click the middle of the mouth, where the lips meet.",
+};
+function setPlacing(name) {
+  placing = name;
+  document.querySelectorAll("[data-anchor]").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.anchor === placing)));
+  $("preview").classList.toggle("placing", !!placing);
+  $("place-hint").textContent = PLACE_HINT[placing] ||
+    "Mark the features: pick one, then click on the preview. Marking both eyes sizes the eyes and mouth for you; fine-tune with the sliders.";
+}
+document.querySelectorAll("[data-anchor]").forEach((b) =>
+  b.addEventListener("click", () => setPlacing(placing === b.dataset.anchor ? null : b.dataset.anchor)));
+$("preview").addEventListener("click", (e) => {
+  if (!placing || !draft) return;
+  const r = $("preview").getBoundingClientRect();
+  const an = draft.face.anchors;
+  an[placing] = [Math.round((e.clientX - r.left) / r.width * 480), Math.round((e.clientY - r.top) / r.height * 480)];
+  if (placing !== "mouth" && an.eyeL && an.eyeR) {
+    // Faces are proportioned alike: size the eyes and mouth from the distance between the eyes.
+    const d = Math.hypot(an.eyeR[0] - an.eyeL[0], an.eyeR[1] - an.eyeL[1]);
+    $("eyeW").value = Math.round(clamp(d * 0.45, 12, 120));
+    $("mouthW").value = Math.round(clamp(d * 0.95, 20, 200));
+    sync(false);
+  }
+  const order = ["eyeL", "eyeR", "mouth"];
+  setPlacing(order[order.indexOf(placing) + 1] || null);   // walk left eye -> right eye -> mouth
+  face.setPersona(draft, false);
+});
+
+// ---- preview controls --------------------------------------------------------------
+$("exprs").replaceChildren(...Object.keys(EXPRESSIONS).map((n) => {
+  const b = document.createElement("button");
+  b.className = "btn"; b.textContent = n;
+  b.onclick = () => face.setExpression(n);
+  return b;
+}));
+let fake = null;
+function fakeTalk(seconds = 3) {
+  clearInterval(fake);
+  face.setState("speaking");
+  const t0 = performance.now();
+  fake = setInterval(() => {
+    const t = (performance.now() - t0) / 1000;
+    if (t > seconds) { clearInterval(fake); fake = null; face.setState("idle"); return; }
+    face.audioLevel = Math.max(0, Math.sin(t * 17) * 0.5 + Math.sin(t * 6.3) * 0.35 + 0.25);
+    face.audioBright = 0.5 + Math.sin(t * 3.1) * 0.4;
+  }, 16);
+}
+$("st-listen").onclick = () => face.setState("listening");
+$("st-think").onclick = () => face.setState("thinking");
+$("st-talk").onclick = () => fakeTalk();
+$("st-idle").onclick = () => face.setState("idle");
+
+// Real audio preview through omlx, with lip-sync.
+(function tick() {
+  if (!fake) { audio.sample(); face.audioLevel = audio.playing ? audio.level : 0; face.audioBright = audio.bright; }
+  if (!fake && face.state === "speaking" && !audio.playing) face.setState("idle");
+  requestAnimationFrame(tick);
+})();
+brain.addEventListener("audio", (e) => audio.play(e.detail, pack.settings.tts.sample_rate));
+brain.addEventListener("state", (e) => face.setState(e.detail));
+brain.addEventListener("face", (e) => face.setExpression(e.detail));
+brain.addEventListener("error", (e) => msg(e.detail, true));
+brain.addEventListener("say", (e) => msg(`“${e.detail}”`));
+
+function useDraft() {
+  readForm();
+  const p = { ...draft, id: draft.id || slugify(draft.name || "draft") };
+  brain.personas = [p];
+  brain.persona = p;
+}
+$("hear").onclick = async () => {
+  if (!draft?.greeting) return msg("Write a greeting first.");
+  await audio.start(); audio.stopPlayback(); brain.abort(); useDraft();
+  brain.play([brain.segment({ text: draft.greeting, expr: "happy" }, (brain.abortCtl = new AbortController())), null], brain.abortCtl)
+    .catch((e) => msg(e.message, true));
+};
+$("try").onsubmit = async (e) => {
+  e.preventDefault();
+  const text = $("try-text").value.trim();
+  if (!text || !draft) return;
+  $("try-text").value = "";
+  await audio.start(); audio.stopPlayback(); useDraft();
+  brain.histories = {};
+  brain.textTurn(text);
+};
+
+// ---- save / delete / import / export -------------------------------------------------
+function msg(text, err = false) { $("msg").textContent = text; $("msg").style.color = err ? "#ff8a80" : ""; }
+function validate() {
+  if (!draft.name) return "Give the persona a name.";
+  if (!draft.system_prompt.trim()) return "Describe their personality.";
+  if (draft.face.rig === "image" && !draft.face.image) return "Upload a picture, or pick another face style.";
+  if (draft.qwen?.ref_audio && !draft.qwen.ref_text) return "Type the exact words spoken in the Qwen3-TTS reference clip.";
+  return null;
+}
+$("save").onclick = async () => {
+  readForm();
+  const err = validate();
+  if (err) return msg(err, true);
+  draft.id ||= slugify(draft.name);
+  if (!draft.custom && !pack.builtinIds.has(draft.id) && pack.personas.some((p) => p.id === draft.id)) draft.id += "-" + Date.now().toString(36).slice(-4);
+  try { upsertCustom(draft); } catch (e) { return msg(`Couldn't save (storage full?): ${e.message}`, true); }
+  pack = await loadPack();
+  edit(structuredClone(pack.personas.find((p) => p.id === draft.id)));
+  msg("Saved. It's now in the persona list on the face page.");
+};
+$("delete").onclick = async () => {
+  if (!draft?.custom) return;
+  const id = draft.id, builtin = pack.builtinIds.has(id);
+  const ask = builtin
+    ? `Restore ${draft.name} to the default? Your edits to this persona (name, voice, prompt, face, picture) will be lost.`
+    : `Delete ${draft.name}?`;
+  if (!confirm(ask)) return;
+  deleteCustom(id);
+  pack = await loadPack();
+  edit(structuredClone(pack.personas.find((p) => p.id === id) || pack.personas[0]));
+  msg(builtin ? `Restored ${pack.personas.find((p) => p.id === id)?.name || "it"} to the default.` : "Deleted.");
+};
+$("new").onclick = () => { if (discardOk()) edit(structuredClone(BLANK)); };
+// One persona, everything included: prompt, voices (and the cloning clip), face, picture.
+async function saveExport(name, data, what) {
+  try {
+    const where = await download(name, data);
+    if (where) msg(typeof where === "string" ? `Exported ${what} to ${where}` : `Exported ${what}.`);
+  } catch (e) { msg(`Export failed: ${e.message || e}`, true); }
+}
+$("export-one").onclick = () => {
+  readForm();
+  const { custom, ...p } = draft;
+  const parts = [p.face?.image && "picture", p.qwen?.ref_audio && "voice clip"].filter(Boolean);
+  const what = (p.name || "the persona") + (parts.length ? ` (${parts.join(" and ")} included)` : "");
+  saveExport(`${p.id || slugify(p.name || "persona")}.persona.json`, p, what);
+};
+$("export-all").onclick = () => {
+  const { builtinIds, ...rest } = pack;
+  // Voice clips stay in: the device clones each persona's voice from them, as this app does.
+  const slim = ({ custom, ...p }) => p;
+  // The device gets this app's model picks and servers (a shared page's relays mean nothing to it).
+  const s = shared ? rest.settings : deviceSettings(rest.settings, settings, brain.servers);
+  saveExport("pack.json", { ...rest, settings: s, personas: pack.personas.map(slim) }, "the pack");
+};
+$("import").onclick = () => { if (discardOk()) $("import-file").click(); };
+$("import-file").onchange = async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    const list = Array.isArray(data.personas) ? data.personas : [data];
+    for (const p of list) {
+      if (!p.name || !p.system_prompt) throw new Error("not a persona file");
+      p.id ||= slugify(p.name);
+      if (!(p.face?.rig in RIGS)) p.face = { ...structuredClone(BLANK.face), ...(p.face || {}), rig: "facet" };
+      upsertCustom(p);
+    }
+    pack = await loadPack();
+    edit(structuredClone(pack.personas.find((p) => p.id === (list[0].id))));
+    msg(`Imported ${list.length} persona${list.length > 1 ? "s" : ""}.`);
+  } catch (err) { msg(`Import failed: ${err.message}`, true); }
+  e.target.value = "";
+};
+
+// Identity / Voice / Face: folded sections stay folded next time.
+const FOLDS = "facet.studio-folds";
+const folded = new Set(JSON.parse(localStorage.getItem(FOLDS) || "[]"));
+for (const d of document.querySelectorAll("details.fold")) {
+  d.open = !folded.has(d.id);
+  d.addEventListener("toggle", () => {
+    if (d.open) folded.delete(d.id); else folded.add(d.id);
+    localStorage.setItem(FOLDS, JSON.stringify([...folded]));
+  });
+}
+
+await loadVoices();
+// Open on the persona the face page is showing (its link passes ?persona=; else the last one used).
+const startId = new URLSearchParams(location.search).get("persona") || localStorage.getItem("facet.persona");
+edit(structuredClone(pack.personas.find((p) => p.id === startId) || pack.personas[0]));
+
+// ---- send to device ---------------------------------------------------------------
+$("dev-addr").value = deviceAddress();
+$("dev-addr").addEventListener("change", () => setDeviceAddress($("dev-addr").value));
+// The desktop app can look for Facets on the network; a browser page can't, so it asks for the address.
+const canFind = !!window.__TAURI__?.core?.invoke && !shared;
+$("dev-scan").hidden = !canFind;
+let finding = null;
+async function findDevices() {
+  if (finding) return finding;
+  const list = $("dev-found"), msg = $("dev-msg");
+  const say = (text, err = false) => { msg.textContent = text; msg.classList.toggle("err", err); };
+  $("dev-scan").disabled = true;
+  say("Looking for your Facet on the Wi-Fi…");
+  finding = window.__TAURI__.core.invoke("scan_devices").then((found) => {
+    list.replaceChildren();
+    if (!found.length) {
+      say("No Facet answered. Check it shows its face (not \"no Wi-Fi\") and is on the same network, or type its address.", true);
+      return;
+    }
+    const pick = (addr) => {
+      $("dev-addr").value = addr; setDeviceAddress(addr);
+      for (const b of list.children) b.classList.toggle("on", b.dataset.addr === addr);
+    };
+    for (const d of found) {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "btn"; b.dataset.addr = d.address;
+      const n = d.info?.personas?.length || 0;
+      b.append(`Facet at ${d.address}`);
+      const small = document.createElement("small");
+      small.textContent = `${n} persona${n === 1 ? "" : "s"}${d.info?.sent_pack ? "" : ", built-in pack"}`;
+      b.append(small);
+      b.onclick = () => pick(d.address);
+      list.append(b);
+    }
+    const known = found.find((d) => d.address === $("dev-addr").value.trim());
+    pick((known || found[0]).address);
+    say(found.length === 1 ? "Found your Facet." : `Found ${found.length} Facets: pick one.`);
+  }).catch((e) => say(`Couldn't look for devices: ${e.message || e}`, true))
+    .finally(() => { finding = null; $("dev-scan").disabled = false; });
+  return finding;
+}
+$("dev-scan").onclick = findDevices;
+$("dev-open").onclick = () => {
+  $("dev-dialog").showModal();
+  if (canFind) findDevices();
+  else if (!$("dev-addr").value) $("dev-addr").focus();
+};
+$("dev-close").onclick = () => $("dev-dialog").close();
+$("dev-addr").addEventListener("keydown", (e) => { if (e.key === "Enter") $("dev-send").click(); });
+$("dev-send").onclick = async () => {
+  const addr = $("dev-addr").value.trim(), out = $("dev-msg"), bar = $("dev-prog");
+  const say = (text, err = false) => { out.textContent = text; out.classList.toggle("err", err); };
+  if (finding) { say("Still looking for your Facet…"); return; }
+  if (!addr) { say(canFind ? "No Facet picked: press Find, or type its address." : "Type the device's address first: its IP, shown in your router or the device's log.", true); $("dev-addr").focus(); return; }
+  if (dirty) { say(`Save ${draft?.name || "this persona"} first, so the device gets your changes.`, true); return; }
+  setDeviceAddress(addr);
+  $("dev-send").disabled = $("dev-close").disabled = true;
+  bar.hidden = false; bar.value = 0;
+  try {
+    if (!brain.servers.checked) await brain.servers.refresh();
+    const { builtinIds, ...rest } = pack;
+    // The device gets this app's model picks and servers (a shared page's relays mean nothing to it).
+    const s = shared ? rest.settings : deviceSettings(rest.settings, settings, brain.servers);
+    const bytes = await sendToDevice(addr, pack, s, (text, f) => { say(text); bar.value = f; });
+    say(`Sent ${(bytes / 1e6).toFixed(1)} MB. The device restarts with them in a few seconds.`);
+  } catch (e) {
+    say(`Couldn't send: ${e.message || e}`, true);
+  } finally {
+    $("dev-send").disabled = $("dev-close").disabled = false;
+    setTimeout(() => { bar.hidden = true; }, 1500);
+  }
+};

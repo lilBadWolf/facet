@@ -1,0 +1,31 @@
+menu "Facet"
+    config FACET_WIFI_SSID
+        string "Wi-Fi SSID"
+        default ""
+        help
+            Used on first boot. Later builds will provision Wi-Fi over USB (Improv) from the web flasher.
+            Keep it out of git: put it in firmware/sdkconfig.local (ignored), which the build reads
+            after sdkconfig.defaults.
+    config FACET_WIFI_PASSWORD
+        string "Wi-Fi password"
+        default ""
+    config FACET_OMLX_URL
+        string "Model server base URL (OpenAI-compatible, e.g. omlx)"
+        default ""
+        help
+            Only used when the persona pack names no server. Normally the pack does: Studio's
+            "Send to device" sends the app's servers, and the built-in pack has the ones in
+            personas/_settings.yaml (or your personas/_settings.local.yaml).
+    config FACET_VOLUME
+        int "Speaker volume (0-100)"
+        default 100
+        help
+            The codec's output level: 100 is its 0 dB, 70 is -15 dB (0..100 maps to -50..0 dB).
+            audio.c adds up to 2x more on top, with a limiter.
+    config FACET_LINK
+        bool "ESP-NOW link to body nodes (ESP32-C3)"
+        default y
+        help
+            Beacons every second so body nodes (firmware-node/) can find the face and follow
+            its Wi-Fi channel. Costs almost nothing when no nodes exist.
+endmenu

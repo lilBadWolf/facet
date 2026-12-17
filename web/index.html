@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Facet</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:,">
+</head>
+<body class="app">
+<main id="stage">
+  <div id="screen">
+  <div id="bezel">
+    <canvas id="face" width="960" height="960" aria-label="Animated persona face"></canvas>
+    <div id="caption" aria-live="polite"></div>
+    <button id="replay" hidden title="Say that again (R)" aria-label="Replay the last thing said">
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M4 12a8 8 0 1 0 2.6-5.9M4 4v5h5"/></svg>
+    </button>
+    <button id="power" class="overlay">
+      <span class="power-icon">⏻</span>
+      <span>Power on</span>
+    </button>
+  </div>
+  </div>
+
+  <nav id="personas" aria-label="Personas"></nav>
+
+  <div id="controls">
+    <button id="talk" title="Hold to talk (or hold Space)">
+      <span class="dot"></span><span class="label">Hold to talk</span><span class="label-short">Talk</span>
+    </button>
+    <form id="say">
+      <input id="text" placeholder="…or type to them" autocomplete="off">
+    </form>
+  </div>
+
+  <p id="status"></p>
+</main>
+
+<aside id="drawer" hidden>
+  <h1 class="d-title">Settings</h1>
+
+  <details class="d-sec" id="d-personas" open>
+    <summary><h2>Personas</h2></summary>
+    <p class="hint"><a id="studio-link" href="studio.html">Open the Persona Studio</a> to create or edit personas: voice, face, colors, or your own picture.</p>
+  </details>
+
+  <details class="d-sec" id="d-display" open>
+    <summary><h2 id="h-display">Sound &amp; display</h2></summary>
+    <label class="range">Volume <output id="s-volume-out">100%</output>
+      <input type="range" id="s-volume" min="0" max="100" step="1" value="100"></label>
+    <label class="check"><input type="checkbox" id="s-captions" checked> Show captions (what the persona says)</label>
+    <label class="check"><input type="checkbox" id="s-followup" checked> Listen for my answer when the persona asks a question</label>
+    <label class="check"><input type="checkbox" id="s-idle" checked> Idle lines (the persona talks to itself now and then)</label>
+    <div id="s-idle-more" class="idle-more">
+      <label class="inline">Every <input type="number" id="s-idle-min" min="1" max="240" step="1"> to
+        <input type="number" id="s-idle-max" min="1" max="240" step="1"> minutes</label>
+      <label class="check"><input type="checkbox" id="s-quiet" checked> Quiet hours</label>
+      <label class="inline" id="s-quiet-times">From <input type="time" id="s-quiet-start"> to <input type="time" id="s-quiet-end"></label>
+    </div>
+    <label class="check"><input type="checkbox" id="s-frame"> Device frame (preview the 2.16" screen)</label>
+    <label class="check"><input type="checkbox" id="s-round"> Round display mask</label>
+  </details>
+
+  <details class="d-sec" id="d-servers" open>
+    <summary class="d-head"><h2 id="h-servers">Model servers</h2>
+      <button class="mini" id="srv-check" title="Check the servers again" aria-label="Check the servers again">
+        <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg>
+      </button></summary>
+    <p class="hint">Each request goes to the server that has its model, so chat and voices can live on different machines.</p>
+    <ul id="srv-list" class="srv-list"></ul>
+    <div class="row" id="srv-actions"><button type="button" id="srv-new">Add server…</button><button type="button" id="srv-scan" hidden>Scan network</button></div>
+    <form id="srv-add" class="srv-add" autocomplete="off" hidden>
+      <input id="srv-url" placeholder="192.168.1.50:1234" aria-label="Server address" spellcheck="false">
+      <input id="srv-key" type="password" placeholder="API key (if it needs one)" aria-label="API key">
+      <div class="row"><button type="submit">Add</button><button type="button" id="srv-cancel">Cancel</button></div>
+    </form>
+    <p class="hint" id="srv-msg"></p>
+    <ul id="scan-list" class="srv-list found" hidden></ul>
+  </details>
+
+  <details class="d-sec" id="d-models" open>
+    <summary><h2 id="h-models">Models</h2></summary>
+    <label>Chat <select id="s-llm"></select></label>
+    <label>Speech-to-text <select id="s-stt"></select></label>
+    <label>Voice (all personas) <select id="s-tts"></select></label>
+    <p class="hint" id="s-models-note"></p>
+  </details>
+
+  <details class="d-sec" id="d-tools" open>
+    <summary><h2 id="h-tools">Tools</h2></summary>
+    <label>MCP server <input id="s-mcp" placeholder="(empty = no tools)" spellcheck="false"></label>
+  </details>
+
+  <details class="d-sec" id="share" open hidden>
+    <summary><h2>Share on network</h2></summary>
+    <label>Share <select id="s-share">
+      <option value="off">Off</option>
+      <option value="lan">Local network (HTTPS)</option>
+      <option value="tailscale">Tailscale</option>
+    </select></label>
+    <p class="hint" id="s-share-hint"></p>
+    <div id="s-share-out" hidden>
+      <div id="s-share-qr" aria-label="QR code for the share link"></div>
+      <div id="s-share-links"></div>
+      <div class="row"><button id="s-share-copy">Copy link</button></div>
+    </div>
+    <p id="s-share-msg"></p>
+    <div class="row" id="s-share-enable-row" hidden><button id="s-share-enable">Enable Tailscale Serve…</button></div>
+  </details>
+
+  <details class="d-sec" id="d-device" open>
+    <summary><h2>Device</h2></summary>
+    <p class="hint">Have a Waveshare ESP32-S3-Touch-AMOLED-2.16? <a href="flash.html">Flash it from the browser</a>.</p>
+  </details>
+</aside>
+<button id="gear" title="Settings" aria-controls="drawer">⚙</button>
+<button id="kiosk" title="Fullscreen face (F)">⛶</button>
+<button id="sleep" hidden title="Put Facet to sleep" aria-label="Power off: put Facet to sleep">
+  <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M12 3v8M6.6 6.6a8 8 0 1 0 10.8 0"/></svg>
+</button>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

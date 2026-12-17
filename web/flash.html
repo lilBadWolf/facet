@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flash your Waveshare · Facet</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:,">
+<!-- ESP Web Tools: flashes ESP32 boards over USB from Chrome/Edge (Web Serial). -->
+<script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+<style>
+  .page { max-width: 640px; margin: 0 auto; padding: 40px 20px; }
+  h1 { color: var(--accent); font-size: 24px; margin: 0 0 6px; }
+  ol { line-height: 1.7; padding-left: 20px; }
+  .card { background: #090c09; border: 1px solid var(--line); border-radius: 14px; padding: 20px; margin: 20px 0; }
+  esp-web-install-button button[slot="activate"] { padding: 12px 22px; border-radius: 12px; border: 1px solid var(--accent);
+    background: transparent; color: var(--accent); font: inherit; font-size: 16px; cursor: pointer; }
+  code { background: #111; padding: 1px 6px; border-radius: 6px; }
+  a { color: var(--accent); }
+  .muted { color: var(--muted); font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>Flash your Waveshare</h1>
+  <p class="muted">For the <strong>ESP32-S3-Touch-AMOLED-2.16</strong>. No toolchain needed: Chrome or Edge on a desktop.</p>
+
+  <div class="card">
+    <ol>
+      <li>Plug the board in with a USB-C <em>data</em> cable.</li>
+      <li>Click <strong>Install</strong> and pick the board's serial port.</li>
+      <li>When it's done, choose <strong>Connect to Wi-Fi</strong> and enter your network: it goes to the board over USB.</li>
+      <li>The face appears and talks to your model server. Then send it your personas from Studio → Send to device.</li>
+    </ol>
+    <esp-web-install-button manifest="firmware/manifest.json">
+      <button slot="activate">Install Facet firmware</button>
+      <span slot="unsupported">Your browser can't flash devices. Use Chrome or Edge on a desktop.</span>
+      <span slot="not-allowed">Flashing needs https:// or http://localhost.</span>
+    </esp-web-install-button>
+  </div>
+
+  <p class="muted">If the port doesn't show up: hold <strong>BOOT</strong>, tap <strong>RESET/PWR</strong>, release BOOT, and try again.</p>
+  <p class="muted">The desktop app comes with the released firmware. Building from source,
+    <code>tools/release_firmware.sh</code> puts yours in <code>web/firmware/</code>; until it exists, this button reports a missing manifest.</p>
+  <p><a href="index.html">← back to the face</a></p>
+</div>
+</body>
+</html>

@@ -1,0 +1,749 @@
+// The device brain: STT -> streaming chat -> per-sentence TTS, straight to the model server(s).
+// Same flow as web/brain.js. Two tasks so sentence N+1 is synthesized while N plays:
+//   brain task: STT + LLM stream + chunking, pushes sentences to a queue
+//   tts task:   pops sentences, streams Qwen3-TTS PCM straight into the audio ring buffer
+#include <string.h>
+#include <stdlib.h>
+#include "freertos/FreeRTOS.h"
+#include "esp_random.h"
+#include "esp_timer.h"
+#include "freertos/task.h"
+#include "freertos/queue.h"
+#include "esp_log.h"
+#include "esp_http_client.h"
+#include "esp_heap_caps.h"
+#include <stdio.h>
+#include <time.h>
+#include "mbedtls/base64.h"
+#include "facet.h"
+#include "storage.h"
+#include "mcp.h"
+
+static const char *TAG = "brain";
+
+typedef enum { JOB_VOICE, JOB_TEXT, JOB_GREET, JOB_SAY, JOB_REPLAY, JOB_IDLE } job_kind_t;
+typedef struct { job_kind_t kind; int16_t *pcm; size_t samples; char *text; const persona_t *persona; } job_t;
+typedef struct { char *text; const char *expr; uint32_t gen; bool idle; } say_t;   // idle: an idle line
+
+static QueueHandle_t s_jobs, s_says;
+static const persona_t *s_persona;
+static cJSON *s_history;                 // [{role, content}...] for the current persona
+static volatile uint32_t s_gen;          // bumped on abort: stale work checks and bails
+// One model server, or one per job: the pack's llm/stt/tts base_url, else omlx.base_url.
+enum { SRV_CHAT, SRV_STT, SRV_TTS, SRV_N };
+static char s_base[SRV_N][128];
+
+// ---- replay ------------------------------------------------------------------
+// Like the app, the device keeps the last reply's audio as it plays, so a replay is instant and
+// costs the model server nothing. A new reply replaces it once it starts speaking; a new persona
+// clears it (replaying would put the old voice in the new face).
+#define TAKE_MAX (AUDIO_RATE * 30)        // 30 s of mono speech, 1.4 MB of PSRAM
+static int16_t *s_take;
+static volatile size_t s_take_len;
+static volatile bool s_take_fresh;        // the next sentence spoken starts a new take
+static char s_take_text[512];
+static volatile bool s_take_skip;         // speaking an idle line: replay keeps the last reply
+
+static void take_clear(void) { s_take_len = 0; s_take_text[0] = 0; s_take_fresh = false; }
+
+static void take_sentence(const char *text)   // tts task, before each sentence is spoken
+{
+    if (s_take_fresh) { take_clear(); }
+    size_t l = strlen(s_take_text);
+    if (l < sizeof(s_take_text) - 2) snprintf(s_take_text + l, sizeof(s_take_text) - l, "%s%s", l ? " " : "", text);
+}
+
+static void take_add(const int16_t *pcm, size_t n)
+{
+    if (!s_take || s_take_skip) return;
+    if (n > TAKE_MAX - s_take_len) n = TAKE_MAX - s_take_len;
+    memcpy(s_take + s_take_len, pcm, n * 2);
+    s_take_len += n;
+}
+
+static const cJSON *setting(const char *section, const char *key)
+{
+    return cJSON_GetObjectItem(cJSON_GetObjectItem(pack_settings(), section), key);
+}
+
+static void url(int srv, char *out, size_t n, const char *path)
+{
+    char raw[192];
+    snprintf(raw, sizeof(raw), "%s%s", s_base[srv], path);
+    net_resolve_url(raw, out, n);
+}
+
+// ---- STT -----------------------------------------------------------------
+static char *transcribe(const int16_t *pcm, size_t samples)
+{
+    static const char *B = "----facet7d3f";
+    char head[512], u[192];
+    const cJSON *model = setting("stt", "model"), *lang = setting("stt", "language");
+    int hl = snprintf(head, sizeof(head),
+        "--%s\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n%s\r\n"
+        "--%s\r\nContent-Disposition: form-data; name=\"language\"\r\n\r\n%s\r\n"
+        "--%s\r\nContent-Disposition: form-data; name=\"file\"; filename=\"speech.wav\"\r\nContent-Type: audio/wav\r\n\r\n",
+        B, cJSON_IsString(model) ? model->valuestring : "parakeet-ultra-mlx", B, cJSON_IsString(lang) ? lang->valuestring : "en", B);
+    char tail[64];
+    int tl = snprintf(tail, sizeof(tail), "\r\n--%s--\r\n", B);
+
+    uint32_t data = samples * 2;
+    uint8_t wav[44];
+    memcpy(wav, "RIFF", 4); *(uint32_t *)(wav + 4) = 36 + data; memcpy(wav + 8, "WAVEfmt ", 8);
+    *(uint32_t *)(wav + 16) = 16; *(uint16_t *)(wav + 20) = 1; *(uint16_t *)(wav + 22) = 1;
+    *(uint32_t *)(wav + 24) = AUDIO_RATE; *(uint32_t *)(wav + 28) = AUDIO_RATE * 2;
+    *(uint16_t *)(wav + 32) = 2; *(uint16_t *)(wav + 34) = 16; memcpy(wav + 36, "data", 4); *(uint32_t *)(wav + 40) = data;
+
+    url(SRV_STT, u, sizeof(u), "/audio/transcriptions");
+    esp_http_client_config_t cfg = { .url = u, .method = HTTP_METHOD_POST, .timeout_ms = 60000, .buffer_size = 2048 };
+    esp_http_client_handle_t h = esp_http_client_init(&cfg);
+    char ct[80];
+    snprintf(ct, sizeof(ct), "multipart/form-data; boundary=%s", B);
+    esp_http_client_set_header(h, "Content-Type", ct);
+    char *text = NULL;
+    if (esp_http_client_open(h, hl + 44 + data + tl) == ESP_OK) {
+        esp_http_client_write(h, head, hl);
+        esp_http_client_write(h, (const char *)wav, 44);
+        esp_http_client_write(h, (const char *)pcm, data);
+        esp_http_client_write(h, tail, tl);
+        esp_http_client_fetch_headers(h);
+        char resp[1024];
+        int n = esp_http_client_read_response(h, resp, sizeof(resp) - 1);
+        if (n > 0 && esp_http_client_get_status_code(h) == 200) {
+            resp[n] = 0;
+            cJSON *j = cJSON_Parse(resp);
+            const cJSON *t = cJSON_GetObjectItem(j, "text");
+            if (cJSON_IsString(t)) text = strdup(t->valuestring);
+            cJSON_Delete(j);
+        } else {
+            ESP_LOGE(TAG, "STT failed: HTTP %d", esp_http_client_get_status_code(h));
+        }
+    }
+    esp_http_client_cleanup(h);
+    return text;
+}
+
+// ---- TTS task ------------------------------------------------------------
+// Qwen3-TTS (Base), cloning the persona's voice from its reference clip, as the web brain does.
+// The clip (up to ~1 MB as base64) is encoded straight from flash while the request is sent.
+static bool send_clip_base64(esp_http_client_handle_t h, FILE *f)
+{
+    static uint8_t raw[3072];
+    static unsigned char b64[4097];
+    size_t n, out;
+    while ((n = fread(raw, 1, sizeof(raw), f)) > 0) {
+        if (mbedtls_base64_encode(b64, sizeof(b64), &out, raw, n) != 0) return false;
+        if (esp_http_client_write(h, (const char *)b64, out) != (int)out) return false;
+    }
+    return true;
+}
+
+static void speak(const char *text)
+{
+    char u[192];
+    url(SRV_TTS, u, sizeof(u), "/audio/speech");
+    cJSON *body = cJSON_CreateObject();
+    cJSON_AddStringToObject(body, "model", cJSON_GetStringValue(setting("tts", "model")));
+    cJSON_AddStringToObject(body, "input", text);
+    cJSON_AddNumberToObject(body, "speed", s_persona->speed);
+    cJSON_AddStringToObject(body, "response_format", "pcm");
+    FILE *clip = s_persona->ref_clip ? fopen(s_persona->ref_clip, "rb") : NULL;
+    long clip_len = clip ? storage_size(s_persona->ref_clip) : 0;
+    if (clip) cJSON_AddStringToObject(body, "ref_text", s_persona->ref_text);
+    char *json = cJSON_PrintUnformatted(body);
+    cJSON_Delete(body);
+    // With a clip the body is  {...,"ref_audio":"<base64>"}: the JSON minus its closing brace,
+    // then the clip, then the end.
+    size_t jl = strlen(json);
+    static const char *open_ref = ",\"ref_audio\":\"", *close_ref = "\"}";
+    size_t b64_len = clip ? 4 * ((clip_len + 2) / 3) : 0;
+    size_t total = clip ? (jl - 1) + strlen(open_ref) + b64_len + strlen(close_ref) : jl;
+
+    esp_http_client_config_t cfg = { .url = u, .method = HTTP_METHOD_POST, .timeout_ms = 60000, .buffer_size = 4096 };
+    esp_http_client_handle_t h = esp_http_client_init(&cfg);
+    esp_http_client_set_header(h, "Content-Type", "application/json");
+    uint32_t gen = s_gen;
+    if (esp_http_client_open(h, total) == ESP_OK) {
+        bool sent;
+        if (clip) {
+            sent = esp_http_client_write(h, json, jl - 1) == (int)(jl - 1)
+                && esp_http_client_write(h, open_ref, strlen(open_ref)) > 0
+                && send_clip_base64(h, clip)
+                && esp_http_client_write(h, close_ref, strlen(close_ref)) > 0;
+        } else {
+            sent = esp_http_client_write(h, json, jl) == (int)jl;
+        }
+        if (!sent) ESP_LOGE(TAG, "TTS: sending the request failed");
+        esp_http_client_fetch_headers(h);
+        if (esp_http_client_get_status_code(h) == 200) {
+            // Stream PCM into the player as it arrives; keep sample alignment across reads.
+            static uint8_t buf[4096 + 1];
+            int carry = 0, n;
+            while (gen == s_gen && (n = esp_http_client_read(h, (char *)buf + carry, 4096)) > 0) {
+                n += carry;
+                carry = n & 1;
+                audio_play((const int16_t *)buf, n / 2);
+                take_add((const int16_t *)buf, n / 2);
+                if (carry) buf[0] = buf[n - 1];
+            }
+        } else {
+            ESP_LOGE(TAG, "TTS failed: HTTP %d", esp_http_client_get_status_code(h));
+        }
+    }
+    esp_http_client_cleanup(h);
+    if (clip) fclose(clip);
+    free(json);
+}
+
+static volatile bool s_tts_busy;   // a sentence is being synthesized/queued right now
+static volatile bool s_brain_busy; // a turn is still being worked out (e.g. a tool lookup)
+
+static void tts_task(void *arg)
+{
+    say_t s;
+    bool asked = false;          // the last thing said ended in a question
+    for (;;) {
+        xQueueReceive(s_says, &s, portMAX_DELAY);
+        s_tts_busy = true;
+        if (s.gen == s_gen) {
+            if (s.expr) face_set_expression(s.expr);
+            if (s.text && *s.text) {
+                face_set_state(ST_SPEAKING);
+                if (pack_captions()) face_caption(s.text);
+                s_take_skip = s.idle;
+                if (!s.idle) take_sentence(s.text);
+                speak(s.text);
+                s_take_skip = false;
+                asked = !s.idle && ends_with_question(s.text);   // an idle line asks nobody
+            }
+        }
+        free(s.text);
+        s_tts_busy = false;
+        // Idle once nothing is queued and the speaker has drained.
+        if (uxQueueMessagesWaiting(s_says) == 0) {
+            while (audio_is_playing() && uxQueueMessagesWaiting(s_says) == 0) vTaskDelay(pdMS_TO_TICKS(50));
+            if (uxQueueMessagesWaiting(s_says) == 0 && s.gen == s_gen && !s_brain_busy) {
+                face_set_state(ST_IDLE);
+                if (asked) ui_follow_up();   // listen for the answer
+            }
+            asked = false;
+        }
+    }
+}
+
+static void on_segment(const char *text, const char *expr, void *ctx)
+{
+    say_t s = { .text = strdup(text), .expr = expr, .gen = *(uint32_t *)ctx };
+    xQueueSend(s_says, &s, portMAX_DELAY);
+}
+
+// "Today is Friday, December 18, 2026, and it's 3:15 PM." (like web/clock.js nowLine), once
+// the clock has been set from the network; false before that.
+static bool now_line(char out[static 160], size_t n)
+{
+    time_t t = time(NULL);
+    struct tm tm;
+    localtime_r(&t, &tm);
+    if (tm.tm_year + 1900 < 2025) return false;
+    char day[40], hm[24];
+    strftime(day, sizeof(day), "%A, %B", &tm);
+    int h = tm.tm_hour % 12 ? tm.tm_hour % 12 : 12;
+    snprintf(hm, sizeof(hm), "%d:%02d", h, tm.tm_min);
+    snprintf(out, n, "Today is %s %d, %d, and it's %s %s.", day, tm.tm_mday, tm.tm_year + 1900, hm, tm.tm_hour < 12 ? "AM" : "PM");
+    return true;
+}
+
+// ---- LLM stream ------------------------------------------------------------
+// Tool calls, as they stream in (arguments arrive in pieces).
+#define MAX_CALLS 6
+typedef struct { char id[64], name[64]; char *args; size_t args_len; } call_t;
+
+static bool write_all(esp_http_client_handle_t h, const char *buf, size_t len)
+{
+    while (len) {
+        int n = esp_http_client_write(h, buf, len);
+        if (n <= 0) return false;
+        buf += n; len -= n;
+    }
+    return true;
+}
+
+static void append(char **s, size_t *len, const char *add)
+{
+    size_t al = strlen(add);
+    char *t = realloc(*s, *len + al + 1);
+    if (!t) return;
+    memcpy(t + *len, add, al + 1);
+    *s = t; *len += al;
+}
+
+// One streamed completion: content goes to the chunker (spoken as it arrives) and to *reply;
+// returns how many tool calls the model made (in calls), or -1 if the request failed.
+static int completion(const char *json, chunker_t *ch, char **reply, size_t *reply_len, call_t *calls, uint32_t gen)
+{
+    char u[192];
+    url(SRV_CHAT, u, sizeof(u), "/chat/completions");
+    esp_http_client_config_t cfg = { .url = u, .method = HTTP_METHOD_POST, .timeout_ms = 120000, .buffer_size = 2048 };
+    esp_http_client_handle_t h = esp_http_client_init(&cfg);
+    esp_http_client_set_header(h, "Content-Type", "application/json");
+    int ncalls = 0;
+    if (esp_http_client_open(h, strlen(json)) != ESP_OK) {
+        ESP_LOGE(TAG, "can't reach the chat server at %s", u);
+        face_set_state(ST_OFFLINE);
+        esp_http_client_cleanup(h);
+        return -1;
+    }
+    write_all(h, json, strlen(json));
+    esp_http_client_fetch_headers(h);
+    if (esp_http_client_get_status_code(h) != 200) {
+        ESP_LOGE(TAG, "LLM failed: HTTP %d", esp_http_client_get_status_code(h));
+        face_set_expression("sad");
+        face_set_state(ST_IDLE);
+        esp_http_client_cleanup(h);
+        return -1;
+    }
+    static char line[4096];
+    size_t ll = 0;
+    char rb[512];
+    int n;
+    bool done = false;
+    while (!done && gen == s_gen && (n = esp_http_client_read(h, rb, sizeof(rb))) > 0) {
+        for (int i = 0; i < n && !done; i++) {
+            if (rb[i] != '\n') { if (ll < sizeof(line) - 1) line[ll++] = rb[i]; continue; }
+            line[ll] = 0;
+            ll = 0;
+            if (strncmp(line, "data:", 5) != 0) continue;
+            const char *d = line + 5;
+            while (*d == ' ') d++;
+            if (strncmp(d, "[DONE]", 6) == 0) { done = true; break; }
+            cJSON *j = cJSON_Parse(d);
+            const cJSON *delta = cJSON_GetObjectItem(cJSON_GetArrayItem(cJSON_GetObjectItem(j, "choices"), 0), "delta");
+            const cJSON *c = cJSON_GetObjectItem(delta, "content");
+            if (cJSON_IsString(c) && *c->valuestring) {
+                append(reply, reply_len, c->valuestring);
+                chunker_feed(ch, c->valuestring, on_segment, &gen);
+            }
+            const cJSON *tc;
+            cJSON_ArrayForEach(tc, cJSON_GetObjectItem(delta, "tool_calls")) {
+                const cJSON *ix = cJSON_GetObjectItem(tc, "index");
+                int k = cJSON_IsNumber(ix) ? ix->valueint : ncalls;
+                if (k < 0 || k >= MAX_CALLS) continue;
+                if (k >= ncalls) {
+                    for (int z = ncalls; z <= k; z++) memset(&calls[z], 0, sizeof(call_t));
+                    ncalls = k + 1;
+                }
+                call_t *cl = &calls[k];
+                const char *id = cJSON_GetStringValue(cJSON_GetObjectItem(tc, "id"));
+                if (id && *id) strlcpy(cl->id, id, sizeof(cl->id));
+                const cJSON *fn = cJSON_GetObjectItem(tc, "function");
+                const char *nm = cJSON_GetStringValue(cJSON_GetObjectItem(fn, "name"));
+                if (nm) strlcat(cl->name, nm, sizeof(cl->name));
+                const char *ar = cJSON_GetStringValue(cJSON_GetObjectItem(fn, "arguments"));
+                if (ar) append(&cl->args, &cl->args_len, ar);
+            }
+            cJSON_Delete(j);
+        }
+    }
+    esp_http_client_cleanup(h);
+    return ncalls;
+}
+
+// One reply, like web/brain.js chatTurn: the model may call tools (MCP, mcp.c) for up to
+// settings.tools.max_rounds rounds; the last round offers none, so it has to answer. Tool calls
+// and results live only in this turn's messages; the history keeps what was said.
+static void chat(const char *user_text, uint32_t gen)
+{
+    cJSON_AddItemToArray(s_history, cJSON_CreateObject());
+    cJSON *last = cJSON_GetArrayItem(s_history, cJSON_GetArraySize(s_history) - 1);
+    cJSON_AddStringToObject(last, "role", "user");
+    cJSON_AddStringToObject(last, "content", user_text);
+
+    const cJSON *llm = cJSON_GetObjectItem(pack_settings(), "llm");
+    const cJSON *tcfg = cJSON_GetObjectItem(pack_settings(), "tools");
+    const cJSON *tools = s_persona->tools ? mcp_tools() : NULL;
+    bool use_tools = cJSON_GetArraySize(tools) > 0;
+    const cJSON *mr = cJSON_GetObjectItem(tcfg, "max_rounds");
+    int rounds = cJSON_IsNumber(mr) ? mr->valueint : 3;
+
+    // System prompt: persona + style rules (+ tool rules and long-term memory when tools are on).
+    char *sp = NULL;
+    size_t sl = 0;
+    sp = calloc(1, 1);
+    append(&sp, &sl, s_persona->system_prompt);
+    append(&sp, &sl, "\n\n");
+    char now[160];
+    if (now_line(now, sizeof(now))) { ESP_LOGI(TAG, "%s", now); append(&sp, &sl, now); append(&sp, &sl, "\n\n"); }
+    append(&sp, &sl, pack_style_rules());
+    const char *rules = cJSON_GetStringValue(cJSON_GetObjectItem(tcfg, "rules"));
+    if (use_tools && rules && *rules) { append(&sp, &sl, "\n\n"); append(&sp, &sl, rules); }
+    char *memory = use_tools ? mcp_memory(s_persona->id) : NULL;
+    if (memory) { append(&sp, &sl, "\n\n"); append(&sp, &sl, memory); free(memory); }
+    if (gen != s_gen) { free(sp); return; }
+
+    cJSON *msgs = cJSON_CreateArray();
+    cJSON *sys = cJSON_CreateObject();
+    cJSON_AddStringToObject(sys, "role", "system");
+    cJSON_AddStringToObject(sys, "content", sp);
+    free(sp);
+    cJSON_AddItemToArray(msgs, sys);
+    const cJSON *m;
+    cJSON_ArrayForEach(m, s_history) cJSON_AddItemToArray(msgs, cJSON_Duplicate(m, true));
+
+    chunker_t ch;
+    chunker_init(&ch);
+    char *reply = calloc(1, 1);
+    size_t reply_len = 0;
+    static call_t calls[MAX_CALLS];
+    for (int round = 0; gen == s_gen; round++) {
+        cJSON *body = cJSON_CreateObject();
+        cJSON_AddStringToObject(body, "model", s_persona->model ? s_persona->model : cJSON_GetStringValue(cJSON_GetObjectItem(llm, "model")));
+        cJSON_AddBoolToObject(body, "stream", true);
+        cJSON_AddItemToObject(body, "temperature", cJSON_Duplicate(cJSON_GetObjectItem(llm, "temperature"), true));
+        cJSON_AddItemToObject(body, "max_tokens", cJSON_Duplicate(cJSON_GetObjectItem(llm, "max_tokens"), true));
+        const cJSON *extra = cJSON_GetObjectItem(llm, "extra_body"), *e;
+        cJSON_ArrayForEach(e, extra) cJSON_AddItemToObject(body, e->string, cJSON_Duplicate(e, true));
+        cJSON_AddItemReferenceToObject(body, "messages", msgs);
+        if (use_tools && round < rounds) cJSON_AddItemReferenceToObject(body, "tools", (cJSON *)tools);
+        char *json = cJSON_PrintUnformatted(body);
+        cJSON_Delete(body);                      // references: msgs and tools stay
+        size_t said_from = reply_len;
+        int n = json ? completion(json, &ch, &reply, &reply_len, calls, gen) : -1;
+        free(json);
+        if (n <= 0 || gen != s_gen) {
+            for (int k = 0; k < (n > 0 ? n : 0); k++) free(calls[k].args);
+            break;
+        }
+
+        // Tool round: say any "one moment" line now, show the thinking face, run the tools.
+        chunker_flush(&ch, on_segment, &gen);
+        face_set_state(ST_THINKING);
+        cJSON *a = cJSON_CreateObject();
+        cJSON_AddStringToObject(a, "role", "assistant");
+        if (reply_len > said_from) cJSON_AddStringToObject(a, "content", reply + said_from);
+        else cJSON_AddNullToObject(a, "content");
+        cJSON *tcs = cJSON_AddArrayToObject(a, "tool_calls");
+        for (int k = 0; k < n; k++) {
+            if (!calls[k].id[0]) snprintf(calls[k].id, sizeof(calls[k].id), "call_%d_%d", round, k);
+            cJSON *t = cJSON_CreateObject();
+            cJSON_AddStringToObject(t, "id", calls[k].id);
+            cJSON_AddStringToObject(t, "type", "function");
+            cJSON *fn = cJSON_AddObjectToObject(t, "function");
+            cJSON_AddStringToObject(fn, "name", calls[k].name);
+            cJSON_AddStringToObject(fn, "arguments", calls[k].args ? calls[k].args : "{}");
+            cJSON_AddItemToArray(tcs, t);
+        }
+        cJSON_AddItemToArray(msgs, a);
+        for (int k = 0; k < n; k++) {
+            char *out = calls[k].name[0] && gen == s_gen ? mcp_call(calls[k].name, calls[k].args) : strdup("Tool error: no tool named");
+            ESP_LOGI(TAG, "tool %s %s -> %.120s", calls[k].name, calls[k].args ? calls[k].args : "{}", out ? out : "");
+            cJSON *r = cJSON_CreateObject();
+            cJSON_AddStringToObject(r, "role", "tool");
+            cJSON_AddStringToObject(r, "tool_call_id", calls[k].id);
+            cJSON_AddStringToObject(r, "content", out ? out : "");
+            cJSON_AddItemToArray(msgs, r);
+            free(out);
+            free(calls[k].args);
+            calls[k].args = NULL;
+        }
+    }
+    if (gen == s_gen) chunker_flush(&ch, on_segment, &gen);
+    cJSON_Delete(msgs);
+    chunker_free(&ch);
+
+    if (reply_len) {
+        ESP_LOGI(TAG, "reply: %s", reply);
+        cJSON *a = cJSON_CreateObject();
+        cJSON_AddStringToObject(a, "role", "assistant");
+        cJSON_AddStringToObject(a, "content", reply);
+        cJSON_AddItemToArray(s_history, a);
+    }
+    free(reply);
+    int keep = cJSON_GetObjectItem(llm, "history_turns")->valueint * 2;
+    while (cJSON_GetArraySize(s_history) > keep) cJSON_DeleteItemFromArray(s_history, 0);
+}
+
+// Waits until everything queued has been spoken (or the turn was aborted).
+static void wait_spoken(uint32_t gen)
+{
+    while (gen == s_gen && (uxQueueMessagesWaiting(s_says) || s_tts_busy || audio_is_playing()))
+        vTaskDelay(pdMS_TO_TICKS(50));
+}
+
+static void switch_persona(const persona_t *p)   // like brain_set_persona, minus the abort
+{
+    s_persona = p;
+    cJSON_Delete(s_history);
+    s_history = cJSON_CreateArray();
+    take_clear();
+    face_set_persona(p);
+    pack_remember(p);
+}
+
+// Handles an utterance in the order it was said (same as the web brain): a question before
+// "switch to X" is answered by the current persona first; one after it is answered by X.
+static void run_text(const char *text, uint32_t gen)
+{
+    char before[256], after[256];
+    const persona_t *target = split_persona_switch(text, before, sizeof(before), after, sizeof(after));
+    if (!target) { face_set_state(ST_THINKING); chat(text, gen); return; }
+    if (before[0]) {
+        face_set_state(ST_THINKING);
+        chat(before, gen);
+        wait_spoken(gen);                       // let them finish before the swipe
+        if (gen != s_gen) return;
+    }
+    if (target != s_persona) switch_persona(target);
+    if (after[0]) { face_set_state(ST_THINKING); chat(after, gen); }
+    else if (target->greeting[0]) on_segment(target->greeting, "happy", &gen);
+}
+
+static void brain_task(void *arg)
+{
+    job_t job;
+    for (;;) {
+        xQueueReceive(s_jobs, &job, portMAX_DELAY);
+        uint32_t gen = s_gen;
+        if (job.kind == JOB_REPLAY) {
+            size_t n = s_take_len;
+            if (!n) continue;
+            face_set_state(ST_SPEAKING);
+            if (pack_captions()) face_caption(s_take_text);
+            audio_play(s_take, n);
+            while (gen == s_gen && audio_is_playing()) vTaskDelay(pdMS_TO_TICKS(50));
+            if (gen == s_gen) face_set_state(ST_IDLE);
+            continue;
+        }
+        if (job.kind != JOB_IDLE && (job.kind != JOB_GREET || job.persona->greeting[0])) s_take_fresh = true;
+        s_brain_busy = true;
+        if (job.kind == JOB_VOICE) {
+            face_set_state(ST_THINKING);
+            char *text = transcribe(job.pcm, job.samples);
+            free(job.pcm);
+            ESP_LOGI(TAG, "heard: %s", text ? text : "(nothing)");
+            if (text && *text && gen == s_gen) run_text(text, gen);
+            else { face_set_expression("thinking"); face_set_state(ST_IDLE); }
+            free(text);
+        } else if (job.kind == JOB_TEXT) {
+            run_text(job.text, gen);
+            free(job.text);
+        } else if (job.kind == JOB_SAY) {
+            // A line to say as-is (a reminder), kept in the conversation like a reply.
+            cJSON *a = cJSON_CreateObject();
+            cJSON_AddStringToObject(a, "role", "assistant");
+            cJSON_AddStringToObject(a, "content", job.text);
+            cJSON_AddItemToArray(s_history, a);
+            on_segment(job.text, "surprised", &gen);
+            free(job.text);
+        } else if (job.kind == JOB_IDLE) {
+            // An idle line: in the persona's voice, but not part of the conversation.
+            const cJSON *rest = cJSON_GetObjectItem(s_persona->face, "rest");
+            say_t s = { .text = job.text, .gen = gen, .idle = true,
+                        .expr = cJSON_IsString(rest) ? rest->valuestring : "neutral" };
+            if (xQueueSend(s_says, &s, portMAX_DELAY) != pdTRUE) free(job.text);
+        } else if (job.kind == JOB_GREET && job.persona->greeting[0]) {
+            on_segment(job.persona->greeting, "happy", &gen);
+        }
+        s_brain_busy = false;
+        // Nothing left to say (a turn that ended in a tool round or an error): back to idle.
+        if (gen == s_gen && !uxQueueMessagesWaiting(s_says) && !s_tts_busy && !audio_is_playing()
+            && face_get_state() == ST_THINKING) face_set_state(ST_IDLE);
+    }
+}
+
+// ---- reminders -------------------------------------------------------------
+// The tool server keeps reminders (reminder_set). Like web/app.js, the device asks for due
+// ones every 20 s while it's idle; each is handed out once, so whichever Facet asks first
+// says it. The claim URL is the MCP server's origin (settings.tools.url) + /reminders/claim.
+static bool reminder_url(char *out, size_t n)
+{
+    const cJSON *u = setting("tools", "url");
+    if (!cJSON_IsString(u) || !u->valuestring[0]) return false;
+    const char *s = u->valuestring, *host = strstr(s, "://");
+    const char *path = host ? strchr(host + 3, '/') : NULL;
+    int origin = path ? (int)(path - s) : (int)strlen(s);
+    char raw[192];
+    snprintf(raw, sizeof(raw), "%.*s/reminders/claim?client=facet-device", origin, s);
+    net_resolve_url(raw, out, n);
+    return true;
+}
+
+static void reminder_task(void *arg)
+{
+    static char resp[2048];
+    char claim[192];
+    if (!reminder_url(claim, sizeof(claim))) { vTaskDelete(NULL); return; }
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(20000));
+        if (ui_asleep()) continue;              // asleep: keep them on the tool server for waking
+        if (!net_connected() || face_get_state() != ST_IDLE || uxQueueMessagesWaiting(s_jobs)
+            || uxQueueMessagesWaiting(s_says) || s_tts_busy || audio_is_playing()) continue;
+        esp_http_client_config_t cfg = { .url = claim, .method = HTTP_METHOD_POST, .timeout_ms = 5000 };
+        esp_http_client_handle_t h = esp_http_client_init(&cfg);
+        int n = -1;
+        if (esp_http_client_open(h, 0) == ESP_OK) {
+            esp_http_client_fetch_headers(h);
+            n = esp_http_client_read_response(h, resp, sizeof(resp) - 1);
+            if (esp_http_client_get_status_code(h) != 200) n = -1;
+        }
+        esp_http_client_cleanup(h);
+        if (n <= 2) continue;                   // nothing due: "[]"
+        resp[n] = 0;
+        cJSON *due = cJSON_Parse(resp);
+        char line[320] = "";
+        const cJSON *it;
+        cJSON_ArrayForEach(it, due) {
+            const char *t = cJSON_GetStringValue(cJSON_GetObjectItem(it, "text"));
+            size_t l = strlen(line);
+            if (t && l < sizeof(line) - 1) snprintf(line + l, sizeof(line) - l, "%s%s", l ? "; " : "Reminder: ", t);
+        }
+        cJSON_Delete(due);
+        if (!line[0]) continue;
+        strlcat(line, ".", sizeof(line));
+        ESP_LOGI(TAG, "%s", line);
+        job_t j = { .kind = JOB_SAY, .text = strdup(line) };
+        if (xQueueSend(s_jobs, &j, 0) != pdTRUE) free(j.text);
+    }
+}
+
+// ---- idle lines ------------------------------------------------------------------------------
+// Now and then, while nothing's going on, the persona says one of its idle_lines. Same rules as
+// web/idle.js: a random gap of min..max minutes, not within after_talk minutes of anything else
+// happening, not in quiet hours (when on), never the same line twice in a row.
+static int idle_num(const char *key, int dflt)
+{
+    const cJSON *v = setting("idle", key);
+    return cJSON_IsNumber(v) ? v->valueint : dflt;
+}
+
+static int hm(const char *s, int dflt)
+{
+    int h, m;
+    return s && sscanf(s, "%d:%d", &h, &m) == 2 ? h * 60 + m : dflt;
+}
+
+static bool quiet_now(void)
+{
+    const cJSON *q = setting("idle", "quiet_hours");
+    if (cJSON_IsFalse(cJSON_GetObjectItem(q, "enabled"))) return false;
+    int s = hm(cJSON_GetStringValue(cJSON_GetObjectItem(q, "start")), 22 * 60);
+    int e = hm(cJSON_GetStringValue(cJSON_GetObjectItem(q, "end")), 8 * 60);
+    time_t now = time(NULL);
+    struct tm t;
+    localtime_r(&now, &t);
+    if (t.tm_year < 2025 - 1900) return true;   // no network time yet: don't risk the middle of the night
+    int m = t.tm_hour * 60 + t.tm_min;
+    if (s == e) return false;
+    return s < e ? (m >= s && m < e) : (m >= s || m < e);
+}
+
+static void idle_task(void *arg)
+{
+    const int64_t MIN = 60LL * 1000000;
+    int64_t last_talk = esp_timer_get_time(), next = 0;
+    int last_line = -1;
+    const persona_t *who = NULL;
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(5000));
+        int64_t now = esp_timer_get_time();
+        int lo = idle_num("min_minutes", 5), hi = idle_num("max_minutes", 15);
+        if (hi < lo) hi = lo;
+        if (!next || who != s_persona) {          // first time, or a new persona: start a gap
+            who = s_persona; last_line = -1;
+            next = now + (lo * MIN) + (int64_t)(esp_random() % ((hi - lo) * 60 + 1)) * 1000000;
+        }
+        bool quiet_room = !ui_asleep() && net_connected() && face_get_state() == ST_IDLE
+            && !uxQueueMessagesWaiting(s_jobs) && !uxQueueMessagesWaiting(s_says) && !s_tts_busy && !audio_is_playing();
+        if (!quiet_room) { if (!ui_asleep()) last_talk = now; continue; }
+        if (cJSON_IsFalse(setting("idle", "enabled")) || now < next
+            || now < last_talk + idle_num("after_talk_minutes", 3) * MIN || quiet_now()) continue;
+        next = now + (lo * MIN) + (int64_t)(esp_random() % ((hi - lo) * 60 + 1)) * 1000000;
+        int n = cJSON_GetArraySize(s_persona->idle_lines);
+        if (n <= 0) continue;
+        int k = esp_random() % n;
+        if (n > 1 && k == last_line) k = (k + 1 + esp_random() % (n - 1)) % n;
+        const char *line = cJSON_GetStringValue(cJSON_GetArrayItem(s_persona->idle_lines, k));
+        if (!line || !*line) continue;
+        last_line = k;
+        ESP_LOGI(TAG, "idle line: %s", line);
+        job_t j = { .kind = JOB_IDLE, .text = strdup(line) };
+        if (xQueueSend(s_jobs, &j, 0) != pdTRUE) free(j.text);
+    }
+}
+
+// ---- public API -----------------------------------------------------------
+static void *psram_malloc(size_t n) { return heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); }
+
+esp_err_t brain_init(void)
+{
+    // TODO: NVS override set from the device setup page.
+    const char *main_url = cJSON_GetStringValue(setting("omlx", "base_url"));
+    if (!main_url || !*main_url) main_url = CONFIG_FACET_OMLX_URL;
+    static const char *const role[SRV_N] = { "llm", "stt", "tts" };
+    for (int i = 0; i < SRV_N; i++) {
+        const char *u = cJSON_GetStringValue(setting(role[i], "base_url"));
+        strlcpy(s_base[i], u && *u ? u : main_url, sizeof(s_base[i]));
+    }
+    // JSON (tool lists, tool results, the conversation) lives in PSRAM: internal RAM is for
+    // Wi-Fi and the display.
+    cJSON_Hooks hooks = { .malloc_fn = psram_malloc, .free_fn = free };
+    cJSON_InitHooks(&hooks);
+    mcp_init();
+    s_jobs = xQueueCreate(4, sizeof(job_t));
+    s_says = xQueueCreate(16, sizeof(say_t));
+    s_history = cJSON_CreateArray();
+    s_persona = pack_default();
+    s_take = heap_caps_malloc(TAKE_MAX * 2, MALLOC_CAP_SPIRAM);
+    if (!s_take) ESP_LOGW(TAG, "no room to keep replies: replay is off");
+    // Stacks in PSRAM: internal RAM is what Wi-Fi and the display's DMA need. Safe because code
+    // runs from PSRAM (SPIRAM_XIP_FROM_PSRAM), so flash writes don't stall these tasks.
+    xTaskCreatePinnedToCoreWithCaps(brain_task, "brain", 12288, NULL, 5, NULL, 0, MALLOC_CAP_SPIRAM);
+    xTaskCreatePinnedToCoreWithCaps(tts_task, "tts", 8192, NULL, 6, NULL, 0, MALLOC_CAP_SPIRAM);
+    xTaskCreatePinnedToCoreWithCaps(reminder_task, "remind", 4096, NULL, 3, NULL, 0, MALLOC_CAP_SPIRAM);
+    xTaskCreatePinnedToCoreWithCaps(idle_task, "idle", 3072, NULL, 3, NULL, 0, MALLOC_CAP_SPIRAM);
+    return ESP_OK;
+}
+
+void brain_abort(void)
+{
+    s_gen++;
+    audio_stop_playback();
+}
+
+void brain_voice_turn(int16_t *pcm, size_t samples)
+{
+    job_t j = { .kind = JOB_VOICE, .pcm = pcm, .samples = samples };
+    if (xQueueSend(s_jobs, &j, 0) != pdTRUE) free(pcm);
+}
+
+void brain_text_turn(const char *text)
+{
+    job_t j = { .kind = JOB_TEXT, .text = strdup(text) };
+    if (xQueueSend(s_jobs, &j, 0) != pdTRUE) free(j.text);
+}
+
+void brain_set_persona(const persona_t *p, bool greet)
+{
+    brain_abort();
+    s_persona = p;
+    cJSON_Delete(s_history);            // per-persona memory is a web-only feature for now
+    s_history = cJSON_CreateArray();
+    take_clear();
+    face_set_persona(p);
+    pack_remember(p);
+    if (greet) {
+        job_t j = { .kind = JOB_GREET, .persona = p };
+        xQueueSend(s_jobs, &j, 0);
+    }
+}
+
+const persona_t *brain_persona(void) { return s_persona; }
+
+bool brain_can_replay(void) { return s_take_len > 0; }
+
+void brain_replay(void)
+{
+    if (!s_take_len) return;
+    brain_abort();                      // cuts off whatever is being said now
+    job_t j = { .kind = JOB_REPLAY };
+    xQueueSend(s_jobs, &j, 0);
+}

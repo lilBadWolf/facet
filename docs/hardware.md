@@ -1,0 +1,81 @@
+# Hardware: Waveshare ESP32-S3-Touch-AMOLED-2.16
+
+Sources: the [Waveshare docs](https://docs.waveshare.com/ESP32-S3-Touch-AMOLED-2.16),
+the [schematic](https://files.waveshare.com/wiki/ESP32-S3-Touch-AMOLED-2.16/ESP32-S3-Touch-AMOLED-2.16-Schematic.pdf)
+and the [example repo](https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-2.16).
+A shallow clone of the examples is in `vendor/waveshare-examples` (gitignored).
+
+> Pin numbers below are copied from Waveshare's wiki tables and have **not** been checked
+> against the schematic. The firmware doesn't hard-code them: it uses Waveshare's BSP
+> component (`waveshare/esp32_s3_touch_amoled_2_16` ^2.0.1), which owns the pin map.
+
+## Core
+
+| | |
+|---|---|
+| SoC | ESP32-S3R8: dual-core Xtensa LX7 @ 240 MHz, vector (PIE) instructions |
+| Memory | 512 KB SRAM, **8 MB octal PSRAM**, **16 MB flash** |
+| Radio | 2.4 GHz Wi-Fi 4, Bluetooth 5 LE, onboard antenna |
+| Display | 2.16" AMOLED, **480×480**, 16.7M colors, CO5300 driver over **QSPI** |
+| Touch | CST9220 capacitive, I2C |
+| Audio | ES8311 codec (speaker out) + ES7210 ADC (**dual mics**), echo-cancellation circuit |
+| IMU | QMI8658 6-axis (accelerometer + gyroscope) |
+| RTC | PCF85063 |
+| Power | AXP2101 PMU, Li-ion charging via MX1.25 connector, USB-C |
+| Storage | TF (microSD) slot (unused: the 16 MB flash holds what Facet needs) |
+| Buttons | BOOT (GPIO0), user key (GPIO18), PWR (into the PMU, not a GPIO) |
+
+## Pin map (from the wiki)
+
+| Function | GPIO |
+|---|---|
+| QSPI display: CS / CLK / D0–D3 / RESET | 12 / 38 / 4, 5, 6, 7 / 39 |
+| I2C shared bus (touch, PMU, IMU, RTC, codecs): SCL / SDA | 14 / 15 |
+| Touch INT / RESET | 11 / 40 |
+| I2S MCLK / BCLK / LRCK | 42 / 9 / 45 |
+| I2S DOUT → ES8311 (speaker) / DIN ← ES7210 (mics) | 8 / 10 |
+| Speaker amplifier enable (PA_CTRL) | 46 |
+| IMU INT1 / INT2 | 17 / 21 |
+| RTC INT | 13 |
+| TF card CMD / CLK / D0 / CS | 1 / 2 / 3 / 41 |
+| User button (Key3, active low, 10k pull-up) | 18 |
+| BOOT | 0 |
+| USB D− / D+ | 19 / 20 |
+| UART0 TX / RX | 43 / 44 |
+
+Known I2C address: AXP2101 at `0x34`. Others aren't published; the BSP knows them.
+
+## Constraints that shaped the design
+
+- **One I2S clock for mic and speaker.** ES8311 and ES7210 share MCLK/BCLK/LRCK, so record
+  and play run at the same sample rate. We use 24 kHz (the TTS model's native rate). Waveshare's
+  examples use 16 kHz stereo.
+- **QSPI display bandwidth.** A full 480×480 RGB565 frame is 450 KB. QSPI at 40–80 MHz
+  gives roughly 20–40 full frames per second at best. Smooth animation comes from **partial
+  updates**: only the eye and mouth regions change each frame. LVGL does this automatically
+  with dirty areas.
+- **AMOLED burn-in.** Static bright pixels wear the panel unevenly. The face never holds
+  still (breathing bob, saccades, drift), and the SLEEP and NO SIGNAL banners drift and dim
+  the panel. Keep big static elements dim.
+- **Internal RAM is the scarce resource**, not PSRAM. Wi-Fi needs its buffers in the 512 KB of
+  internal SRAM, so LVGL's heap, cJSON, big buffers and most task stacks live in PSRAM
+  (`lv_mem_psram.c`, `heap_caps_malloc(MALLOC_CAP_SPIRAM)`). The boot log prints the free
+  internal RAM; around 26 KB is normal. If Wi-Fi logs "malloc buffer fail", something new
+  took internal RAM.
+- **Power.** With no battery, an unpowered USB hub can't cover the radio's start-up spike;
+  `pmu.c` raises the AXP2101's USB input limit to 2 A and logs why it last powered off.
+- **ESP-IDF v5.5+ is required** by the BSP. Arduino examples exist (LVGL 8.4) but we use IDF.
+
+## Verify when it arrives
+
+Answered at bring-up (Dec 17, 2026): the speaker works, the 24 kHz codec config works, and
+the display, touch, mics and Key3 button all work under our firmware. Still open:
+
+1. **How does the echo-cancellation reference reach the mics?** Hands-free listening (M4)
+   needs a copy of the speaker signal next to the mic signal. Check whether the ES7210 has a
+   loopback/reference channel from the speaker path (schematic, or record while playing a
+   tone and look for it on the extra channels), or whether the AEC circuit handles it in
+   hardware. This decides how well barge-in will work.
+2. Is the panel round-cornered or square? The web face has a round-mask option in Settings.
+3. Battery connector polarity before plugging in a cell. **MX1.25 polarity varies between
+   vendors.**

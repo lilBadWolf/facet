@@ -1,0 +1,22 @@
+menu "Facet node"
+    choice NODE_ROLE
+        prompt "Role"
+        default NODE_ROLE_LIGHTS
+        help
+            What this node does. The face addresses commands by role.
+        config NODE_ROLE_WHEELS
+            bool "wheels"
+        config NODE_ROLE_HEAD
+            bool "head"
+        config NODE_ROLE_LIGHTS
+            bool "lights"
+        config NODE_ROLE_SENSES
+            bool "senses"
+    endchoice
+    config NODE_LED_GPIO
+        int "Status LED GPIO (Super Mini onboard LED is 8, active low)"
+        default 8
+    config NODE_PAIR_GPIO
+        int "Hold this pin low for 3 s (while running) to forget the paired face (BOOT = 9)"
+        default 9
+endmenu

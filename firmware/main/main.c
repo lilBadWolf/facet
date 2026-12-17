@@ -1,0 +1,216 @@
+// Facet: the Waveshare board as the face, ears and mouth of local models on omlx.
+//
+// Controls: hold the screen to talk; swipe left/right to change persona.
+// The Key3 button (GPIO18): tap to replay the last reply; hold 1 s to sleep (screen dark, not
+// listening, reminders wait). Asleep, a tap of the button or the screen wakes it.
+// When the persona ends on a question, it listens for the answer without a touch (follow_task).
+#include <stdlib.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "driver/gpio.h"
+#include "esp_log.h"
+#include "esp_heap_caps.h"
+#include "nvs_flash.h"
+#include "esp_netif_sntp.h"
+#include <time.h>
+#include "facet.h"
+#include "pmu.h"
+#include "server.h"
+#include "storage.h"
+#include "wyoming.h"
+
+static const char *TAG = "main";
+#define KEY3 GPIO_NUM_18            // "Key3" user button, active low (10k pull-up on board)
+#define HOLD_MS 1000                // a press this long is "hold": sleep or wake
+#define TAP_MS 30                   // shorter is contact bounce
+
+static volatile bool s_talking, s_asleep, s_swallow;
+static volatile bool s_follow_want, s_following;   // a question was asked / listening for its answer
+
+static void follow_stop(void)
+{
+    s_follow_want = false;
+    if (s_following) { s_following = false; audio_listen_cancel(); }
+}
+
+bool ui_asleep(void) { return s_asleep; }
+
+// Sleep is the app's power-off: quiet, dark and off the mic. Waking greets, like Power on.
+static void set_asleep(bool on)
+{
+    if (on == s_asleep) return;
+    if (on) {
+        s_asleep = true;
+        follow_stop();
+        if (s_talking) { s_talking = false; size_t n; free(audio_record_stop(&n)); }
+        brain_abort();
+        face_caption("");
+        face_set_state(ST_IDLE);
+        face_set_awake(false);
+        ESP_LOGI(TAG, "asleep");
+    } else {
+        face_set_awake(true);
+        face_set_state(ST_IDLE);
+        s_asleep = false;
+        ESP_LOGI(TAG, "awake");
+        brain_set_persona(brain_persona(), true);   // greet
+    }
+}
+
+void ui_ptt(bool down)
+{
+    // Asleep, touching the screen wakes it; that touch isn't also the start of talking.
+    if (down && s_asleep) { s_swallow = true; set_asleep(false); return; }
+    if (s_swallow) { if (!down) s_swallow = false; return; }
+    if (down) follow_stop();                 // holding to talk takes over from listening
+    if (down && !s_talking) {
+        s_talking = true;
+        brain_abort();                       // barge-in: talking cuts off speech
+        audio_record_start();
+        face_set_state(ST_LISTENING);
+    } else if (!down && s_talking) {
+        s_talking = false;
+        size_t n;
+        int16_t *pcm = audio_record_stop(&n);
+        if (!pcm || n < AUDIO_RATE * 3 / 10) {   // < 0.3 s: treat as an accidental tap
+            free(pcm);
+            face_set_state(ST_IDLE);
+            return;
+        }
+        brain_voice_turn(pcm, n);
+    }
+}
+
+void ui_next_persona(int dir)
+{
+    if (s_asleep) return;
+    follow_stop();
+    int count = pack_count(), cur = 0;
+    for (int i = 0; i < count; i++) if (pack_get(i) == brain_persona()) cur = i;
+    face_swipe(dir);
+    brain_set_persona(pack_get((cur + dir + count) % count), true);
+}
+
+// ---- listen for the answer ----------------------------------------------------------------
+// brain.c calls ui_follow_up() when a reply that ended in "?" has finished playing. This waits a
+// moment for the room to go quiet, then records until the voice detector hears an answer and
+// silence after it (audio.c), and hands the words to the brain like a released hold. Anything
+// else that changes the face (a touch, a swipe, sleep, an announcement) ends the wait.
+static bool follow_enabled(int *wait_ms, int *silence_ms)
+{
+    const cJSON *l = cJSON_GetObjectItem(pack_settings(), "listen");
+    const cJSON *w = cJSON_GetObjectItem(l, "wait_ms"), *q = cJSON_GetObjectItem(l, "silence_ms");
+    *wait_ms = cJSON_IsNumber(w) ? w->valueint : 5000;
+    *silence_ms = cJSON_IsNumber(q) ? q->valueint : 800;
+    return !cJSON_IsFalse(cJSON_GetObjectItem(l, "follow_up"));
+}
+
+void ui_follow_up(void) { if (!s_asleep && !s_talking) s_follow_want = true; }
+
+static void follow_task(void *arg)
+{
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(50));
+        if (s_follow_want && !s_following) {
+            s_follow_want = false;
+            int wait_ms, silence_ms;
+            if (!follow_enabled(&wait_ms, &silence_ms)) continue;
+            vTaskDelay(pdMS_TO_TICKS(250));           // the speaker's last word fades
+            if (s_asleep || s_talking || face_get_state() != ST_IDLE || audio_is_playing()) continue;
+            s_following = true;
+            audio_listen_start(wait_ms, silence_ms);
+            face_set_state(ST_LISTENING);
+            ESP_LOGI(TAG, "listening for the answer");
+            continue;
+        }
+        if (!s_following) continue;
+        if (face_get_state() != ST_LISTENING) { follow_stop(); continue; }   // something else took over
+        listen_result_t r = audio_listen_result();
+        if (r == LISTEN_END) {
+            s_following = false;
+            size_t n;
+            int16_t *pcm = audio_record_stop(&n);
+            if (pcm && n >= AUDIO_RATE * 3 / 10) { ESP_LOGI(TAG, "heard an answer"); brain_voice_turn(pcm, n); }
+            else { free(pcm); face_set_state(ST_IDLE); }
+        } else if (r == LISTEN_TIMEOUT) {
+            s_following = false;
+            audio_listen_cancel();
+            ESP_LOGI(TAG, "no answer");
+            face_set_state(ST_IDLE);
+        }
+    }
+}
+
+// Key3: tap = replay (or wake), hold = sleep (or wake). Hold acts at 1 s, without waiting
+// for the release, so you know when to let go.
+static void button_task(void *arg)
+{
+    gpio_config_t io = { .pin_bit_mask = 1ULL << KEY3, .mode = GPIO_MODE_INPUT, .pull_up_en = GPIO_PULLUP_ENABLE };
+    gpio_config(&io);
+    bool was = false, held = false;
+    TickType_t t0 = 0;
+    for (;;) {
+        bool down = gpio_get_level(KEY3) == 0;
+        TickType_t now = xTaskGetTickCount();
+        if (down && !was) { t0 = now; held = false; }
+        if (down && !held && now - t0 >= pdMS_TO_TICKS(HOLD_MS)) { held = true; set_asleep(!s_asleep); }
+        if (!down && was && !held && now - t0 >= pdMS_TO_TICKS(TAP_MS)) {
+            if (s_asleep) set_asleep(false);
+            else { follow_stop(); brain_replay(); }
+        }
+        was = down;
+        vTaskDelay(pdMS_TO_TICKS(15));
+    }
+}
+
+void app_main(void)
+{
+    esp_err_t err = nvs_flash_init();
+    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_ERROR_CHECK(nvs_flash_erase());
+        ESP_ERROR_CHECK(nvs_flash_init());
+    }
+    improv_start();   // Wi-Fi setup over USB answers from the first second, as the flasher expects
+    // Power chip first: the display and radio draw more than its defaults allow on USB alone.
+    if (pmu_init() != ESP_OK) ESP_LOGW(TAG, "power chip not configured; carrying on");
+    storage_init();   // the pack, voices and faces sent from Studio (the built-in pack if none)
+    ESP_ERROR_CHECK(pack_load());
+    ESP_ERROR_CHECK(face_init());   // shows the boot progress box
+    face_set_persona(pack_default());
+    face_set_state(ST_OFFLINE);
+    face_boot(12, 18);
+    ESP_ERROR_CHECK(audio_init(CONFIG_FACET_VOLUME));
+    face_boot(25, 30);
+    face_boot(30, 80);              // joining Wi-Fi: the long wait
+
+    esp_err_t net = net_start();
+    if (net != ESP_OK) {
+        // NO SIGNAL until there is a network: the router comes back, or one is set up over USB.
+        face_boot(-1, 0);
+        face_caption(net == ESP_ERR_INVALID_STATE ? "No Wi-Fi yet. Set it up over USB from the flasher."
+                                                  : "Can't reach the Wi-Fi. Still trying.");
+        ESP_LOGE(TAG, "network unavailable; waiting");
+        net_wait(portMAX_DELAY);
+        face_caption("");
+    }
+    face_boot(85, 90);
+    // The clock, for the date line in every prompt: network time, in the zone Studio sent.
+    const char *tz = cJSON_GetStringValue(cJSON_GetObjectItem(pack_settings(), "time_zone"));
+    setenv("TZ", tz && *tz ? tz : "UTC0", 1);
+    tzset();
+    esp_sntp_config_t sntp = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
+    esp_netif_sntp_init(&sntp);
+    server_start();   // Studio's "Send to device"
+    wyoming_start();  // Home Assistant: an Assist device it can send announcements to
+    ESP_ERROR_CHECK(brain_init());
+    face_boot(95, 98);
+    xTaskCreate(button_task, "key3", 3072, NULL, 4, NULL);
+    xTaskCreatePinnedToCoreWithCaps(follow_task, "follow", 3072, NULL, 4, NULL, 1, MALLOC_CAP_SPIRAM);
+    face_set_state(ST_IDLE);
+    face_boot(100, 100);
+    brain_set_persona(pack_default(), true);   // greet
+    ESP_LOGI(TAG, "internal RAM free: %u bytes (largest block %u), PSRAM free: %u",
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+}

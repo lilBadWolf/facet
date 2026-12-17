@@ -1,0 +1,32 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The face page may toggle its own window's fullscreen, run Share on network, open Tailscale's admin page, save exports through the Save dialog, and scan the network for model servers and Facet boards.",
+  "windows": [
+    "main"
+  ],
+  "remote": {
+    "urls": [
+      "http://localhost:47615/*",
+      "http://localhost:8766/*"
+    ]
+  },
+  "permissions": [
+    "core:default",
+    "core:window:allow-set-fullscreen",
+    "core:window:allow-is-fullscreen",
+    "allow-share-status",
+    "allow-share-set",
+    "allow-save-file",
+    "allow-scan-servers",
+    "allow-scan-devices",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        {
+          "url": "https://login.tailscale.com/*"
+        }
+      ]
+    }
+  ]
+}

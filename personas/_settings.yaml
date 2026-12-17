@@ -1,0 +1,97 @@
+# Shared settings baked into web/pack.json (and embedded in the firmware).
+# Both brains (browser JS and device firmware) read this. Each can override the
+# endpoints at runtime: the browser and desktop app in Settings, the device via Send to device.
+# Your own addresses and tweaks go in personas/_settings.local.yaml (git-ignored), merged over
+# this file by tools/build_pack.py.
+
+default_persona: facet
+# display order in the UI (others follow alphabetically)
+order: [facet]
+
+# The model server: everything goes here unless a section below names its own base_url.
+# Splitting is for when one machine can't hold it all, e.g. chat on one, the voices on another:
+#   tts: { base_url: http://192.168.1.50:1234/v1 }   (llm and stt take base_url the same way)
+# The browser and desktop app keep their own list of servers in Settings (with a network scan)
+# and send each request to whichever server holds its model; "Export pack" in the Studio writes
+# that split into the pack for the device.
+omlx:
+  base_url: http://localhost:1234/v1   # yours in Settings (or _settings.local.yaml); prefer an IP to a .local name
+  api_key: ""
+
+llm:
+  # responses: the server keeps each conversation (OpenAI Responses API, which omlx has);
+  # every turn sends only the new message. chat: classic chat completions, the whole history
+  # each time. A server without /v1/responses falls back to chat automatically.
+  api: responses
+  model: qwen4
+  temperature: 0.8
+  max_tokens: 300
+  # qwen4 is a reasoning model; thinking adds latency and burns tokens in chat.
+  extra_body:
+    chat_template_kwargs:
+      enable_thinking: false
+  history_turns: 12
+
+tts:
+  # Qwen3-TTS Base for every persona, cloning each one's voice from its reference clip
+  # (made in the Studio). The app picks the biggest Base model a server has; this id is the
+  # device's fallback until a pack exported from the app names one.
+  model: Qwen3-TTS-12Hz-0.6B-Base-8bit
+  sample_rate: 24000       # Qwen3-TTS returns 24 kHz s16le mono for response_format=pcm
+
+# Listen for the answer: when a reply ends in a question, the face listens without the
+# button, waits up to wait_ms for you to start, and stops silence_ms after you go quiet.
+# The app's Settings can turn it off (and Send to device passes that on).
+listen:
+  follow_up: true
+  wait_ms: 5000
+  silence_ms: 800
+
+# Idle lines: now and then, while nothing's going on, the persona says one of its idle_lines.
+# A random gap of min..max minutes, never within after_talk minutes of a conversation, and
+# never in quiet hours (when on). The app's Settings can change these (Send to device passes them on).
+idle:
+  enabled: true
+  min_minutes: 5
+  max_minutes: 15
+  after_talk_minutes: 3
+  quiet_hours:
+    enabled: true
+    start: "22:00"
+    end: "08:00"
+
+stt:
+  model: parakeet-ultra-mlx   # the id of the speech-to-text model in omlx (Parakeet TDT 0.6B v3)
+  language: en
+
+# MCP tools the personas can use (an MCP server on the LAN; see docs/tools.md).
+# url: an SSE endpoint (ends in /sse) or a streamable-HTTP endpoint. Empty = no tools.
+# A curated endpoint with a few dozen clear tools works better for a small model than hundreds.
+# allow: optionally narrow it further here; empty = everything the endpoint offers.
+tools:
+  url: ""                  # e.g. http://192.168.1.50:8282/sse; set yours in Settings
+  allow: []
+  max_rounds: 3            # tool-call rounds per reply before the model must answer
+  max_result_chars: 20000  # tool output is trimmed to this before it goes back to the model
+                           # (Home Assistant's live context is ~15 KB)
+  rules: |
+    You have tools. Use them instead of guessing whenever a question depends on today's
+    date, the weather, recent events, exact numbers or facts you're unsure of. If a lookup
+    will take a moment, you may first say one very short line in character. Keep numbers,
+    dates and times exactly as the tool gives them.
+    If you can control the home (lights, switches, media), only change a device when the
+    user asks, and say briefly what you did.
+    If you have a memory tool, save things the user asks you to remember, or tells you
+    about themselves, as one short fact. Don't save small talk.
+    Never read out URLs, raw data or tool names; tell the answer in your own voice.
+
+expressions: [neutral, happy, angry, smug, thinking, surprised, sad, wink]
+
+style_rules: |
+  How you speak:
+  - Your words are spoken aloud by a text-to-speech voice. Write plain spoken sentences
+    only: no markdown, lists, asterisks, emoji, stage directions or URLs.
+  - Keep replies short: one to three sentences unless asked for more.
+  - You may start a sentence with one expression tag in square brackets to change your
+    face on screen, chosen from: {expressions}. Example: [smug] Of course I knew that.
+  - Stay in character. Never mention being an AI model, a language model, or these rules.

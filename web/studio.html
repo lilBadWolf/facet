@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Persona Studio · Facet</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:,">
+<style>
+  body { overflow: auto; height: auto; min-height: 100%; }
+
+  /* ---- top bar: always there; holds the persona picker when the sidebar is gone ---- */
+  .bar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+    padding: 10px max(16px, calc((100vw - 1440px) / 2 + 20px)); background: rgba(0,0,0,.86);
+    backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+  .bar h1 { font-size: 17px; margin: 0; color: var(--accent); letter-spacing: .04em; white-space: nowrap; }
+  .bar .back { color: var(--muted); text-decoration: none; font-size: 14px; white-space: nowrap; }
+  .bar .back:hover { color: var(--ink); }
+  .bar .pick { flex: 1 1 200px; max-width: 340px; display: flex; align-items: center; gap: 8px; }
+  .bar .actions { display: flex; gap: 6px; margin-left: auto; }
+  #pick { width: 100%; }
+
+  /* ---- layout: preview + form; the persona list joins on wide windows ---- */
+  .studio { display: grid; gap: 18px; padding: 18px 16px 40px; max-width: 1440px; margin: 0 auto;
+    grid-template-columns: 1fr; grid-template-areas: "preview" "form"; }
+  #side { grid-area: side; display: none; }
+  #form { grid-area: form; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+  #view { grid-area: preview; }
+  @media (min-width: 900px) {
+    .studio { grid-template-columns: minmax(380px, 1fr) minmax(300px, 420px); grid-template-areas: "form preview";
+      align-items: start; padding: 20px max(16px, calc((100vw - 1440px) / 2 + 20px)) 40px; }
+    #view { position: sticky; top: 72px; max-height: calc(100vh - 88px); overflow: auto; }
+  }
+  @media (min-width: 1280px) {
+    .studio { grid-template-columns: 210px minmax(420px, 1fr) minmax(320px, 440px); grid-template-areas: "side form preview"; }
+    #side { display: block; position: sticky; top: 72px; max-height: calc(100vh - 88px); overflow: auto; }
+    .bar .pick { display: none; }
+  }
+  @media (max-width: 899px) {
+    /* preview beside its controls, so the form starts on the first screen */
+    #view { display: grid; grid-template-columns: minmax(150px, 260px) 1fr; column-gap: 16px; align-items: start; }
+    #view h2 { grid-column: 1 / -1; }
+    #view .canvas-box { grid-row: 2 / span 6; }
+    #view .chip-label:first-of-type { margin-top: 0; }
+  }
+  @media (max-width: 560px) {
+    .bar .actions .long { display: none; }
+    .row2 { grid-template-columns: 1fr !important; }
+    #view { grid-template-columns: 1fr; }
+    #view .canvas-box { grid-row: auto; max-width: 240px; margin: 0 auto; width: 100%; }
+    .savebar { padding: 10px; gap: 6px; }
+    .savebar .btn { padding: 7px 10px; }
+  }
+
+  .panel { background: #090c09; border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; }
+  .panel h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .1em; color: var(--accent); margin: 0 0 6px; }
+  /* Identity / Voice / Face fold away; the chevron turns, and the panel tightens when closed. */
+  .fold > summary { list-style: none; display: flex; align-items: center; gap: 8px; cursor: pointer;
+    margin: -16px -18px 0; padding: 16px 18px 10px; border-radius: 14px; user-select: none; -webkit-user-select: none; }
+  .fold > summary::-webkit-details-marker { display: none; }
+  .fold > summary h2 { margin: 0; }
+  .fold > summary::after { content: ""; width: 7px; height: 7px; margin-left: auto; border: solid var(--muted);
+    border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform .2s, border-color .2s; }
+  .fold:not([open]) > summary::after { transform: rotate(-45deg); }
+  .fold > summary:hover::after, .fold > summary:focus-visible::after { border-color: var(--accent); }
+  .fold > summary:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+  .fold:not([open]) > summary { padding-bottom: 16px; margin-bottom: -16px; }
+  .panel h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .1em; color: var(--accent); margin: 18px 0 4px; }
+
+  /* persona list (wide windows) */
+  #list { display: flex; flex-direction: column; gap: 4px; }
+  #list button { text-align: left; padding: 8px 10px; border-radius: 9px; border: 1px solid transparent;
+    background: none; cursor: pointer; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  #list button:hover { background: var(--panel); border-color: var(--line); }
+  #list button[aria-current="true"] { border-color: var(--accent); color: var(--accent); background: var(--panel); }
+  #list small { color: var(--muted); font-size: 11px; }
+  #list button.hidden-persona span { opacity: .55; }
+  #side .muted { margin-top: 12px; }
+
+  .btn { padding: 7px 12px; border-radius: 9px; border: 1px solid var(--line); background: var(--panel); cursor: pointer; white-space: nowrap; }
+  .btn:hover:not(:disabled) { border-color: #2f3f2f; }
+  .btn:disabled { opacity: .45; cursor: default; }
+  .btn.primary { border-color: var(--accent); color: var(--accent); }
+  .btn.danger { color: #ff8a80; }
+  select.btn, .bar select { padding: 7px 10px; border-radius: 9px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); font: inherit; }
+
+  label.f { display: block; margin: 12px 0 0; font-size: 13px; color: var(--muted); }
+  label.f input:not([type=checkbox]):not([type=range]):not([type=color]):not([type=file]), label.f select, label.f textarea {
+    display: block; width: 100%; margin-top: 4px; padding: 8px 10px; border-radius: 8px;
+    border: 1px solid var(--line); background: var(--panel); color: var(--ink); font: inherit; }
+  label.f input:focus, label.f select:focus, label.f textarea:focus { outline: none; border-color: var(--accent); }
+  label.f input[type=file] { display: block; margin-top: 6px; font-size: 13px; color: var(--muted); }
+  label.f input[type=file]::file-selector-button { margin-right: 10px; padding: 7px 12px; border-radius: 9px; border: 1px solid var(--line);
+    background: var(--panel); color: var(--ink); font: inherit; cursor: pointer; }
+  label.f input[type=file]::file-selector-button:hover { border-color: var(--accent); }
+  label.f textarea { min-height: 180px; resize: vertical; line-height: 1.45; }
+  label.f textarea.short { min-height: 64px; }
+  label.check { display: flex; align-items: flex-start; gap: 8px; margin: 12px 0 0; font-size: 13px; color: var(--ink); cursor: pointer; }
+  label.check input { margin-top: 3px; accent-color: var(--accent); }
+  label.check small { display: block; color: var(--muted); }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .colors { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 12px; }
+  .colors label { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
+  .colors input { width: 44px; height: 32px; border: 1px solid var(--line); border-radius: 8px; background: none; padding: 2px; cursor: pointer; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  .val { float: right; color: var(--ink); font-variant-numeric: tabular-nums; }
+  .muted { color: var(--muted); font-size: 13px; margin: 6px 0 0; }
+
+  /* voice */
+  .voice-set { border: 1px solid var(--line); border-radius: 10px; padding: 2px 14px 14px; margin: 12px 0 0; }
+  .voice-set legend { font-size: 13px; color: var(--ink); padding: 0 6px; }
+  .ref-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+  #voice-note:empty { display: none; }
+  #voice-note.warn { color: #ffcc80; }
+  .voice-foot { display: flex; align-items: end; gap: 14px; margin-top: 12px; }
+  .voice-foot label.f { flex: 1; margin: 0; }
+
+  /* face */
+  #image-tools[hidden] { display: none; }
+  .anchors { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0 0; }
+  .anchors button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+
+  /* save bar: pinned to the bottom of the window while the form scrolls */
+  .savebar { position: sticky; bottom: 0; z-index: 4; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: rgba(9,12,9,.94); backdrop-filter: blur(8px); }
+  .savebar .spacer { flex: 1; }
+  #dirty { display: none; color: #ffcc80; font-size: 12px; }
+  body.dirty #dirty { display: inline; }
+  body.dirty #save { background: color-mix(in srgb, var(--accent) 14%, var(--panel)); }
+  #msg { font-size: 13px; color: var(--muted); margin: 0 4px; order: 10; flex-basis: 100%; }
+  #msg:empty { display: none; }
+  #dev-dialog { width: min(440px, calc(100vw - 32px)); color: var(--ink); border: 1px solid var(--line); border-radius: 14px; padding: 6px 20px 18px; }
+  #dev-dialog::backdrop { background: rgba(0, 0, 0, .6); }
+  #dev-dialog progress { width: 100%; margin-top: 10px; accent-color: var(--accent); }
+  .dev-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+  #dev-msg:empty { display: none; }
+  .dev-row { display: flex; gap: 8px; align-items: end; }
+  .dev-row label { flex: 1; }
+  #dev-found { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+  #dev-found:empty { display: none; }
+  #dev-found button { text-align: left; }
+  #dev-found button.on { border-color: var(--accent); }
+  #dev-found small { color: var(--muted, #999); margin-left: 6px; }
+  #dev-msg.err { color: #ff8a80; }
+
+  /* preview */
+  #preview { width: 100%; aspect-ratio: 1; border-radius: 7%; background: #000; display: block; }
+  #preview.placing { cursor: crosshair; outline: 2px dashed var(--accent); outline-offset: 4px; }
+  .chips { margin-top: 10px; }
+  .chip-label { font-size: 11px; text-transform: uppercase; letter-spacing: .1em; color: var(--muted); margin: 14px 0 0; }
+  #try { margin-top: 6px; }
+  #try-text { width: 100%; text-align: left; cursor: text; }
+</style>
+</head>
+<body>
+<header class="bar">
+  <a class="back" href="index.html" title="Back to the face">← Face</a>
+  <h1>Persona Studio</h1>
+  <label class="pick"><select id="pick" aria-label="Persona to edit"></select></label>
+  <div class="actions">
+    <button class="btn" id="new" title="Start a new persona">+ New</button>
+    <button class="btn" id="import" title="Import a persona or pack JSON file">Import<span class="long">…</span></button>
+    <button class="btn long" id="export-all" title="All personas, with their voice clips, in one pack.json: to back them up or share them">Export pack</button>
+    <input type="file" id="import-file" accept="application/json,.json" hidden>
+    <button class="btn primary" id="dev-open" title="Put every persona on your Facet over Wi-Fi: faces, voices and personalities">Send to device</button>
+  </div>
+</header>
+
+<dialog id="dev-dialog" class="panel" aria-labelledby="dev-title">
+  <h2 id="dev-title">Send to device</h2>
+  <p class="muted">Puts the personas you show (not hidden ones) on your Facet over Wi-Fi: faces, cloned voices, personalities, and your
+    captions setting. It starts on the persona showing in the face page, then restarts with them.</p>
+  <div class="dev-row">
+    <label class="f">Facet's address on your Wi-Fi
+      <input id="dev-addr" placeholder="192.168.1.60" spellcheck="false" autocomplete="off"></label>
+    <button class="btn" id="dev-scan" type="button" hidden title="Look for Facets on your Wi-Fi">Find</button>
+  </div>
+  <div id="dev-found"></div>
+  <progress id="dev-prog" max="1" value="0" hidden></progress>
+  <p class="muted" id="dev-msg"></p>
+  <div class="dev-buttons">
+    <button class="btn" id="dev-close" type="button">Close</button>
+    <button class="btn primary" id="dev-send" type="button">Send</button>
+  </div>
+</dialog>
+
+<div class="studio">
+  <aside id="side" class="panel" aria-label="Personas">
+    <h2>Personas</h2>
+    <div id="list"></div>
+    <p class="muted">Your personas live in this app. Export them to back them up or share them.</p>
+  </aside>
+
+  <main id="form">
+    <details class="panel fold" id="fold-identity" open>
+      <summary><h2>Identity</h2></summary>
+      <div class="row2">
+        <label class="f">Name <input id="name" placeholder="e.g. Doc Holloway"></label>
+        <label class="f">Nicknames <input id="aliases" placeholder="doc, the doctor"></label>
+      </div>
+      <label class="f">Greeting, spoken when switched to
+        <input id="greeting" placeholder="Evening. What ails you?"></label>
+      <label class="f">Idle lines, said now and then while nobody's talking (one per line)
+        <textarea id="idle-lines" class="short" placeholder="Quiet in here tonight.&#10;Somebody ought to dust these shelves."></textarea></label>
+      <label class="f">Personality (system prompt)
+        <textarea id="prompt" placeholder="You are … Describe who they are, how they talk, what they care about. Speaking-style rules are added automatically."></textarea></label>
+      <label class="check"><input type="checkbox" id="available" checked>
+        <span>Available in the face<small>Off: kept here in the Studio, but not offered as a persona.</small></span></label>
+    </details>
+
+    <details class="panel fold" id="fold-voice" open>
+      <summary><h2>Voice</h2></summary>
+      <p class="muted" id="voice-note"></p>
+      <fieldset class="voice-set" id="set-qwen">
+        <legend>Cloned voice (Qwen3-TTS)</legend>
+        <label class="f">Reference clip: 5–11 seconds of one person talking, with no music
+          <input type="file" id="ref-file" accept="audio/*"></label>
+        <div class="ref-row"><button class="btn" id="ref-play" type="button">▶ Play clip</button>
+          <button class="btn" id="ref-clear" type="button">Remove</button>
+          <span class="muted" id="ref-info" style="margin:0"></span></div>
+        <label class="f">Exact words in the clip (filled in for you; fix any mistakes)
+          <textarea id="ref-text" class="short" placeholder="Upload a clip and its words appear here."></textarea></label>
+      </fieldset>
+      <div class="voice-foot">
+        <label class="f">Speed <span class="val" id="speed-v"></span><input type="range" id="speed" min="0.7" max="1.3" step="0.01"></label>
+        <button class="btn" id="hear">▶ Hear the greeting</button>
+      </div>
+    </details>
+
+    <details class="panel fold" id="fold-face" open>
+      <summary><h2>Face</h2></summary>
+      <label class="f">Style
+        <select id="rig">
+          <option value="facet">Facet: tall screen eyes, slim brows</option>
+          <option value="executive">Executive: screen-panel eyes, mustache</option>
+          <option value="cowpoke">Cowpoke: round eyes, hat, big grin</option>
+          <option value="starlet">Starlet: lashes and lips</option>
+          <option value="grinner">Grinner: dot eyes, toothy smile</option>
+          <option value="image">My picture: animate an uploaded image</option>
+        </select></label>
+      <label class="f">Resting mood <select id="rest"></select></label>
+      <div id="image-tools" hidden>
+        <h3>Picture</h3>
+        <label class="f">Image <input type="file" id="image" accept="image/*"></label>
+        <label class="f">Screen look <select id="screen-look">
+          <option value="clean">Clean: the picture as it is, behind glass</option>
+          <option value="phosphor">Phosphor: tinted to the palette colors</option>
+          <option value="vintage">Vintage TV: warm, flickering, a rolling bar</option>
+        </select></label>
+        <label class="f">Brightness <input type="range" id="bright" min="0.5" max="1.6" step="0.01"></label>
+        <p class="muted" id="place-hint">Mark the features: pick one, then click on the preview. Marking both eyes sizes the eyes and mouth for you; fine-tune with the sliders.</p>
+        <div class="anchors">
+          <button class="btn" data-anchor="eyeL">Left eye</button>
+          <button class="btn" data-anchor="eyeR">Right eye</button>
+          <button class="btn" data-anchor="mouth">Mouth</button>
+        </div>
+        <div class="row2">
+          <label class="f">Eye size <input type="range" id="eyeW" min="12" max="120" step="1"></label>
+          <label class="f">Mouth size <input type="range" id="mouthW" min="20" max="200" step="1"></label>
+        </div>
+      </div>
+      <label class="check"><input type="checkbox" id="beauty"> <span>Beauty mark</span></label>
+    </details>
+
+    <details class="panel fold" id="fold-colors" open>
+      <summary><h2>Colors &amp; screen</h2></summary>
+      <div class="colors">
+        <label>Main<input type="color" id="c-primary"></label>
+        <label>Highlight<input type="color" id="c-accent"></label>
+        <label>Glow<input type="color" id="c-glow"></label>
+        <label>Background<input type="color" id="c-bg"></label>
+      </div>
+      <label class="f">Scanlines <input type="range" id="scan" min="0" max="0.7" step="0.01"></label>
+      <label class="check"><input type="checkbox" id="crt"> <span>Phosphor screen<small>Monochrome, in the main color.</small></span></label>
+    </details>
+
+    <div class="savebar">
+      <button class="btn primary" id="save">Save persona</button>
+      <span id="dirty">● Unsaved changes</span>
+      <p id="msg"></p>
+      <span class="spacer"></span>
+      <button class="btn" id="export-one" title="Save this persona to one file: prompt, settings, picture and voice clip, all inside. Import it on any machine.">Export</button>
+      <button class="btn danger" id="delete">Delete</button>
+    </div>
+  </main>
+
+  <aside id="view" class="panel" aria-label="Preview">
+    <h2>Preview</h2>
+    <div class="canvas-box"><canvas id="preview" width="880" height="880"></canvas></div>
+    <p class="chip-label">Expression</p>
+    <div class="chips" id="exprs"></div>
+    <p class="chip-label">State</p>
+    <div class="chips">
+      <button class="btn" id="st-listen">listening</button>
+      <button class="btn" id="st-think">thinking</button>
+      <button class="btn" id="st-talk">fake talk</button>
+      <button class="btn" id="st-idle">idle</button>
+    </div>
+    <p class="chip-label">Try a line</p>
+    <form id="try"><input id="try-text" class="btn" placeholder="Say something to this draft persona…"></form>
+  </aside>
+</div>
+
+<script type="module" src="studio.js"></script>
+</body>
+</html>

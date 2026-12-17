@@ -1,0 +1,153 @@
+name: publish
+# Every push to main: test, build the board firmware, build the desktop app for Windows, macOS
+# and Linux with that firmware inside (for its flasher), and publish all of it as the GitHub
+# Release app-v<version> (version from desktop/src-tauri/tauri.conf.json; RELEASE.md is the notes).
+# Installed apps update from that release's latest.json, signed with TAURI_SIGNING_PRIVATE_KEY.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - run: pip install pyyaml pytest
+      - run: node --test tests/*.test.js
+      - run: python -m pytest -q tests
+
+  firmware:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - run: pip install pyyaml
+      - name: build the persona pack (embedded in the firmware) and stamp the version
+        run: |
+          python tools/build_pack.py
+          node -p "require('./desktop/src-tauri/tauri.conf.json').version" > firmware/version.txt
+      - uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v5.5.2
+          target: esp32s3
+          path: firmware
+          command: idf.py build && idf.py merge-bin -o facet-merged.bin
+      - name: image and flasher manifest
+        run: |
+          VERSION="$(cat firmware/version.txt)"
+          mkdir -p out
+          cp firmware/build/facet-merged.bin out/facet.bin
+          cat > out/manifest.json <<EOF
+          {
+            "name": "Facet",
+            "version": "$VERSION",
+            "new_install_prompt_erase": true,
+            "builds": [
+              { "chipFamily": "ESP32-S3", "parts": [ { "path": "facet.bin", "offset": 0 } ] }
+            ]
+          }
+          EOF
+      - uses: actions/upload-artifact@v7
+        with:
+          name: firmware
+          path: out/
+
+  desktop:
+    needs: firmware
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            args: --target aarch64-apple-darwin
+          - platform: ubuntu-22.04
+            args: ''
+          - platform: windows-latest
+            args: ''
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: firmware
+          path: web/firmware
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - run: pip install pyyaml
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin' || '' }}
+      - name: install dependencies (ubuntu only)
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+      - run: npm ci
+        working-directory: desktop
+      - name: load release notes from RELEASE.md
+        shell: bash
+        run: |
+          {
+            echo 'RELEASE_BODY<<EOF_RELEASE_BODY'
+            cat RELEASE.md
+            echo
+            echo 'EOF_RELEASE_BODY'
+          } >> "$GITHUB_ENV"
+      - uses: tauri-apps/tauri-action@action-v0.6.2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: desktop
+          tagName: app-v__VERSION__
+          releaseName: Facet v__VERSION__
+          releaseBody: ${{ env.RELEASE_BODY }}
+          releaseDraft: false
+          prerelease: false
+          args: ${{ matrix.args }}
+
+  finish:
+    # Once every platform is up: one latest.json for the updater (the matrix jobs race to write
+    # theirs), and the firmware image beside the installers.
+    needs: desktop
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: firmware
+          path: firmware-out
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+      - name: latest.json and firmware
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          node .github/scripts/updater-json.mjs
+          TAG="app-v$(node -p "require('./desktop/src-tauri/tauri.conf.json').version")"
+          cp firmware-out/facet.bin "firmware-out/facet-esp32s3-${TAG#app-}.bin"
+          gh release upload "$TAG" "firmware-out/facet-esp32s3-${TAG#app-}.bin" --repo "$GITHUB_REPOSITORY" --clobber

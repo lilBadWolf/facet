@@ -1,0 +1,43 @@
+# Your own setup (server addresses etc.) and the pack built with it
+personas/_settings.local.yaml
+docs/*.local.md
+web/pack.json
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# ESP-IDF
+firmware/build/
+firmware/managed_components/
+firmware/sdkconfig
+firmware/sdkconfig.local
+firmware/pack.local.json
+firmware/sdkconfig.old
+firmware/dependencies.lock
+firmware-node/build/
+firmware-node/sdkconfig
+firmware-node/sdkconfig.old
+firmware-node/dependencies.lock
+
+# Reference clone of Waveshare's examples (467 MB) - re-clone with:
+#   git clone --depth 1 https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-2.16.git vendor/waveshare-examples
+vendor/
+
+# Tooling
+.omc/
+.vscode/
+.playwright-mcp/
+web/firmware/**/*.bin
+web/firmware/**/*.elf
+web/firmware/**/*.flasher_args.json
+
+# Desktop app (Tauri)
+desktop/node_modules/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
+desktop/src-tauri/icons/android/
+desktop/src-tauri/icons/ios/
+firmware/version.txt

@@ -1,0 +1,291 @@
+# Setup
+
+## omlx
+
+Any OpenAI-compatible model server works; these notes are for omlx
+on an Apple Silicon Mac, which serves everything Facet needs. Use its IP rather than a
+`.local` name: Windows can stall for seconds resolving those. A setup that works well:
+
+| Model id | Type | Used for |
+|---|---|---|
+| `qwen4` | VLM | chat (default). Run with thinking disabled |
+| `gemma4-e2b` | VLM | lighter alternative chat model |
+| `Qwen3-TTS-12Hz-0.6B-Base-8bit` | TTS | every persona's voice, cloned from its clip ([personas](personas.md#voices-qwen3-tts-cloning)). The app uses the biggest Base model a server has |
+
+**Speech-to-text: Parakeet.** omlx serves `/v1/audio/transcriptions` (mlx-audio). The
+default is `parakeet-ultra-mlx` (Parakeet TDT 0.6B v3): ~0.2 s for a 5-second clip warm,
+~2 s cold, and it takes 16 kHz (browser) and 24 kHz (device) WAV alike. Whisper works too,
+but only MLX conversions (`mlx-community/...`) with their Hugging Face processor files;
+`whisper-large-v3-turbo` without them fails to load with "missing the HuggingFace
+processor / feature-extractor". To use a different model, put its id in:
+- web: ⚙ Settings → *Speech-to-text model*
+- default for everything: `personas/_settings.yaml` → `stt.model`
+
+Until then, typing works and voice input shows a hint.
+
+If your server needs an API key, set it in ⚙ Settings (Send to device passes it on), or as
+`omlx.api_key` in `personas/_settings.local.yaml`.
+
+**Your own setup goes in `personas/_settings.local.yaml`** (git-ignored), merged over
+`_settings.yaml` by `tools/build_pack.py`: server addresses, the MCP tools URL, your own tool
+rules. For example:
+
+```yaml
+omlx:
+  base_url: http://192.168.1.50:1234/v1
+tools:
+  url: http://192.168.1.60:8282/sse
+```
+
+## Web face
+
+```bash
+python -m venv .venv
+.venv/Scripts/pip install pyyaml          # macOS/Linux: .venv/bin/pip
+.venv/Scripts/python tools/serve.py       # http://localhost:8765
+```
+
+- **Use `http://localhost`.** Browsers only allow the microphone on `https://` or `localhost`.
+- **Another device on your LAN** (a tablet as a dedicated face, for example) needs HTTPS:
+  `tailscale serve 8765` is the easiest route. Any reverse proxy with a certificate works too.
+- **`.local` names**: some browsers (and Playwright's Chromium) can't resolve mDNS. If the
+  page says it can't reach omlx, use the IP (`http://192.168.1.50:1234/v1`) in ⚙ Settings,
+  or open `http://localhost:8765/?server=http://192.168.1.50:1234/v1`.
+- **Kiosk**: press **F** or ⛶, or open `/?kiosk=1`. It goes fullscreen, hides the UI, hides
+  the cursor, and keeps the screen awake. **Esc** exits. Hold Space or hold anywhere to talk.
+  Arrow keys switch personas; keys 1–8 trigger expressions. **R** (or the ↻ button at the
+  face's bottom-right) replays the last thing said, from the audio already received.
+  Fullscreen covers the whole monitor, including the browser's toolbar and the taskbar. That
+  needs a real browser tab: embedded viewers (VS Code's Simple Browser, iframes, in-app
+  browsers) can only fill their own pane, and the face says so when that happens. On a second
+  monitor, drag the window there first, then press F.
+- **Model servers** (Settings ⚙): a list, each with its models. Requests go to whichever server
+  holds their model; when the same model is on two servers, the pick in
+  **Models** says which. The desktop app's **Scan network** finds servers on ports 1234, 8000,
+  8080, 8880 and 11434, and if a server stops answering at power-on it scans for the same models
+  at a new address (DHCP) and follows them.
+- URL parameters: `?persona=facet`, `?server=<url>` (just that model server, for this visit;
+  `?omlx=` also works), `?mcp=<url>`, `?kiosk=1`.
+
+## Desktop app
+
+`desktop/` wraps `web/` in a [Tauri 2](https://tauri.app) window: no browser, no
+`serve.py`. It runs on the system webview, so on Windows it's the same Edge engine as the
+browser version, in a ~4.5 MB app instead of the ~150 MB Electron would ship.
+
+Needs Node and the Rust toolchain (`rustup`). Then, from the repo root:
+
+```bash
+npm --prefix desktop install                 # once: the Tauri CLI
+npm run desktop                              # dev: a debug window on serve.py (port 8766)
+npm run desktop:build                        # app + installer (~3 min the first time)
+```
+
+- **Output:** `desktop/src-tauri/target/release/facet.exe` runs as is. The installer is
+  in `desktop/src-tauri/target/release/bundle/nsis/`.
+- **Dev mode** (`npm run desktop`) loads the face from `serve.py`, which also rebuilds
+  `pack.json`. Edit `web/` or `personas/`, then press Ctrl+R in the window; no rebuild.
+  Only changes under `desktop/src-tauri/` recompile.
+- **Release builds have the web files built in.** After changing `web/` or a persona,
+  run `npm run desktop:build` again.
+- **It serves the face at `http://localhost:47615`** inside the app, not Tauri's usual
+  custom scheme. That keeps the microphone working (it needs a secure origin), matches the
+  MCP server's CORS rules for `localhost`, and gives settings one fixed origin to live in.
+  If another program holds that port, the app can't start; change `PORT` in
+  `desktop/src-tauri/src/main.rs` and the URL in `capabilities/default.json`.
+- **Settings are separate from the browser's.** The app is its own origin, so set the model
+  server, MCP URL and volume again in ⚙ the first time. Custom personas made in the
+  browser's Studio don't carry over either: export and import them.
+- **Share on network** (⚙ Settings, desktop app only; off by default) lets phones, tablets
+  and other computers use the face in their browser, voice included. Pick one:
+  - **Local network (HTTPS):** `https://<this computer's LAN IP>:47616`, shown with a QR code.
+    The certificate is self-signed, so each device warns once (Advanced → Proceed; Safari:
+    Show Details → visit this website). Windows asks once whether to let Facet through the
+    firewall on private networks: allow it, or other devices can't connect.
+  - **Tailscale:** `https://<machine>.<tailnet>.ts.net`, with a real certificate, for devices
+    signed in to your tailnet. It runs `tailscale serve` while sharing is on and removes it
+    when you turn sharing off or quit. The first time, Tailscale Serve must be enabled for
+    the tailnet: the **Enable Tailscale Serve…** button opens that page, and the link starts
+    working as soon as it's on. (This is `serve`, tailnet only, never `funnel`.)
+
+  Shared devices talk only to the app: it relays their model-server and MCP calls
+  (`/_api/model`, `/_api/mcp`) to the servers in this app's Settings, adding this app's API
+  key if one is set. HTTPS pages can't call plain-http servers, so this is what makes voice
+  work; it also spares phones from resolving `.local` names. Each device keeps its own
+  conversation, personas and display settings. The choice is remembered and resumes when
+  the app starts.
+- **Fullscreen** fills the monitor via the window itself: **F**, **F11** or ⛶ toggles it,
+  **Esc** leaves it.
+- **The flasher works in the app:** WebView2 has Web Serial. It loads ESP Web Tools from
+  unpkg, so it needs internet, as in the browser.
+- **macOS:** build on the Mac (`npm run desktop:build` gives a `.app` and `.dmg`). It runs
+  on WKWebView, Safari's engine; the first talk asks for microphone permission.
+- **Icon:** Facet, rendered by the face engine. `desktop/icon-source.png` is the 1024 px
+  source; after replacing it, run `npm --prefix desktop run icon -- icon-source.png -o src-tauri/icons`.
+- **Linux:** builds a `.deb` and AppImage on WebKitGTK. That engine's microphone support is
+  the weakest of the three, so test voice input there before relying on it.
+
+## Device
+
+### First boot (the board just arrived)
+1. **Look before plugging in a battery**: MX1.25 polarity varies between vendors
+   ([hardware](hardware.md#verify-when-it-arrives)). USB-C alone powers it.
+2. **Plug in USB-C** (a data cable, not a charge-only one). The factory demo should come up:
+   that already shows the display, touch and mics work. A new COM port appears (Espressif's own
+   USB, VID 303A); `esptool` and `idf.py` find it.
+3. **Flash it**: the released firmware from the app's flasher (⚙ Settings → Device), or build
+   your own (below).
+4. **Wi-Fi**: right after flashing, the flasher offers **Connect to Wi-Fi** and sends the
+   network over USB (the [Improv](https://www.improv-wifi.com/serial/) protocol; its menu has
+   it later too). The board joins first and keeps the network only once it's in, so a typo
+   leaves the old one. Until it has one, it shows NO SIGNAL and waits. Building your own, you
+   can bake a network in instead with `firmware/sdkconfig.local` (git-ignored; read after
+   `sdkconfig.defaults`; a network sent over USB wins):
+   ```
+   CONFIG_FACET_WIFI_SSID="…"
+   CONFIG_FACET_WIFI_PASSWORD="…"
+   ```
+   Then watch the log. The screen shows a boot progress
+   box while it starts. Expect `audio ready at 24000 Hz`, `got ip 192.168.1.x`,
+   `wyoming: Assist satellite on port 10700`, then the persona's greeting.
+5. **Send your personas** from the desktop app ([below](#using-the-device)).
+
+If the port won't connect: hold **BOOT**, tap **RESET**, release BOOT, then flash again.
+The full image (`facet.bin` at 0x0) also overwrites NVS; the app alone goes to 0x20000.
+
+### Build without installing ESP-IDF (Docker)
+Espressif's image has everything (`espressif/idf:v5.5.2`, about 8 GB). From `firmware/`:
+```bash
+docker run --rm -v "$PWD/..:/work" -w /work/firmware espressif/idf:v5.5.2 \
+  bash -c 'idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.local" build && idf.py merge-bin -o merged.bin'
+python -m esptool --chip esp32s3 -p COM5 -b 921600 write-flash 0x0 build/merged.bin
+```
+(Drop `;sdkconfig.local` if there's no such file. Delete `sdkconfig` after changing either file.)
+
+### Install ESP-IDF v5.5 (Windows)
+1. Download the **ESP-IDF Windows installer** (online) from Espressif and choose **v5.5.x**.
+   Install to a short path such as `C:\Espressif`.
+2. It adds an **"ESP-IDF 5.5 PowerShell"** shortcut. Use that shell for `idf.py`.
+3. Or install the **ESP-IDF VS Code extension** and pick v5.5 in its setup wizard.
+
+### Build and flash
+```powershell
+cd D:\Projects\waveshare
+python tools\build_pack.py            # refresh web\pack.json (embedded in firmware)
+cd firmware
+idf.py set-target esp32s3
+idf.py menuconfig                     # Facet -> Wi-Fi SSID/password, model server URL, volume, ESP-NOW link
+idf.py build
+idf.py -p COM5 flash monitor          # your COM port; Ctrl+] exits the monitor
+```
+The first build downloads the Waveshare BSP, LVGL and mDNS through the component manager.
+
+If the port won't connect: hold **BOOT**, tap **PWR/RESET**, release BOOT.
+
+**Power it from a strong port.** With no battery fitted, the radio's start-up spike is more than an unpowered USB hub gives: the AXP2101 cuts power the moment Wi-Fi starts (screen goes dark, the COM port disappears). Use a port on the PC itself, a powered hub, or a 5 V 2.5 A+ supply such as a Raspberry Pi adapter. The boot log line `pmu: last power-off: ...` says why it last went off.
+
+### Using the device
+
+| Do | To |
+|---|---|
+| Hold the screen, talk, let go | talk to the persona (a touch that moves is a swipe, not talking) |
+| Swipe left or right | change persona. It starts on the last one used after a power cycle |
+| Tap the side button (Key3, GPIO18) | replay the last reply, from the audio already received |
+| Hold the side button 1 s | sleep: the screen dims to a SLEEP banner, the mic is off and reminders wait. A tap of the button or the screen wakes it and the persona greets you |
+
+When the persona ends on a question, it **listens for your answer** without a touch (the
+screen's edges glow while it listens; it stops after you go quiet). Now and then it says an
+**idle line** ([personas](personas.md#idle-lines)). Both follow the desktop app's Settings once
+you Send to device.
+
+The screen shows **NO SIGNAL** when it's offline. Volume is `CONFIG_FACET_VOLUME` in
+menuconfig (default 100, i.e. 0 dB; the firmware adds up to 2× gain on top, with a limiter).
+
+**Send to device.** In the desktop app, open the Studio and click **Send to device**. **Find**
+scans the network for Facets (or type the board's IP), then **Send** puts every persona you
+show in the app on the board: faces, cloned voices and personalities. Hidden personas stay
+behind. It also sends the app's model servers, the captions setting, the persona showing now
+and the computer's time zone, then the board restarts with them. Send again after changing a
+persona. **Find** needs the desktop app; elsewhere, type the IP. Wi-Fi settings aren't sent:
+they stay in the firmware.
+
+**Tools** work as on the web, through the same MCP server ([tools](tools.md)). The device
+uses the server's streamable-HTTP endpoint (`/voice/mcp` for a `/voice/sse` URL).
+
+### Home Assistant
+
+The board shows up in Home Assistant as an **Assist satellite** (Wyoming protocol, port
+10700), so HA can make it **announce** things. Talking to it still goes to the personas; HA
+never listens through it.
+
+1. HA discovers it on its own (mDNS): **Settings → Devices & services** lists a discovered
+   **Wyoming Protocol** device named Facet. Click **Add**. (If not: **Add integration → Wyoming Protocol**,
+   host = the board's IP, port 10700.)
+2. The **Voice Satellite setup** wizard asks how to process voice. Pick **Focused local
+   processing**: HA only needs its own text-to-speech (Piper) for announcements. Skip any
+   wake-word step; the board doesn't use one.
+3. Test it: **Developer tools → Actions → Assist satellite: Announce**, pick the Facet and type
+   a message. The board stops what it was saying and speaks it in HA's voice, then goes back
+   to idle (or stays asleep, if it was).
+
+Use the same action in automations ("the washer is done", "someone's at the door"). The
+announcement uses HA's voice, not the persona's: HA sends finished audio.
+
+### Body node (ESP32-C3 Super Mini)
+The template in `firmware-node/` finds the face over ESP-NOW and pairs with it
+([details](capabilities.md#the-c3-super-minis-body-nodes)). It needs no Wi-Fi settings.
+```powershell
+cd D:\Projects\waveshare\firmware-node
+idf.py set-target esp32c3
+idf.py menuconfig                     # Facet node -> role (wheels/head/lights/senses)
+idf.py -p COM6 flash monitor
+```
+With the face running, the node's LED blinks fast while it searches, then pulses once it's
+connected, and stays lit while the face is speaking. Hold **BOOT** for 3 s to make it
+forget its face and pair with the next one it hears.
+
+### Publish for the browser flasher
+From an ESP-IDF shell (Git Bash works for the script): `./tools/release_firmware.sh`.
+It builds, merges the image, and writes `web/firmware/facet.bin` plus
+`manifest.json`. Then `/flash.html` can flash any board from Chrome or Edge.
+The page loads ESP Web Tools from unpkg, so that page needs internet access.
+
+## Releasing
+
+A push to `main` on GitHub runs [.github/workflows/publish.yml](../.github/workflows/publish.yml):
+
+1. the tests (node and pytest);
+2. the firmware, in Espressif's ESP-IDF v5.5.2 action, with the default persona pack;
+3. the desktop app for Windows, macOS (Apple Silicon) and Linux, with that firmware inside for
+   its flasher, signed for the updater;
+4. one `latest.json` for the updater, and the firmware image on the release.
+
+The release is `app-v<version>`, from `desktop/src-tauri/tauri.conf.json`; `RELEASE.md` is its
+notes. To release: bump the version there (and in `desktop/src-tauri/Cargo.toml`), rewrite
+`RELEASE.md`, push to `main`. Pushing without a bump rebuilds the same release.
+
+The updater key: the public half is in `tauri.conf.json` (`plugins.updater.pubkey`); the private
+half goes in the repo secret `TAURI_SIGNING_PRIVATE_KEY` (and its password, if it has one, in
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`). Lose it and installed apps can't update any more: keep
+a copy somewhere safe.
+
+## Tests
+
+```bash
+npm test          # node tests for the chunker/tags/persona switch + pytest for the pack
+```
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| "Can't reach omlx" | Is the server's machine awake? Try the IP instead of `.local`. Check the port (omlx: 1234). |
+| First reply takes about 10 s | A model was cold (omlx unloads idle models). The keepalive prevents repeats. |
+| Device: "Couldn't look for devices" or no Facet found | The board and the computer must be on the same network. Type its IP instead (the boot log prints `got ip`). |
+| Device shows NO SIGNAL | It lost Wi-Fi (it reconnects on its own), or the chat server didn't answer the last turn (talk again once the server is up). |
+| Device answers but gets the day wrong | Send to device again from the desktop app, so it gets the time zone. |
+| HA announcement does nothing | Check the board's log for `wyoming:` lines; HA must reach port 10700 on the board. |
+| Replies start with odd reasoning text | The model ignored `enable_thinking:false`. The chunker strips `<think>`, but switch models if it persists. |
+| Voice input says no STT model | Load Parakeet (or another STT model) in omlx and check the id (see above). |
+| Mic permission denied | Use `http://localhost` or HTTPS. Check browser site settings. |
+| Studio picture save fails | localStorage is full (about 5 MB). Delete unused custom personas or use smaller images. |
