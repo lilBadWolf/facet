@@ -428,6 +428,76 @@ export const CHARACTERS = {
     },
   },
 
+
+  // Clock: a round orange wall clock with a face of its own; hands parked at ten past ten.
+  clock: {
+    label: "Clock",
+    base(c) {
+      const cx = 240, cy = 246, R = 212;
+      ellipse(c, cx + 6, cy + 10, R, R); c.fillStyle = "rgba(0,0,0,0.18)"; c.fill();       // drop shadow
+      ellipse(c, cx, cy, R, R); paint(c, "#D2601C", 5);                                    // rim
+      ellipse(c, cx, cy, R - 20, R - 20);
+      const g = c.createRadialGradient(cx - 50, cy - 70, 20, cx, cy, R);
+      g.addColorStop(0, "#FFC46A"); g.addColorStop(0.6, "#F99A34"); g.addColorStop(1, "#E9792A");
+      paint(c, g, 4);
+      ellipse(c, cx - 96, cy - 120, 46, 20, -0.7); c.fillStyle = "rgba(255,255,255,0.28)"; c.fill();  // glass glint
+      for (let i = 0; i < 12; i++) {                                                       // hour marks
+        const a = (i * TAU) / 12, big = i % 3 === 0, r0 = R - 34, r1 = big ? R - 64 : R - 46;
+        c.beginPath(); c.moveTo(cx + Math.sin(a) * r0, cy - Math.cos(a) * r0); c.lineTo(cx + Math.sin(a) * r1, cy - Math.cos(a) * r1);
+        c.strokeStyle = INK; c.lineWidth = big ? 9 : 5; c.lineCap = "round"; c.stroke();
+      }
+      for (const s of [-1, 1]) { ellipse(c, cx + s * 104, 296, 26, 15); c.fillStyle = "rgba(232,70,60,0.35)"; c.fill(); }  // cheeks
+      const px = cx, py = 268;                                                              // hands at 10:10
+      for (const [a, len, w] of [[-TAU / 6 + 0.09, 40, 8], [TAU / 6 - 0.03, 56, 6]]) {
+        c.beginPath(); c.moveTo(px, py); c.lineTo(px + Math.sin(a) * len, py - Math.cos(a) * len);
+        c.strokeStyle = INK; c.lineWidth = w; c.lineCap = "round"; c.stroke();
+      }
+      ellipse(c, px, py, 10, 10); paint(c, "#FFD089", 3.5);
+    },
+    features(c, face) {
+      const P = face.p;
+      for (const side of [-1, 1]) {
+        const ex = 240 + side * 56, ey = 196, rx = 36, ry = 48;
+        bigEye(c, face, ex, ey, rx, ry, 17, side, "#FCAE4C");
+        // lashes flare off the upper outer edge; as the lid drops they ride its line, and
+        // point down when the eye is shut
+        const open = clamp(side < 0 ? P.eyeOpenL.x : P.eyeOpenR.x, 0, 1);
+        const lidY = Math.min(ey - ry + (1 - open) * ry * 2.05, ey + ry * 0.98);
+        for (let i = 0; i < 3; i++) {
+          const th = -1.25 + i * 0.32;                                                     // angle up from the outer side
+          let x = ex + side * Math.cos(th) * rx, y = ey + Math.sin(th) * ry;
+          let dx = side * Math.cos(th), dy = Math.sin(th);
+          if (y < lidY) {
+            const k = Math.sqrt(Math.max(0, 1 - ((lidY - ey) / ry) ** 2));
+            x = ex + side * rx * k * (0.55 + i * 0.22); y = lidY;
+            if (open < 0.3) { dx = side * (0.5 + i * 0.25); dy = 0.85; }
+          }
+          c.beginPath(); c.moveTo(x, y);
+          c.quadraticCurveTo(x + dx * 9, y + dy * 9 - (dy < 0 ? 0 : 2), x + dx * 16 + side * 4, y + dy * 15);
+          c.strokeStyle = INK; c.lineWidth = 4; c.lineCap = "round"; c.stroke();
+        }
+        brow(c, face, 240 + side * 58, 128, 46, 5, side, INK, 9);
+      }
+      // grin: D-shaped mouth with a tongue, small curled corners
+      const w = 128 * P.mouthWidth.x, y = 318, smile = P.smile.x, open = clamp(P.mouthOpen.x, 0, 1.2);
+      const depth = 12 + open * 58 + Math.max(0, smile) * 26;
+      const lx = 240 - w / 2, rx = 240 + w / 2, ly = y - smile * 9 + P.mouthSkew.x * 5, ry = y - smile * 9 - P.mouthSkew.x * 9;
+      const path = (k) => { k.moveTo(lx, ly); k.quadraticCurveTo(240, y + 6 - smile * 3, rx, ry); k.bezierCurveTo(rx - 10, y + depth * 1.2, lx + 10, y + depth * 1.2, lx, ly); k.closePath(); };
+      if (depth > 18) {
+        c.beginPath(); path(c); paint(c, "#5C1515", 0);
+        clipTo(c, path, () => {
+          c.fillStyle = "#FFFFFF"; c.fillRect(lx, Math.min(ly, ry) - 4, w, 11);                // teeth
+          ellipse(c, 240, y + depth * 0.95, w * 0.26, depth * 0.35); c.fillStyle = "#F07A5C"; c.fill();
+        });
+        c.beginPath(); path(c); paint(c, null, 4.5);
+      } else {
+        c.beginPath(); c.moveTo(lx, ly); c.quadraticCurveTo(240, y + depth * 1.6, rx, ry); paint(c, null, 4.5);
+      }
+      for (const [x, yy, s] of [[lx, ly, -1], [rx, ry, 1]]) {
+        c.beginPath(); c.moveTo(x - s * 3, yy - 9); c.quadraticCurveTo(x + s * 5, yy - 1, x - s * 2, yy + 8); paint(c, null, 3.5);
+      }
+    },
+  },
 };
 
 const baseCache = new Map();

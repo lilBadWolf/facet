@@ -72,7 +72,7 @@ applied at composite time).
 Each character in `web/toon.js` is a static base (head, hair, hat, clothes), drawn once and
 cached, plus eyes, brows and a lip-synced mouth drawn every frame from the springs.
 Characters: `yesman` (smiley screen), `mk2` (soldier with a cigar), `victor` (cowboy with a cigarette), `jane` (brunette
-starlet), `marilyn` (blonde starlet). A persona naming a character that isn't drawn falls
+starlet), `marilyn` (blonde starlet), `clock` (a round orange wall clock with lashes, hands parked at ten past ten). A persona naming a character that isn't drawn falls
 back to the `facet` face. Like every style, cartoons reach the board as sprites the app
 draws when it sends the persona (`web/render.js`), so they look the same there.
 
