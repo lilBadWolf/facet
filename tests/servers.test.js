@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ModelServers, kindOf, movedTo, deviceSettings } from "../web/servers.js";
+import { ModelServers, kindOf, movedTo, deviceSettings, withoutKeys } from "../web/servers.js";
+import { authHeaders } from "../web/auth.js";
 import { settingsFrom, settingsToSave, packServers } from "../web/store.js";
 
 const MAC = "http://192.168.1.20:1234/v1", BOX = "http://192.168.1.30:8000/v1";
@@ -105,4 +106,52 @@ test("the device's pack: the chat server is the main one, voice gets its own whe
   const none = new ModelServers({ servers: [{ url: MAC, key: "" }] });
   none.state.set(MAC, { ok: false, models: [] });
   assert.deepEqual(deviceSettings(base, {}, none), base);      // unreachable: leave it alone
+});
+
+test("keys: a plain key is a Bearer token, \"Name: value\" is that header", () => {
+  assert.deepEqual(authHeaders(""), {});
+  assert.deepEqual(authHeaders(undefined), {});
+  assert.deepEqual(authHeaders("  sk-abc "), { Authorization: "Bearer sk-abc" });
+  assert.deepEqual(authHeaders("X-API-Key: s3cret"), { "X-API-Key": "s3cret" });
+  assert.deepEqual(authHeaders("Authorization: Basic dTpw"), { Authorization: "Basic dTpw" });
+  assert.deepEqual(authHeaders("user:pass"), { Authorization: "Bearer user:pass" });   // no space: a key
+  assert.deepEqual(authHeaders("my key: x"), { Authorization: "Bearer my key: x" });   // not a header name
+  const hub = twoServers();
+  assert.deepEqual(hub.headers(hub.list[0], { "Content-Type": "application/json" }),
+    { Authorization: "Bearer k", "Content-Type": "application/json" });
+  assert.deepEqual(hub.headers(hub.list[1]), {});
+});
+
+test("the device's pack carries each server's key, and the MCP server and its key", () => {
+  const base = { omlx: { base_url: "http://old/v1", api_key: "" }, llm: { model: "qwen4" }, stt: { model: "parakeet-ultra-mlx" },
+    tts: { model: "Qwen3-TTS-12Hz-0.6B-Base-8bit" }, tools: { url: "http://pack/sse", allow: [] } };
+  const hub = new ModelServers({ servers: [{ url: MAC, key: "mac-key" }, { url: BOX, key: "X-API-Key: box" }], routes: { tts: BOX } });
+  hub.state.set(MAC, { ok: true, models: [{ id: "qwen4", kind: "chat" }, { id: "parakeet-ultra-mlx", kind: "stt" }] });
+  hub.state.set(BOX, { ok: true, models: [{ id: "Qwen3-TTS-12Hz-0.6B-Base-8bit", kind: "tts" }] });
+  hub.checked = true;
+  const out = deviceSettings(base, { routes: { tts: BOX }, mcpUrl: "http://box:8282/voice/sse", mcpKey: "mcp-key" }, hub);
+  assert.equal(out.omlx.api_key, "mac-key");
+  assert.equal(out.llm.api_key, undefined);                   // on the main server: its key
+  assert.equal(out.tts.base_url, BOX);
+  assert.equal(out.tts.api_key, "X-API-Key: box");
+  assert.deepEqual(out.tools, { url: "http://box:8282/voice/sse", allow: [], api_key: "mcp-key" });
+  // Tools off, or no key: no key goes.
+  assert.equal(deviceSettings(base, { mcpUrl: "", mcpKey: "mcp-key" }, hub).tools.api_key, undefined);
+  assert.equal(deviceSettings(base, {}, hub).tools.url, "http://pack/sse");   // no choice made: the pack's
+  // The MCP part goes even when no model server answered.
+  const down = new ModelServers({ servers: [{ url: MAC, key: "" }] });
+  down.state.set(MAC, { ok: false, models: [] });
+  assert.equal(deviceSettings(base, { mcpKey: "mcp-key" }, down).tools.api_key, "mcp-key");
+  // An export keeps none of them.
+  const bare = withoutKeys(out);
+  for (const part of ["omlx", "llm", "stt", "tts", "tools"]) assert.ok(!bare[part]?.api_key, part);
+  assert.equal(bare.tts.base_url, BOX);
+  assert.equal(out.omlx.api_key, "mac-key");                   // withoutKeys copies
+});
+
+test("settings: the MCP key is saved, and not when empty", () => {
+  const s = settingsFrom({ mcpKey: "abc" }, pack);
+  assert.equal(s.mcpKey, "abc");
+  assert.equal(settingsToSave(s, pack).mcpKey, "abc");
+  assert.equal(settingsToSave(settingsFrom({}, pack), pack).mcpKey, undefined);
 });

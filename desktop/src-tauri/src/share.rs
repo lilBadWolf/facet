@@ -45,6 +45,8 @@ pub struct ShareConfig {
     /// The model servers, in the page's order (chat on one, voices on another, …).
     pub servers: Vec<ModelServer>,
     pub mcp_url: String,
+    /// The MCP server's key, added to every relayed MCP call (see `auth_header`).
+    pub mcp_key: String,
     /// Older saves had a single server: model_url + api_key. Read, never written.
     #[serde(skip_serializing)]
     pub model_url: String,
@@ -88,6 +90,7 @@ pub struct ShareStatus {
 struct Upstream {
     servers: Vec<ModelServer>,
     mcp_url: String,
+    mcp_key: String,
 }
 
 struct Running {
@@ -144,7 +147,7 @@ impl Share {
 
     pub async fn apply(&self, app: &AppHandle, cfg: ShareConfig) -> ShareStatus {
         let cfg = ShareConfig { servers: cfg.model_servers(), model_url: String::new(), api_key: String::new(), ..cfg };
-        *self.upstream.write().unwrap() = Upstream { servers: cfg.servers.clone(), mcp_url: cfg.mcp_url.clone() };
+        *self.upstream.write().unwrap() = Upstream { servers: cfg.servers.clone(), mcp_url: cfg.mcp_url.clone(), mcp_key: cfg.mcp_key.clone() };
         if let Some(dir) = config_path(app).parent() {
             let _ = std::fs::create_dir_all(dir);
         }
@@ -387,14 +390,14 @@ async fn handle(State(ctx): State<Arc<Ctx>>, req: Request) -> Response {
                 Some(q) => format!("{}{sep}{q}", up.mcp_url),
                 None => up.mcp_url.clone(),
             };
-            return relay(&ctx, req, target, None, Some(&up.mcp_url)).await;
+            return relay(&ctx, req, target, Some(&up.mcp_key), Some(&up.mcp_url)).await;
         }
         let Ok(base) = reqwest::Url::parse(&up.mcp_url) else {
             return text(StatusCode::BAD_GATEWAY, "The Facet app's MCP URL isn't valid.");
         };
         let rest = &path["/_api/mcp-origin".len()..];
         let target = format!("{}{rest}{query}", base.origin().ascii_serialization());
-        return relay(&ctx, req, target, None, None).await;
+        return relay(&ctx, req, target, Some(&up.mcp_key), None).await;
     }
 
     if req.method() != Method::GET && req.method() != Method::HEAD {
@@ -427,6 +430,24 @@ fn server_path(rest: &str) -> (usize, &str) {
 }
 
 /// Forwards the request and streams the answer back (token streams, audio, MCP events).
+/// What a key from Settings sends, as web/auth.js reads it: a plain key is
+/// `Authorization: Bearer <key>`; "Name: value" (name, colon, space) is that header as is.
+fn auth_header(key: &str) -> Option<(header::HeaderName, HeaderValue)> {
+    let key = key.trim();
+    if key.is_empty() {
+        return None;
+    }
+    if let Some((name, value)) = key.split_once(':') {
+        let named = name.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+        if named && value.starts_with(char::is_whitespace) && !value.trim().is_empty() {
+            let name = header::HeaderName::from_bytes(name.as_bytes()).ok()?;
+            return Some((name, HeaderValue::from_str(value.trim()).ok()?));
+        }
+    }
+    Some((header::AUTHORIZATION, HeaderValue::from_str(&format!("Bearer {key}")).ok()?))
+}
+
 /// `mcp_sse` is the MCP URL when this is the MCP endpoint, whose event stream names the
 /// URL to post messages to: that gets rewritten to go through the relay too.
 async fn relay(ctx: &Ctx, req: Request, target: String, api_key: Option<&str>, mcp_sse: Option<&str>) -> Response {
@@ -438,12 +459,8 @@ async fn relay(ctx: &Ctx, req: Request, target: String, api_key: Option<&str>, m
         }
         headers.append(k.clone(), v.clone());
     }
-    if let Some(key) = api_key.filter(|k| !k.is_empty()) {
-        if !headers.contains_key(header::AUTHORIZATION) {
-            if let Ok(v) = HeaderValue::from_str(&format!("Bearer {key}")) {
-                headers.insert(header::AUTHORIZATION, v);
-            }
-        }
+    if let Some((name, value)) = api_key.and_then(auth_header) {
+        headers.insert(name, value);   // the app's key, not whatever the page sent
     }
     let mut request = ctx.client.request(parts.method.clone(), &target).headers(headers);
     if parts.method != Method::GET && parts.method != Method::HEAD {
@@ -632,7 +649,20 @@ fn qr_svg(url: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::server_path;
+    use super::{auth_header, server_path};
+
+    #[test]
+    fn reads_keys_like_the_page_does() {
+        let h = |k: &str| auth_header(k).map(|(n, v)| (n.to_string(), v.to_str().unwrap().to_string()));
+        assert_eq!(h(""), None);
+        assert_eq!(h("  "), None);
+        assert_eq!(h("sk-abc"), Some(("authorization".into(), "Bearer sk-abc".into())));
+        assert_eq!(h("X-API-Key: s3cret"), Some(("x-api-key".into(), "s3cret".into())));
+        assert_eq!(h("Authorization: Basic dTpw"), Some(("authorization".into(), "Basic dTpw".into())));
+        // No space after the colon, or not a header name: a plain key.
+        assert_eq!(h("user:pass"), Some(("authorization".into(), "Bearer user:pass".into())));
+        assert_eq!(h("my key: x"), Some(("authorization".into(), "Bearer my key: x".into())));
+    }
 
     #[test]
     fn picks_the_server_from_the_path() {

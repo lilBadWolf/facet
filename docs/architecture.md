@@ -66,7 +66,10 @@ Key behaviours, in both brains:
 - **Expression tags.** The style rules let the model start a sentence with `[happy]`,
   `[smug]`, and so on. The tag is stripped before TTS and sent to the face.
 - **Think blocks.** qwen4 is a reasoning model. We disable thinking
-  (`chat_template_kwargs.enable_thinking=false`), and the chunker also drops any
+  (`chat_template_kwargs.enable_thinking=false`, from the pack's `llm.extra_body`). Strict
+  servers such as OpenAI's refuse unknown fields. When a server refuses one by name (400 or
+  422), the app and the board send that chat again without `extra_body`, and keep leaving it
+  out for that server. The chunker also drops any
   `<think>…</think>` that still comes through, even when the tags are split across stream deltas.
 - **Barge-in.** Starting to talk aborts the current turn (`AbortController` / generation
   counter) and flushes queued audio.

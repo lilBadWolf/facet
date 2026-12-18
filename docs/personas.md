@@ -72,15 +72,22 @@ short and in character: they're heard out of nowhere.
 
 ## Voices: Qwen3-TTS cloning
 
-There is **one speech engine**: Qwen3-TTS Base, which clones a voice from a short clip. The
-app uses the biggest Base model a server lists (so a 1.7B is used if loaded); the device uses
-the model in its pack. Only that one speech model is ever called, so the model server never
-holds two at once. There's no fallback: if the model isn't on the server, the face says so
-instead of talking.
+There is **one speech model** for every persona. By default it's Qwen3-TTS Base, which clones
+a voice from a short clip: the app uses the biggest Base model a server lists (so a 1.7B is
+used if loaded), and the device uses the model Studio sent it. Only that one speech model is
+ever called, so the model server never holds two at once. There's no fallback: if the model
+isn't on the server, the face says so instead of talking.
+
+**Other speech models.** **⚙ Settings → Voice** can pick any speech model a server lists
+instead (OpenAI's `tts-1`, Kokoro-FastAPI's `kokoro`…). Those get the standard OpenAI request
+with a voice name and no clip: the persona's `voice` (the Studio's *Voice name*), else the
+pack's `tts.voice` (`alloy`). The clip stays with the persona, so going back to Qwen brings
+the cloned voice back.
 
 | Persona field | Meaning |
 |---|---|
 | `qwen: { ref_audio: <base64 WAV>, ref_text: "exact words" }` | the voice clip and its words. With no clip, Qwen's plain default voice |
+| `voice` | the voice name for speech models that don't clone (e.g. `nova`, `af_heart`) |
 | `speed` | speaking speed, 0.7–1.3 |
 
 **Cloning a voice.** In the Studio's *Voice* section, upload a clip of one person talking.

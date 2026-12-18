@@ -7,8 +7,9 @@ import { toolLabel } from "./mcp.js";
 import { AudioIO } from "./audio.js";
 import { loadPack, onlyAvailable, loadSettings, saveSettings } from "./store.js";
 import { sharedServers } from "./share.js";
-import { TTS_LABEL, modelFor } from "./voices.js";
+import { TTS_LABEL, modelFor, clones, noModelMessage } from "./voices.js";
 import { kindOf, hostOf, movedTo } from "./servers.js";
+import { authHeaders } from "./auth.js";
 import { endsWithQuestion } from "./text.js";
 import { IdleTimer, idleConfig, pickLine } from "./idle.js";
 
@@ -21,12 +22,12 @@ const settings = loadSettings(pack);
 // Opened from another device via the desktop app's "Share on network": use its relays.
 const shared = await sharedServers();
 const own = shared && { ...settings };          // this device's own choices, kept for saving
-if (shared) Object.assign(settings, shared, { routes: {} });
+if (shared) Object.assign(settings, shared, { routes: {}, mcpKey: "" });   // the relay adds keys
 // Remembered as soon as they change. A shared page saves only its model picks: the app
 // sharing it decides the servers.
 function persist() {
-  const { llmModel, sttModel } = settings;
-  saveSettings(shared ? { ...own, llmModel, sttModel } : settings, pack);
+  const { llmModel, sttModel, ttsModel } = settings;
+  saveSettings(shared ? { ...own, llmModel, sttModel, ttsModel } : settings, pack);
   shareRefresh?.();
 }
 
@@ -204,7 +205,9 @@ async function pollReminders() {
   const base = reminderBase();
   if (!powered || !base) return;
   try {
-    const r = await fetch(`${base}/reminders/claim?client=${reminderClient}`, { method: "POST" });
+    // A shared page goes through the app's relay, which adds the key itself.
+    const headers = shared ? {} : authHeaders(settings.mcpKey);
+    const r = await fetch(`${base}/reminders/claim?client=${reminderClient}`, { method: "POST", headers });
     if (r.ok) dueReminders.push(...(await r.json()).map((x) => x.text).filter(Boolean));
   } catch { /* tool server unreachable: ask again next time */ }
   sayReminders();
@@ -297,7 +300,7 @@ $("power").onclick = async () => {
   face.setState("idle");
   const chat = brain.chatModel(), stt = brain.sttModel();
   const hasStt = servers.has(stt);
-  if (!modelFor(brain.ttsModels)) status(`${TTS_LABEL} (a Base model) isn't on any model server, so the persona can't talk. Load it on one.`, true);
+  if (!brain.ttsModel()) status(noModelMessage(brain.ttsModels, settings.ttsModel), true);
   else if (!servers.has(chat)) status(`The chat model “${chat}” isn't on any model server. Load it, or pick another in Settings ⚙.`, true);
   else if (moved.length) status(`Found the model server at its new address: ${moved.join(", ")}.`);
   else if (!hasStt) status(`Voice input needs the speech-to-text model “${stt}” on a model server. Typing works now.`);
@@ -517,14 +520,14 @@ if (shared) $("srv-actions").hidden = true;
 
 // ---- models: one pick per job; an option is a model on a particular server ----
 // Values are JSON [model, server url]; ["", ""] is the pack default.
-function modelSelect(sel, kind, current, pinned, fallback) {
+function modelSelect(sel, kind, current, pinned, fallback, label = (id) => id) {
   const opts = [new Option(`Default (${fallback})` + (servers.checked && !servers.has(fallback) ? ": not on any server" : ""), "[\"\",\"\"]")];
   for (const s of servers.report().filter((s) => s.ok)) {
     const ids = s.models.filter((m) => m.kind === kind).map((m) => m.id);
     if (!ids.length) continue;
     const g = el("optgroup");
     g.label = shared ? "Relayed by the Facet app" : hostOf(s.url);
-    g.append(...ids.map((id) => new Option(id, JSON.stringify([id, s.url]))));
+    g.append(...ids.map((id) => new Option(label(id), JSON.stringify([id, s.url]))));
     opts.push(g);
   }
   sel.replaceChildren(...opts);
@@ -538,27 +541,18 @@ function modelSelect(sel, kind, current, pinned, fallback) {
   sel.prepend(missing);
   sel.value = missing.value;
 }
-// The voice is always Qwen3-TTS (cloning each persona's clip); only the server is picked.
-function voiceSelect() {
-  const sel = $("s-tts"), opts = [];
-  for (const s of servers.report().filter((s) => s.ok)) {
-    const model = modelFor(s.models.filter((m) => m.kind === "tts").map((m) => m.id));
-    if (model) opts.push(new Option(`${model}, on ${shared ? "the relayed server" : hostOf(s.url)}`, JSON.stringify([model, s.url])));
-  }
-  if (!opts.length) opts.push(new Option(TTS_LABEL + (servers.checked ? " (not on any server)" : ""), JSON.stringify(["", ""])));
-  sel.replaceChildren(...opts);
-  const where = settings.routes?.tts || servers.serverFor(modelFor(brain.ttsModels), "tts")?.url || "";
-  const match = [...sel.options].find((o) => JSON.parse(o.value)[1] === where);
-  if (match) sel.value = match.value;
-}
 function renderModels() {
   const s = pack.settings;
   modelSelect($("s-llm"), "chat", settings.llmModel, settings.routes?.chat, s.llm.model);
   modelSelect($("s-stt"), "stt", settings.sttModel, settings.routes?.stt, s.stt.model);
-  voiceSelect();
+  // Voice: one speech model for every persona. Default: the biggest Qwen3-TTS Base, which
+  // clones each persona's clip; any other model speaks with a voice name instead.
+  const ttsDefault = modelFor(brain.ttsModels) || `${TTS_LABEL} Base`;
+  modelSelect($("s-tts"), "tts", settings.ttsModel, settings.routes?.tts, ttsDefault,
+    (id) => (clones(id) ? `${id} (clones voices)` : id));
   // Where each job goes, when there's more than one server to choose from.
   const note = $("s-models-note");
-  const tts = modelFor(brain.ttsModels);
+  const tts = brain.ttsModel();
   const jobs = [["Chat", brain.chatModel(), "chat"], ["Voice", tts, "tts"], ["Speech-to-text", brain.sttModel(), "stt"]];
   const missing = servers.checked ? jobs.filter(([, m]) => !m || !servers.has(m)).map(([j]) => j) : [];
   note.classList.toggle("err", missing.length > 0);
@@ -578,14 +572,16 @@ function pick(sel, job, field) {
 }
 pick($("s-llm"), "chat", "llmModel");
 pick($("s-stt"), "stt", "sttModel");
-pick($("s-tts"), "tts");
+pick($("s-tts"), "tts", "ttsModel");
 renderServers();
 renderModels();
 
 // ---- tools ----
 $("s-mcp").value = settings.mcpUrl ?? pack.settings.tools?.url ?? "";
-$("s-mcp").onchange = () => {
+$("s-mcp-key").value = settings.mcpKey || "";
+$("s-mcp").onchange = $("s-mcp-key").onchange = () => {
   settings.mcpUrl = $("s-mcp").value.trim();
+  settings.mcpKey = $("s-mcp-key").value.trim();
   persist();
   if (powered) brain.tools();   // reconnect now, not at the next question
 };
@@ -593,6 +589,7 @@ if (shared) {
   $("s-mcp").disabled = true;
   $("s-mcp").title = "Set by the Facet app sharing this page";
   $("s-mcp").value = shared.mcpUrl ? "Relayed by the Facet app" : "(off in the Facet app)";
+  $("s-mcp-key").closest("label").hidden = true;
 }
 
 // ---- settings sections: collapsible, remembered ----
@@ -663,6 +660,7 @@ if (invoke) {
   const cfg = (mode) => ({
     mode, servers: settings.servers,
     mcpUrl: settings.mcpUrl ?? pack.settings.tools?.url ?? "",
+    mcpKey: settings.mcpKey || "",
   });
   let first = "", enableUrl = "", poll;
   const show = (s) => {

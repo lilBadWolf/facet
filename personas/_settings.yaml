@@ -33,10 +33,13 @@ llm:
   history_turns: 12
 
 tts:
-  # Qwen3-TTS Base for every persona, cloning each one's voice from its reference clip
-  # (made in the Studio). The app picks the biggest Base model a server has; this id is the
-  # device's fallback until a pack exported from the app names one.
+  # One speech model for every persona. By default Qwen3-TTS Base, cloning each one's voice
+  # from its reference clip (made in the Studio): the app picks the biggest Base model a
+  # server has, and this id is the device's fallback until the app sends one. Settings → Voice
+  # can pick any other speech model (OpenAI's, Kokoro…): those speak with the persona's
+  # `voice` name, else this one.
   model: Qwen3-TTS-12Hz-0.6B-Base-8bit
+  voice: alloy             # OpenAI's name; Kokoro-FastAPI maps it too
   sample_rate: 24000       # Qwen3-TTS returns 24 kHz s16le mono for response_format=pcm
 
 # Listen for the answer: when a reply ends in a question, the face listens without the

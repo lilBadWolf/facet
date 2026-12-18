@@ -1,28 +1,43 @@
-// Speech: Qwen3-TTS (Base) for every persona, cloning each one's voice from a reference clip:
+// Speech: one model for every persona, so a server never holds two at once.
+// By default that's Qwen3-TTS (Base), cloning each persona's voice from a reference clip:
 //   qwen: { ref_audio: "<base64 WAV>", ref_text: "..." }
-// A persona with no clip speaks in Qwen's plain default voice. One speech model only, so omlx
-// never holds two at once.
+// A persona with no clip speaks in Qwen's plain default voice. Settings can pick any other
+// speech model instead (OpenAI's, Kokoro…): those get the standard request, with a voice name
+// (the persona's `voice`, else the pack's tts.voice) and no clip.
+// A picked model that's missing is an error: never a quiet switch to another model.
 
 export const TTS_LABEL = "Qwen3-TTS";
 const MATCH = /qwen3-tts.*base/i;
+export const DEFAULT_VOICE = "alloy";   // OpenAI's; Kokoro-FastAPI maps it too
+
+// Whether this speech model clones from a clip (Qwen3-TTS Base) or takes a voice name.
+export const clones = (model) => MATCH.test(model || "");
 
 // Bigger first: 1.7B clones better than 0.6B, when the server has it.
 const size = (id) => Number(/(\d+(?:\.\d+)?)B/i.exec(id)?.[1] || 0);
 
-// The speech model among a server's model ids, or null (none, or the list is unknown).
-export function modelFor(models) {
+// The speech model to use, given the speech model ids on all servers (null: not checked yet).
+// picked (Settings): that model, if a server has it. Otherwise the biggest Qwen3-TTS Base.
+// null when there's none.
+export function modelFor(models, picked = "") {
+  if (picked) return !models || models.includes(picked) ? picked : null;
   return (models || []).filter((id) => MATCH.test(id)).sort((a, b) => size(b) - size(a))[0] || null;
 }
 
-// Request body for /audio/speech. Throws if no Qwen3-TTS Base model is on any server.
-export function speechBody(persona, text, models) {
-  const model = modelFor(models);
-  if (!model) {
-    throw new Error(models
-      ? `${TTS_LABEL} (a Base model) isn't on any model server. Load it on one so the persona can talk.`
-      : `Couldn't check the model servers for ${TTS_LABEL}.`);
-  }
+// Why modelFor found nothing, for the status line.
+export function noModelMessage(models, picked = "") {
+  if (!models) return `Couldn't check the model servers for a speech model.`;
+  if (picked) return `The voice model ${picked} isn't on any model server. Load it, or pick another in Settings → Voice.`;
+  return `${TTS_LABEL} (a Base model) isn't on any model server. Load it on one, or pick another speech model in Settings → Voice.`;
+}
+
+// Request body for /audio/speech. opts: { model: Settings' pick, voice: the pack's tts.voice }.
+// Throws when there's no speech model to use.
+export function speechBody(persona, text, models, opts = {}) {
+  const model = modelFor(models, opts.model);
+  if (!model) throw new Error(noModelMessage(models, opts.model));
   const body = { model, input: text, speed: persona.speed ?? 1, response_format: "pcm" };
+  if (!clones(model)) return { ...body, voice: persona.voice || opts.voice || DEFAULT_VOICE };
   const q = persona.qwen;
   return q?.ref_audio ? { ...body, ref_audio: q.ref_audio, ref_text: q.ref_text || "" } : body;
 }

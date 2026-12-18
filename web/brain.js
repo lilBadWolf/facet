@@ -5,7 +5,7 @@
 import { SentenceChunker, splitPersonaSwitch } from "./text.js";
 import { McpClient, toOpenAiTools } from "./mcp.js";
 import { nowLine } from "./clock.js";
-import { speechBody } from "./voices.js";
+import { speechBody, modelFor } from "./voices.js";
 import { ModelServers } from "./servers.js";
 
 export class Brain extends EventTarget {
@@ -20,12 +20,15 @@ export class Brain extends EventTarget {
     this.abortCtl = null;
     this.ttsQueue = Promise.resolve();
     this.lastTts = 0;
+    this.noExtraBody = new Set();      // chat servers that refused llm.extra_body
   }
 
   emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
 
   // Speech models on all the servers, once checked (voices.js picks from them); null before.
   get ttsModels() { return this.servers.ids("tts"); }
+  // The one speech model every persona uses (Settings' pick, else Qwen3-TTS Base), or null.
+  ttsModel() { return modelFor(this.ttsModels, this.settings.ttsModel); }
   sttModel() { return this.settings.sttModel || this.pack.settings.stt.model; }
   chatModel() { return this.persona.model || this.settings.llmModel || this.pack.settings.llm.model; }
   // Where a request for this model goes, and its key.
@@ -50,10 +53,11 @@ export class Brain extends EventTarget {
   tools() {
     const cfg = this.pack.settings.tools || {};
     const url = this.settings.mcpUrl ?? cfg.url;
+    const key = this.settings.mcpKey || "";
     if (!url) return Promise.resolve([]);
-    if (this.toolsFor?.url === url) return this.toolsFor.list;
+    if (this.toolsFor?.url === url && this.toolsFor.key === key) return this.toolsFor.list;
     this.mcp?.close();
-    this.mcp = new McpClient(url);
+    this.mcp = new McpClient(url, { key });
     const allow = new Set(cfg.allow || []);
     const list = this.mcp.listTools()
       .then((all) => {
@@ -68,7 +72,7 @@ export class Brain extends EventTarget {
         this.toolsFor = null;          // try again next turn
         return [];
       });
-    this.toolsFor = { url, list };
+    this.toolsFor = { url, key, list };
     return list;
   }
 
@@ -112,13 +116,9 @@ export class Brain extends EventTarget {
       temperature: p.temperature ?? s.temperature,
       max_tokens: s.max_tokens,
       ...(tools.length ? { tools } : {}),
-      ...(s.extra_body || {}),
     };
     const calls = [];
-    const r = await fetch(this.url(model, "/chat/completions", "chat"), {
-      method: "POST", body: JSON.stringify(body), signal,
-      headers: this.headers(model, "chat", { "Content-Type": "application/json" }),
-    });
+    const r = await this.postChat(model, "/chat/completions", body, signal);
     if (!r.ok) throw new Error(`LLM ${r.status}: ${(await r.text()).slice(0, 200)}`);
     const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
     let buf = "";
@@ -147,8 +147,30 @@ export class Brain extends EventTarget {
     return calls;
   }
 
+  // POSTs a chat request with the pack's llm.extra_body merged in (chat_template_kwargs and
+  // the like: understood by omlx and vLLM, refused by strict servers such as OpenAI's). A
+  // server that refuses it by name (400/422) gets the request again without, and never again.
+  async postChat(model, path, body, signal) {
+    const extra = this.pack.settings.llm.extra_body || {};
+    const server = this.servers.serverFor(model, "chat")?.url || "";
+    const send = (b) => fetch(this.url(model, path, "chat"), {
+      method: "POST", body: JSON.stringify(b), signal,
+      headers: this.headers(model, "chat", { "Content-Type": "application/json" }),
+    });
+    const keys = Object.keys(extra);
+    if (!keys.length || this.noExtraBody.has(server)) return send(body);
+    const r = await send({ ...body, ...extra });
+    if (r.status !== 400 && r.status !== 422) return r;
+    const text = await r.text();
+    if (!keys.some((k) => text.includes(k))) return new Response(text, { status: r.status });
+    console.info(`${server} refuses ${keys.join(", ")}: sending chat without it from now on.`);
+    this.noExtraBody.add(server);
+    return send(body);
+  }
+
   async synth(text, signal) {
-    const req = speechBody(this.persona, text, this.ttsModels);
+    const req = speechBody(this.persona, text, this.ttsModels,
+      { model: this.settings.ttsModel, voice: this.pack.settings.tts?.voice });
     const body = JSON.stringify(req);
     const post = () => fetch(this.url(req.model, "/audio/speech", "tts"), {
       method: "POST", signal, headers: this.headers(req.model, "tts", { "Content-Type": "application/json" }), body,
@@ -355,12 +377,8 @@ export class Brain extends EventTarget {
       max_output_tokens: s.max_tokens,
       ...(prev ? { previous_response_id: prev } : {}),
       ...(tools.length ? { tools } : {}),
-      ...(s.extra_body || {}),
     };
-    const r = await fetch(this.url(model, "/responses", "chat"), {
-      method: "POST", body: JSON.stringify(body), signal: turn.ctl.signal,
-      headers: this.headers(model, "chat", { "Content-Type": "application/json" }),
-    });
+    const r = await this.postChat(model, "/responses", body, turn.ctl.signal);
     if (!r.ok) {
       const msg = (await r.text()).slice(0, 300);
       const err = new Error(`LLM ${r.status}: ${msg}`);

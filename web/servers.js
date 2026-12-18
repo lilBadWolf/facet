@@ -9,13 +9,14 @@
 // server and Settings picked which (Qwen3-TTS on two machines, say).
 
 import { modelFor } from "./voices.js";
+import { authHeaders } from "./auth.js";
 
 const SEEN = "facet.server-models";   // url -> model ids, as last seen (finds a moved server)
 
 // What a /models entry is for. omlx tags each one; other servers don't, so go by name.
 export function kindOf(m) {
   const t = m.model_type || "", id = m.id || "";
-  if (t === "audio_tts" || (!t && /tts/i.test(id))) return "tts";
+  if (t === "audio_tts" || (!t && /tts|kokoro|piper/i.test(id))) return "tts";
   if (t === "audio_stt" || (!t && /whisper|parakeet|stt|asr/i.test(id))) return "stt";
   if (t === "llm" || t === "vlm" || (!t && !/embed|rerank|markitdown/i.test(id))) return "chat";
   return "other";                                       // embeddings, document converters…
@@ -31,9 +32,7 @@ export class ModelServers {
 
   get list() { return this.settings.servers || []; }
 
-  headers(server, extra = {}) {
-    return server?.key ? { Authorization: `Bearer ${server.key}`, ...extra } : extra;
-  }
+  headers(server, extra = {}) { return { ...authHeaders(server?.key), ...extra }; }
 
   // Asks every server for its models, all at once. Resolves to this.report().
   async refresh(timeoutMs = 8000) {
@@ -97,20 +96,39 @@ export class ModelServers {
 // ---- the device's share of it -------------------------------------------------------------
 // The firmware has no server list: one base_url, plus an optional base_url per job. From this
 // app's picks: the chat server is the main one; speech-to-text and voice get their own when
-// they live elsewhere. The voice is Qwen3-TTS, cloned from each persona's clip, as here.
+// they live elsewhere. The voice model is the one this app speaks with (see voices.js).
+//
+// Keys go along: settings.<job>.api_key for a job with its own server, omlx.api_key for the
+// main one, tools.api_key for the MCP server. That's for the board only: export
+// withoutKeys(deviceSettings(…)), never the keys themselves.
 export function deviceSettings(base, settings, hub) {
   const s = structuredClone(base);
-  if (!hub.anyOk) return s;                     // nothing known: leave the pack as it is
+  if (settings.mcpUrl !== undefined) s.tools = { ...s.tools, url: settings.mcpUrl };
+  if (settings.mcpKey && s.tools?.url) s.tools.api_key = settings.mcpKey;
+  else if (s.tools) delete s.tools.api_key;
+  if (!hub.anyOk) return s;                     // nothing known: leave the servers as they are
   s.llm.model = settings.llmModel || s.llm.model;
   s.stt.model = settings.sttModel || s.stt.model;
-  const tts = modelFor(hub.ids("tts"));
+  const tts = modelFor(hub.ids("tts"), settings.ttsModel);
   if (tts) s.tts.model = tts;
   const at = { llm: hub.serverFor(s.llm.model, "chat"), stt: hub.serverFor(s.stt.model, "stt"),
     tts: tts ? hub.serverFor(tts, "tts") : null };
-  s.omlx.base_url = at.llm?.url || s.omlx.base_url;
+  if (at.llm) s.omlx = { ...s.omlx, base_url: at.llm.url, api_key: at.llm.key || "" };
   for (const job of ["llm", "stt", "tts"]) {
-    if (at[job] && at[job].url !== s.omlx.base_url) s[job].base_url = at[job].url;
-    else delete s[job].base_url;
+    delete s[job].base_url; delete s[job].api_key;
+    if (at[job] && at[job].url !== s.omlx.base_url) {
+      s[job].base_url = at[job].url;
+      if (at[job].key) s[job].api_key = at[job].key;
+    }
+  }
+  return s;
+}
+
+// The same settings with every key blanked: what an exported pack.json may carry.
+export function withoutKeys(base) {
+  const s = structuredClone(base);
+  for (const part of ["omlx", "llm", "stt", "tts", "tools"]) {
+    if (s[part]?.api_key) s[part].api_key = "";
   }
   return s;
 }

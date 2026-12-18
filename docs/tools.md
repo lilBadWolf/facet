@@ -60,6 +60,16 @@ Facet uses two things if your server has them, and works without them:
   reminders as `[{"text": "…"}]`, each handed out once. Every Facet that's on (desktop app,
   browser, the device) asks every 20 seconds while idle, so whichever asks first says it.
 
+## A key or passphrase
+
+If the MCP server needs one, put it in **⚙ Settings → Tools → MCP key**. It's read the same
+way as a model server's key: a plain key goes out as `Authorization: Bearer <key>`, and
+`Name: value` sends that header instead (`X-API-Key: abc123`). It goes with every MCP request
+and with `/reminders/claim`, from the web face, through the desktop app's relay for shared
+pages (phones never see it), and from the board once Studio sends it (`tools.api_key` in the
+pack). On SSE servers the web face reads the stream with `fetch`, because `EventSource`
+can't send headers.
+
 ## The server must allow the page's origin (CORS)
 
 Browsers only let the web face call the MCP server if the server allows the face's origin:
@@ -68,6 +78,11 @@ app), or wherever you serve it. Allow only your own origins, so a random web pag
 tools on your network. The desktop app's **Share on network** relays MCP calls for the
 devices it serves, so they need no CORS entry of their own. The device firmware doesn't go
 through a browser, so CORS doesn't apply to it.
+
+With a key set, the browser first asks the server whether it may send that header (a CORS
+preflight), so the server must also list it in `Access-Control-Allow-Headers`
+(`Authorization`, or your custom header's name). If tools fail only once a key is set, that
+is the usual reason.
 
 ## Device
 

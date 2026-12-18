@@ -1,16 +1,21 @@
 // Minimal MCP client for the browser: lists and calls tools on an MCP server on the LAN.
 // Two transports:
 //   - SSE (URL ends in /sse): GET opens an event stream whose first "endpoint" event says
-//     where to POST JSON-RPC; responses come back on the stream.
+//     where to POST JSON-RPC; responses come back on the stream. Read with fetch, not
+//     EventSource, which can't send a key.
 //   - Streamable HTTP (anything else): POST JSON-RPC, the response is JSON or a short SSE body.
-// The server must allow this page's origin (CORS). See docs/tools.md.
+// The server must allow this page's origin (CORS), and the key's header if one is set.
+// See docs/tools.md.
+
+import { authHeaders } from "./auth.js";
 
 const PROTOCOL = "2025-03-26";
 const CLIENT = { name: "facet", version: "1.0" };
 
 export class McpClient {
-  constructor(url, { timeoutMs = 20000 } = {}) {
+  constructor(url, { timeoutMs = 20000, key = "" } = {}) {
     this.url = url;
+    this.auth = authHeaders(key);
     this.timeoutMs = timeoutMs;
     this.sse = /\/sse\/?$/.test(new URL(url, location.href).pathname);
     this.ready = null;              // Promise of the initialized session
@@ -41,8 +46,8 @@ export class McpClient {
   }
 
   close() {
-    this.es?.close();
-    this.es = null;
+    this.stream?.abort();
+    this.stream = null;
     this.ready = null;
     for (const p of this.pending.values()) p.reject(new Error("MCP connection closed"));
     this.pending.clear();
@@ -72,26 +77,35 @@ export class McpClient {
     await this.notify("notifications/initialized");
   }
 
+  // Opens the SSE stream and resolves to the POST endpoint from its first "endpoint" event.
+  // Later events carry the replies. If the stream drops, the client resets and the next
+  // request reconnects. An HTTP error (401: wrong key) is kept in the message.
   openStream() {
     return new Promise((resolve, reject) => {
-      const es = (this.es = new EventSource(this.url));
-      const timer = setTimeout(() => { reject(new Error(`MCP: no endpoint from ${this.url}`)); }, this.timeoutMs);
+      const ctl = (this.stream = new AbortController());
+      const timer = setTimeout(() => { reject(new Error(`MCP: no endpoint from ${this.url}`)); ctl.abort(); }, this.timeoutMs);
       let connected = false;
-      es.addEventListener("endpoint", (e) => {
-        connected = true;
+      const fail = (e) => {
         clearTimeout(timer);
-        resolve(new URL(e.data, this.url).href);
-      });
-      es.addEventListener("message", (e) => this.dispatch(e.data));
-      es.onerror = () => {
-        // Before the first endpoint event, fail fast instead of letting EventSource retry
-        // (a turn is waiting). Once connected, its automatic reconnects are fine: a stale
-        // session shows up as a 404 on the next POST, which reconnects cleanly.
-        if (connected && es.readyState !== EventSource.CLOSED) return;
-        clearTimeout(timer);
-        reject(new Error(`can't connect to ${this.url}`));
-        this.close();
+        if (!connected) reject(e);
+        else if (this.stream === ctl) this.close();   // dropped later: the next request reconnects
       };
+      fetch(this.url, { headers: { Accept: "text/event-stream", ...this.auth }, signal: ctl.signal })
+        .then(async (r) => {
+          if (!r.ok) throw new Error(`can't connect to ${this.url} (HTTP ${r.status})`);
+          for await (const ev of sseEvents(r.body)) {
+            if (ev.event === "endpoint" && !connected) {
+              connected = true;
+              clearTimeout(timer);
+              resolve(new URL(ev.data, this.url).href);
+            } else if (ev.event === "message") this.dispatch(ev.data);
+          }
+          fail(new Error(`MCP: ${this.url} closed the stream`));
+        })
+        .catch((e) => {
+          if (e.name === "AbortError" && connected) return;   // close() ended it
+          fail(e instanceof TypeError ? new Error(`can't connect to ${this.url}`) : e);
+        });
     });
   }
 
@@ -125,7 +139,7 @@ export class McpClient {
   }
 
   async post(msg, signal) {
-    const headers = { "Content-Type": "application/json", Accept: "application/json, text/event-stream" };
+    const headers = { "Content-Type": "application/json", Accept: "application/json, text/event-stream", ...this.auth };
     if (this.session) headers["Mcp-Session-Id"] = this.session;
     const r = await fetch(this.endpoint, { method: "POST", headers, body: JSON.stringify(msg), signal });
     if (!r.ok) {
@@ -141,6 +155,28 @@ export class McpClient {
     if (type.includes("text/event-stream")) {
       for (const line of body.split("\n")) if (line.startsWith("data:")) this.dispatch(line.slice(5).trim());
     } else this.dispatch(body);
+  }
+}
+
+// Server-sent events from a fetch body: yields { event, data } per event ("message" when the
+// event has no name). Multi-line data is joined with newlines, as EventSource does.
+export async function* sseEvents(body) {
+  const reader = body.pipeThrough(new TextDecoderStream()).getReader();
+  let buf = "", event = "", data = [];
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    buf += value;
+    let nl;
+    while ((nl = buf.search(/\r?\n/)) >= 0) {
+      const line = buf.slice(0, nl);
+      buf = buf.slice(nl + (buf[nl] === "\r" ? 2 : 1));
+      if (!line) {
+        if (data.length) yield { event: event || "message", data: data.join("\n") };
+        event = ""; data = [];
+      } else if (line.startsWith("event:")) event = line.slice(6).trim();
+      else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+    }
   }
 }
 

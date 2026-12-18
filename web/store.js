@@ -7,7 +7,7 @@ export function savedUrl(saved, key) { return saved[key]; }
 
 // ---- settings: one copy for the face page and the Studio --------------------------------
 // Saved in localStorage "facet.settings":
-//   { servers: [{ url, key }], routes: { chat, stt, tts }, llmModel, sttModel, mcpUrl }
+//   { servers: [{ url, key }], routes: { chat, stt, tts }, llmModel, sttModel, ttsModel, mcpUrl, mcpKey }
 // No servers saved = the pack's (so a changed default reaches everyone). Older saves held a
 // single { baseUrl, apiKey }: that becomes a one-server list.
 const SETTINGS = "facet.settings";
@@ -30,8 +30,10 @@ export function settingsFrom(saved, pack, qs = new URLSearchParams()) {
     routes: one ? {} : { ...(saved.routes || {}) },    // job -> server url, when a model is on several
     llmModel: saved.llmModel || "",
     sttModel: saved.sttModel || "",
+    ttsModel: saved.ttsModel || "",                     // "" = the biggest Qwen3-TTS Base
     // MCP tool server; undefined = the pack default, "" = tools off.
     mcpUrl: qs.get("mcp") ?? savedUrl(saved, "mcpUrl"),
+    mcpKey: saved.mcpKey || "",                         // see auth.js for what it sends
   };
 }
 
@@ -44,11 +46,12 @@ export function loadSettings(pack) {
 // What gets stored: defaults are left out, so they keep following the pack.
 export function settingsToSave(settings, pack) {
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-  const { servers, routes, llmModel, sttModel, mcpUrl } = settings;
+  const { servers, routes, llmModel, sttModel, ttsModel, mcpUrl, mcpKey } = settings;
   return {
     servers: same(servers, packServers(pack)) ? undefined : servers,
-    routes, llmModel, sttModel,
+    routes, llmModel, sttModel, ttsModel,
     mcpUrl: mcpUrl === (pack.settings.tools?.url ?? "") ? undefined : mcpUrl,
+    mcpKey: mcpKey || undefined,
   };
 }
 
