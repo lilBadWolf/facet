@@ -49,7 +49,8 @@
 - [ ] "Device" panel in the web app's Settings that reads/writes that page (needs CORS on the device)
 - [ ] Optional: Improv over **BLE**, so a phone can set Wi-Fi without a USB cable
 - [x] **Send personas from the Studio to the device** over Wi-Fi (LittleFS `/storage`: pack.json, voice clips, QOI face sprites), with a network scan to find it
-- [ ] OTA updates
+- [x] **Updates over Wi-Fi** from Studio (two OTA slots, rollback if the new firmware doesn't come up)
+- [x] **Device PIN** for everything that changes the board over the network
 
 ## M4: Hands-free (always listening)
 Audio never leaves the device until the wake word is heard.

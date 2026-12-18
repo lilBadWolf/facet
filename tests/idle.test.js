@@ -68,15 +68,16 @@ test("pickLine never repeats the last line", () => {
 
 test("quiet hours: bedtime instead of a line, when one would be due", () => {
   const cfg = idleConfig({}, { quiet_hours: { enabled: true, start: "22:00", end: "08:00" } });
-  const t = new IdleTimer(cfg, 0, () => 0);              // gap: 5 minutes
-  assert.equal(t.bedtime(4 * MIN, at(23)), false);      // not due yet
-  assert.equal(t.bedtime(5 * MIN, at(23)), true);
-  assert.equal(t.due(5 * MIN, at(23)), false);          // and no line
-  assert.equal(t.bedtime(5 * MIN, at(12)), false);      // daytime: a line instead
+  const t = new IdleTimer(cfg, 0, () => 0);              // gap: 5 minutes, 2.5 in quiet hours
+  assert.equal(t.bedtime(2 * MIN, at(23)), false);      // not due yet
+  assert.equal(t.bedtime(2.5 * MIN, at(23)), true);
+  assert.equal(t.due(2.5 * MIN, at(23)), false);        // and no line
+  assert.equal(t.bedtime(5 * MIN, at(12)), false);      // daytime: a line instead, after the whole gap
+  assert.equal(t.due(4 * MIN, at(12)), false);
   assert.equal(t.due(5 * MIN, at(12)), true);
-  t.activity(5 * MIN);                                   // woken and talked to: not straight back
-  assert.equal(t.bedtime(7 * MIN, at(23)), false);
-  assert.equal(t.bedtime(8 * MIN, at(23)), true);
+  t.activity(5 * MIN);                                   // woken and talked to: half of after_talk (1.5 min)
+  assert.equal(t.bedtime(6 * MIN, at(23)), false);
+  assert.equal(t.bedtime(6.5 * MIN, at(23)), true);
   const off = new IdleTimer(idleConfig({}, { quiet_hours: { enabled: false } }), 0, () => 0);
   assert.equal(off.bedtime(600 * MIN, at(23)), false);  // quiet hours off: never
   const noIdle = new IdleTimer(idleConfig({}, { enabled: false }), 0, () => 0);

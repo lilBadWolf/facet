@@ -11,7 +11,7 @@ import { TTS_LABEL, modelFor, clones, noModelMessage } from "./voices.js";
 import { kindOf, hostOf, movedTo } from "./servers.js";
 import { authHeaders } from "./auth.js";
 import { endsWithQuestion } from "./text.js";
-import { IdleTimer, idleConfig, pickLine } from "./idle.js";
+import { IdleTimer, idleConfig, pickLine, inQuietHours } from "./idle.js";
 
 const $ = (id) => document.getElementById(id);
 const pack = onlyAvailable(await loadPack());   // built-in + Studio personas, minus hidden ones
@@ -110,7 +110,7 @@ brain.addEventListener("tools", (e) => {
 });
 brain.addEventListener("tool", (e) => { lookupStatus(`Looking it up: ${toolLabel(e.detail.name)}…`); face.setExpression("thinking", 3); });
 brain.addEventListener("face", (e) => face.setExpression(e.detail));
-brain.addEventListener("sleep", () => sleep());   // "Go to sleep" / "Goodnight": no reply, just sleep
+brain.addEventListener("sleep", () => sleep());   // "Go to sleep" / "Sleep now": no reply, just sleep
 // Spoken-line captions can be turned off in Settings (system notices still show).
 let showCaptions = localStorage.getItem("facet.captions") !== "0";
 brain.addEventListener("say", (e) => { endLookup(); if (showCaptions) caption(e.detail, 8000); });
@@ -180,7 +180,7 @@ brain.addEventListener("state", (e) => { if (!idleTurn && e.detail !== "idle") i
 brain.addEventListener("persona", () => idleTimer.activity());
 setInterval(() => {
   if (!powered || talking || face.state !== "idle" || audio.playing || audio.vad) return;
-  if (idleTimer.bedtime()) { idleTimer.line(); sleep(); return; }   // quiet hours: doze off instead
+  if (idleTimer.bedtime()) { idleTimer.line(); sleep(true); return; }   // quiet hours: doze off instead
   if (!idleTimer.due()) return;
   const line = pickLine(brain.persona.idle_lines, lastIdleLine);
   idleTimer.line();
@@ -317,9 +317,12 @@ $("power").onclick = async () => {
 // ---- sleep (power off): back to the Power-on screen, quiet and off the mic ------------------
 // Reminders aren't fetched while asleep: they wait on the tool server for the next wake
 // (or for another Facet that's on).
-function sleep() {
+// bedtime: put to sleep by quiet hours, so it wakes when they end (not when put to sleep by hand).
+let sleptAtBedtime = false;
+function sleep(bedtime = false) {
   if (!powered) return;
   powered = false;
+  sleptAtBedtime = bedtime === true;
   talking = false; $("talk").classList.remove("on");
   brain.abort(); audio.stopPlayback(); audio.disableMic();
   brain.stopKeepalive();
@@ -333,6 +336,13 @@ function sleep() {
   status("Asleep. Tap Power on to wake.");
 }
 $("sleep").onclick = (e) => { e.currentTarget.blur(); sleep(); };
+// Morning: asleep since bedtime and quiet hours are over: wake (and greet), as Power on does.
+// The audio was unlocked by the first Power on, so no tap is needed.
+setInterval(() => {
+  if (powered || !sleptAtBedtime || inQuietHours(idleCfg.quiet_hours, new Date())) return;
+  sleptAtBedtime = false;
+  $("power").click();
+}, 30000);
 
 // ---- push-to-talk -------------------------------------------------------------
 let talking = false;
@@ -619,6 +629,11 @@ $("s-captions").onchange = (e) => {
   localStorage.setItem("facet.captions", showCaptions ? "1" : "0");
   if (!showCaptions) $("caption").classList.remove("show");
 };
+// How a persona change looks: swipe across, or fade to dark and back.
+face.switchFx = localStorage.getItem("facet.switch") === "fade" ? "fade" : "swipe";
+$("s-switch").value = face.switchFx;
+face.reveal();             // the first sight of it fades up too
+$("s-switch").onchange = (e) => { face.switchFx = e.target.value; localStorage.setItem("facet.switch", face.switchFx); };
 // Idle lines: on/off, how often, and quiet hours. Saved over the pack's defaults.
 function showIdle() {
   $("s-idle").checked = idleCfg.enabled;

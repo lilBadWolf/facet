@@ -121,7 +121,7 @@ The device runs a small HTTP API on port 80 (`firmware/main/server.c`):
 
 | Endpoint | Does |
 |---|---|
-| `GET /api/info` | `{device: "facet", name, host, …}`, including the personas it has. The desktop app's **Find** scans the LAN for it |
+| `GET /api/info` | `{device: "facet", name, host, firmware, volume, brightness, transition, pin, …}`, including the personas it has. Always open. The desktop app's **Find** scans the LAN for it |
 | `POST /api/name` | `{"name": "Kitchen"}` (`""` clears it): renames the device at once (mDNS host `kitchen-facet`, Home Assistant, boot screen); kept in NVS `dev`/`name` |
 | `POST /api/progress` | `pct upto` as plain text (no CORS preflight), `-1` to end: the screen shows RECEIVING with a progress bar during a send |
 | `POST /api/wipe` | clears what was sent before (and the remembered persona) |
@@ -129,6 +129,15 @@ The device runs a small HTTP API on port 80 (`firmware/main/server.c`):
 | `POST /api/restart` | restarts with the new files |
 | `GET`/`PUT /api/wifi`, `POST /api/wifi/forget` | the known Wi-Fi networks (names only come back) |
 | `POST /api/check` | tests the board's model servers ([setup](setup.md#servers-over-https-over-the-internet)) |
+| `POST /api/device` | `{"volume": 0..100, "brightness": 10..100, "transition": "swipe" \| "fade"}`, any of them; applied at once, kept in NVS `dev` |
+| `POST /api/ota` | the app image (`facet-app.bin`) as the body: checked (Facet, ESP32-S3, every segment inside what was sent, then its hash), written to the spare OTA slot, then it restarts into it. The new firmware marks itself good once its server is up (or after 60 s); if it never does, the bootloader goes back to the old one |
+| `POST /api/pin` | `{"pin": "1234"}` (4–8 digits) sets the PIN, `""` removes it; kept in NVS `dev`/`pin` |
+
+**PIN.** With one set, every endpoint but `/api/info` and `/api/progress` wants it in an
+`X-Facet-Pin` header (else `401`, `{"pin": true}`). Five wrong in a row and the board refuses
+everyone for a minute (`429`). Holding BOOT and the side button together for 5 s clears it. Studio keeps the
+PIN per device in this computer's storage (`facet.devpins`), never in a pack or an export.
+The Wyoming port for Home Assistant (10700) is not behind it.
 
 Studio's **Send to device** (`web/device.js`) sends only the personas shown in the app (hidden
 ones would just take flash). For each persona it draws the face with the app's own engine

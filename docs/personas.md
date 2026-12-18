@@ -52,9 +52,11 @@ brains; `web/idle.js`, `firmware/main/brain.c`):
 - a random gap between lines, 5–15 minutes by default
 - never within 3 minutes of a conversation, reminder or persona switch
 - never in **quiet hours** (on by default, 10 PM–8 AM) and never the same line twice in a row
-- in quiet hours, when a line would be due, the face **goes to sleep** instead. Wake it and it
-  answers as usual, then dozes off again at the next due moment. (The board waits until it
-  has the network time, so it never naps at noon.)
+- in quiet hours, when a line would be due, the face **goes to sleep** instead, and both waits
+  (the gap and *after talk*) are halved, so it dozes off sooner. Wake it and it answers as
+  usual, then dozes off again at the next due moment. When quiet hours end it **wakes up** and
+  greets you, if quiet hours put it to sleep (put to sleep by hand or by voice, it stays
+  asleep). The board waits until it has the network time, so it never naps at noon.
 - not part of the conversation, not kept for replay, and a line ending in "?" doesn't start
   listening
 

@@ -4,7 +4,10 @@
 //  - never within after_talk minutes of the last conversation
 //  - never in quiet hours (if turned on), never the same line twice in a row
 //  - in quiet hours, when a line would be due, the face goes to sleep instead (bedtime): woken
-//    then, it answers as usual, and dozes off again at the next due moment
+//    then, it answers as usual, and dozes off again at the next due moment. Both waits (the gap
+//    and after_talk) are halved then, so it dozes off sooner
+//  - put to sleep at bedtime, it wakes when quiet hours end (morning); put to sleep by hand or
+//    by voice, it stays asleep
 // Lines aren't added to the conversation, and one that ends in "?" doesn't start listening.
 
 export const IDLE_DEFAULTS = {
@@ -40,17 +43,20 @@ export class IdleTimer {
   // A line was just said: roll the next gap.
   line(now = Date.now()) {
     const { min_minutes: lo, max_minutes: hi } = this.cfg;
-    this.next = now + (lo + this.rand() * Math.max(0, hi - lo)) * 60000;
+    this.from = now;
+    this.gap = (lo + this.rand() * Math.max(0, hi - lo)) * 60000;
   }
-  // Time for something: a line, or in quiet hours, sleep (the gap and after_talk both passed).
-  ready(now) {
-    return this.cfg.enabled && now >= this.next && now >= this.lastTalk + this.cfg.after_talk_minutes * 60000;
+  // Time for something: a line, or in quiet hours, sleep (the gap and after_talk both passed;
+  // in quiet hours, half of each).
+  ready(now, quiet) {
+    const k = quiet ? 0.5 : 1;
+    return this.cfg.enabled && now >= this.from + this.gap * k && now >= this.lastTalk + this.cfg.after_talk_minutes * 60000 * k;
   }
   due(now = Date.now(), date = new Date(now)) {
-    return this.ready(now) && !inQuietHours(this.cfg.quiet_hours, date);
+    return !inQuietHours(this.cfg.quiet_hours, date) && this.ready(now, false);
   }
   bedtime(now = Date.now(), date = new Date(now)) {
-    return this.ready(now) && inQuietHours(this.cfg.quiet_hours, date);
+    return inQuietHours(this.cfg.quiet_hours, date) && this.ready(now, true);
   }
 }
 

@@ -102,6 +102,8 @@ static lv_color_t parse_color(const cJSON *pal, const char *key, uint32_t dflt)
 }
 
 static const persona_t *s_cur;
+#define FADE_OUT 1.2f  // seconds: a fade's way down, then up (about the pace of the sleep breathing)
+#define FADE_IN 2.4f
 static volatile int s_swipe_dir;   // set by a finger swipe; 0 = derive from list order
 
 static int pack_index(const persona_t *p)
@@ -155,9 +157,9 @@ static void render_sprites(float sx)
     s_mouth_x = m.x + dx + m.w / 2.f; s_mouth_y = m.y + dy + m.h * .3f;   // the strip runs down with the open mouth
 }
 
-static void apply_persona(const persona_t *p)
+static void apply_persona(const persona_t *p, bool slide)
 {
-    if (s_cur && p != s_cur) {
+    if (slide && s_cur && p != s_cur) {
         // Swipe: the new face slides in from the right when moving forward, the left going back.
         int dir = s_swipe_dir;
         if (!dir) {
@@ -370,6 +372,10 @@ static volatile float s_boot_target = 5, s_boot_upto = 12;
 static volatile bool s_boot_abort;
 static float s_boot_shown, s_boot_full_at = -1;
 static bool s_booted;
+// With the fade setting the boot box doesn't just vanish: at the user's brightness until it's
+// done, then the light goes down with the box still up (s_boot_fade), and only once it's dark
+// (s_boot_dark) does the box go and the first persona come up out of the dark.
+static bool s_boot_fade, s_boot_dark;
 static int s_shown_pct = -1;
 
 // Receiving personas from Studio: the same box, headed RECEIVING. Set from the web server's
@@ -378,6 +384,7 @@ static int s_shown_pct = -1;
 static volatile float s_xfer_target, s_xfer_upto;
 static volatile int64_t s_xfer_at;            // esp_timer time of the last report, 0 = none
 static bool s_xfer_shown;
+static const char *volatile s_xfer_head = "RECEIVING";   // or UPDATING (a new firmware)
 
 void face_boot(int pct, int upto)
 {
@@ -385,6 +392,8 @@ void face_boot(int pct, int upto)
     s_boot_target = pct;
     s_boot_upto = upto > pct ? upto : pct;
 }
+
+void face_progress_head(const char *text) { s_xfer_head = text; }
 
 void face_progress(int pct, int upto)
 {
@@ -497,12 +506,14 @@ static bool screens_update(float dt, const char *banner)
     if (!s_booted) {
         bar_step(dt, s_boot_target, s_boot_upto);
         if (flick) lv_obj_set_style_opa(s_boot, 225 + esp_random() % 31, 0);
-        if (s_boot_abort) s_booted = true;
-        else if (s_boot_shown >= 99.9f) {
+        bool done = s_boot_abort;
+        if (!done && s_boot_shown >= 99.9f) {
             if (s_boot_full_at < 0) s_boot_full_at = s_t;
-            else if (s_t - s_boot_full_at > .5f) s_booted = true;
+            else if (s_t - s_boot_full_at > .5f) done = true;
         }
-        if (!s_booted) return true;
+        if (done && dev_fade() && !s_boot_dark) { s_boot_fade = true; return true; }
+        if (!done) return true;
+        s_booted = true;
         lv_obj_set_hidden(s_boot, true);
         lv_obj_set_hidden(s_name, true);
     }
@@ -510,7 +521,7 @@ static bool screens_update(float dt, const char *banner)
     bool xfer = at && esp_timer_get_time() - at < XFER_QUIET * 1000000LL;
     if (xfer != s_xfer_shown) {
         s_xfer_shown = xfer;
-        if (xfer) { s_boot_shown = 0; s_shown_pct = -1; lv_label_set_text(s_name, net_name()); }
+        if (xfer) { s_boot_shown = 0; s_shown_pct = -1; lv_label_set_text(s_name, net_name()); lv_label_set_text(s_head, s_xfer_head); }
         lv_obj_set_hidden(s_boot, !xfer);
         lv_obj_set_hidden(s_head, !xfer);
         lv_obj_set_hidden(s_name, !xfer);
@@ -541,18 +552,46 @@ static void tick(lv_timer_t *t)
     last = now;
     s_t += dt;
 
-    // Asleep: NO SIGNAL, dimmed. The panel command goes from here, the task that owns the display.
-    // Asleep it dims to 30% of the brightness set in Studio (never below 5%).
+    // Brightness: what Studio set while awake. Asleep the light breathes with the face: 30% of
+    // that (never below 5%) at the top of each breath, down to 40% of that as it breathes out.
+    // The panel command goes from here, the task that owns the display, and only on a change
+    // (whole percents: a few a second while asleep).
+    // A fade (Studio's "fade" persona change) dims the light to dark over FADE_OUT, changes the
+    // persona at the bottom, then brings it back up over FADE_IN. Power up and waking come up
+    // from dark the same way. A swipe changes at once and slides the new face in.
     static bool awake = true;
-    if (s_awake_pending != awake || s_bright_dirty) {
-        awake = s_awake_pending; s_bright_dirty = false;
-        s_asleep = !awake;
-        int b = dev_brightness();
-        bsp_display_brightness_set(awake ? b : (b * 30 / 100 > 5 ? b * 30 / 100 : 5));
-    }
-
+    static int lit = -1;
+    static float light = 1;               // the fade: 0 dark .. 1 full
+    static const persona_t *fade_to;      // going down, to change to this at the bottom
     const persona_t *p = s_persona_pending;
-    if (p) { s_persona_pending = NULL; apply_persona(p); }
+    if (p) {
+        s_persona_pending = NULL;
+        if (!dev_fade() || p == s_cur) { fade_to = NULL; apply_persona(p, true); }
+        else if (!s_cur) apply_persona(p, false);   // power up: under the boot box, which fades away
+        else fade_to = p;
+    }
+    if (s_boot_fade) {
+        light -= dt / FADE_OUT;
+        if (light <= 0) { light = 0; s_boot_fade = false; s_boot_dark = true; }
+    } else if (fade_to) {
+        light -= dt / FADE_OUT;
+        if (light <= 0) { light = 0; apply_persona(fade_to, false); fade_to = NULL; }
+    } else if (light < 1) light = fminf(1, light + dt / FADE_IN);
+
+    if (s_awake_pending != awake || s_bright_dirty) {
+        if (s_awake_pending && !awake && dev_fade()) light = 0;   // waking
+        awake = s_awake_pending; s_bright_dirty = false; s_asleep = !awake; lit = -1;
+    }
+    int b = dev_brightness(), want = b;
+    if (!awake) {
+        int top = b * 30 / 100 > 5 ? b * 30 / 100 : 5;
+        float in = (breath() + 1) / 2;
+        want = (int)lroundf(top * (.4f + .6f * in));
+        if (want < 2) want = 2;
+    }
+    if (light < 1) want = (int)lroundf(want * light * light * (3 - 2 * light));   // eased
+    if (want != lit) { bsp_display_brightness_set(want); lit = want; }
+
     if (s_state_pending != s_state) {
         s_state = s_state_pending;
         static const char *names[] = {"idle", "listening", "thinking", "speaking", "offline"};

@@ -1,13 +1,14 @@
 // The device's own settings, set from Studio (/api/device) and kept in NVS "dev": speaker
-// volume and screen brightness. (Its name lives beside them, in net.c.) Defaults: the
+// volume, screen brightness and how a persona change looks (swipe or fade). (Its name lives beside them, in net.c.) Defaults: the
 // CONFIG_FACET_VOLUME build option and full brightness, as before these were settable.
+#include <string.h>
 #include "nvs.h"
 #include "esp_log.h"
 #include "sdkconfig.h"
 #include "facet.h"
 
 static const char *TAG = "devcfg";
-static int s_volume = -1, s_bright = -1;
+static int s_volume = -1, s_bright = -1, s_fade = -1;
 
 static int load(const char *key, int def, int lo, int hi)
 {
@@ -33,20 +34,75 @@ int dev_brightness(void)
     return s_bright;
 }
 
-esp_err_t dev_set(int volume, int brightness)
+bool dev_fade(void)
+{
+    if (s_fade < 0) s_fade = load("fade", 0, 0, 1);
+    return s_fade;
+}
+
+esp_err_t dev_set(int volume, int brightness, int fade)
 {
     if ((volume != -1 && (volume < 0 || volume > 100)) ||
-        (brightness != -1 && (brightness < DEV_BRIGHT_MIN || brightness > 100))) return ESP_ERR_INVALID_ARG;
+        (brightness != -1 && (brightness < DEV_BRIGHT_MIN || brightness > 100)) ||
+        (fade != -1 && fade != 0 && fade != 1)) return ESP_ERR_INVALID_ARG;
     nvs_handle_t h;
     esp_err_t err = nvs_open("dev", NVS_READWRITE, &h);
     if (err != ESP_OK) return err;
     if (volume >= 0 && volume != dev_volume()) err = nvs_set_u8(h, "vol", volume);
     if (err == ESP_OK && brightness >= 0 && brightness != dev_brightness()) err = nvs_set_u8(h, "bright", brightness);
+    if (err == ESP_OK && fade >= 0 && fade != dev_fade()) err = nvs_set_u8(h, "fade", fade);
     if (err == ESP_OK) err = nvs_commit(h);
     nvs_close(h);
     if (err != ESP_OK) return err;
     if (volume >= 0 && volume != s_volume) { s_volume = volume; audio_set_volume(volume); }
     if (brightness >= 0 && brightness != s_bright) { s_bright = brightness; face_brightness_changed(); }
-    ESP_LOGI(TAG, "volume %d, brightness %d", s_volume, s_bright);
+    if (fade >= 0) s_fade = fade;
+    ESP_LOGI(TAG, "volume %d, brightness %d, %s", s_volume, s_bright, s_fade ? "fade" : "swipe");
+    return ESP_OK;
+}
+
+// The PIN: 4 to 8 digits, or none. With one set, everything that changes the device over the
+// network asks for it (server.c). Holding BOOT and Key3 together for PIN_CLEAR_MS clears it
+// (main.c): whoever has the board in hand can always get back in.
+static char s_pin[DEV_PIN_MAX + 1];
+static bool s_pin_loaded;
+
+const char *dev_pin(void)
+{
+    if (!s_pin_loaded) {
+        nvs_handle_t h;
+        size_t n = sizeof(s_pin);
+        if (nvs_open("dev", NVS_READONLY, &h) == ESP_OK) {
+            if (nvs_get_str(h, "pin", s_pin, &n) != ESP_OK || !dev_pin_valid(s_pin)) s_pin[0] = 0;
+            nvs_close(h);
+        }
+        s_pin_loaded = true;
+    }
+    return s_pin;
+}
+
+bool dev_pin_valid(const char *pin)
+{
+    size_t n = strlen(pin);
+    if (n == 0) return true;                       // none
+    if (n < DEV_PIN_MIN || n > DEV_PIN_MAX) return false;
+    for (size_t i = 0; i < n; i++) if (pin[i] < '0' || pin[i] > '9') return false;
+    return true;
+}
+
+esp_err_t dev_set_pin(const char *pin)
+{
+    if (!dev_pin_valid(pin)) return ESP_ERR_INVALID_ARG;
+    nvs_handle_t h;
+    esp_err_t err = nvs_open("dev", NVS_READWRITE, &h);
+    if (err != ESP_OK) return err;
+    err = *pin ? nvs_set_str(h, "pin", pin) : nvs_erase_key(h, "pin");
+    if (err == ESP_ERR_NVS_NOT_FOUND) err = ESP_OK;
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    if (err != ESP_OK) return err;
+    strlcpy(s_pin, pin, sizeof(s_pin));
+    s_pin_loaded = true;
+    ESP_LOGI(TAG, "PIN %s", *pin ? "set" : "cleared");
     return ESP_OK;
 }

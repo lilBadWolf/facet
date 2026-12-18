@@ -12,7 +12,8 @@ import { modelFor, clones, noModelMessage, DEFAULT_VOICE, loadRefClip, wavBlob }
 import { hostOf, deviceSettings, withoutKeys } from "./servers.js";
 import { deviceAddress, setDeviceAddress, sendToDevice, wifiList, wifiAdd, wifiForget, parseWifiFile, deviceCheck,
   deviceInfo, knownDevices, rememberDevice, forgetDevice, deviceLabel, deviceRename, deviceLevels,
-  compareVersions, bundledFirmware } from "./device.js";
+  compareVersions, bundledFirmware, pinFor, devicePin, unlockDevice, deviceUpdate, bundledFirmwareImage,
+  validPin } from "./device.js";
 
 const $ = (id) => document.getElementById(id);
 let pack = await loadPack();
@@ -462,6 +463,7 @@ async function refreshDevice() {
   const addr = $("dev-addr").value.trim();
   $("dev-name").value = "";
   $("dev-levels").hidden = true;
+  $("dev-pin-row").hidden = true; $("dev-pin").value = "";
   showFirmware(null);
   if ($("dev-wifi").open) refreshWifi();
   if (!addr) return;
@@ -474,10 +476,42 @@ async function refreshDevice() {
     if (typeof info.volume === "number") {             // firmware from before these: no sliders
       $("dev-vol").value = info.volume; $("dev-bright").value = info.brightness;
       $("dev-levels").hidden = false;
+      $("dev-switch-row").hidden = !info.transition;   // 0.1.4 on
+      if (info.transition) $("dev-switch").value = info.transition;
     }
+    await showPin(addr, info);
     showFirmware(info);
   } catch { /* not reachable now: Send and Check servers say so */ }
 }
+// The PIN row: none yet (set one), set and known here (change or remove), or set and not known
+// here (unlock). Firmware from before 0.1.4 has no PIN: no row.
+let pinState = "none";                  // none | known | locked
+async function showPin(addr, info) {
+  if (typeof info.pin !== "boolean") return;
+  pinState = !info.pin ? "none" : "locked";
+  if (info.pin && pinFor(addr)) {
+    try { await unlockDevice(addr, pinFor(addr)); pinState = "known"; } catch { /* stale: ask again */ }
+  }
+  $("dev-pin-label").textContent = { none: "PIN (none: anyone on your Wi-Fi can change this Facet)",
+    known: "PIN (set; type a new one to change it)", locked: "This Facet has a PIN: enter it to change anything" }[pinState];
+  $("dev-pin-set").textContent = pinState === "locked" ? "Unlock" : pinState === "known" ? "Change" : "Set PIN";
+  $("dev-pin-off").hidden = pinState !== "known";
+  $("dev-pin-row").hidden = false;
+}
+$("dev-pin-set").onclick = async () => {
+  const addr = $("dev-addr").value.trim(), pin = $("dev-pin").value.trim();
+  if (!pin || !validPin(pin)) { devSay("A PIN is 4 to 8 digits.", true); return; }
+  try {
+    if (pinState === "locked") { await unlockDevice(addr, pin); devSay("Unlocked: this app remembers the PIN for this Facet."); }
+    else { await devicePin(addr, pin); devSay("PIN set. This app remembers it; other apps will ask for it."); }
+    refreshDevice();
+  } catch (e) { devSay(`Couldn't: ${e.message || e}`, true); }
+};
+$("dev-pin-off").onclick = async () => {
+  const addr = $("dev-addr").value.trim();
+  try { await devicePin(addr, ""); devSay("PIN removed."); refreshDevice(); }
+  catch (e) { devSay(`Couldn't remove it: ${e.message || e}`, true); }
+};
 // Which firmware the picked Facet runs, and whether the app carries a newer one.
 async function showFirmware(info) {
   const el = $("dev-fw");
@@ -489,11 +523,29 @@ async function showFirmware(info) {
     el.classList.add("old");
     return;
   }
-  const cmp = compareVersions(have, latest);
-  el.textContent = cmp === -1 ? `Firmware ${have}: ${latest} is out. Flash it from the flasher (leave erase unticked) to update.`
-    : compareVersions(have, have) === 0 ? `Firmware ${have}.` : "";
+  const cmp = compareVersions(have, latest), ota = compareVersions(have, "0.1.4") !== -1;
+  el.textContent = cmp !== -1 ? (compareVersions(have, have) === 0 ? `Firmware ${have}.` : "")
+    : ota ? `Firmware ${have}: ${latest} is out.`
+    : `Firmware ${have}: ${latest} is out. Flash it once by USB from the flasher; after that it updates over Wi-Fi.`;
   el.classList.toggle("old", cmp === -1);
+  $("dev-update").hidden = !(cmp === -1 && ota);
+  $("dev-update").dataset.version = latest || "";
 }
+$("dev-update").onclick = async () => {
+  const addr = $("dev-addr").value.trim(), b = $("dev-update");
+  const bytes = await bundledFirmwareImage();
+  if (!bytes) { devSay("This app doesn't carry a firmware image to send.", true); return; }
+  b.disabled = true;
+  try {
+    const r = await deviceUpdate(addr, bytes, (step) => devSay(step === "sending"
+      ? "Sending the firmware… (half a minute; its screen shows UPDATING)" : "It's restarting with the new firmware…"));
+    devSay(`Updated to ${r.info?.firmware || r.version}. Everything on it stays as it was.`);
+    refreshDevice();
+  } catch (e) {
+    devSay(e.status === 404 ? "This Facet's firmware can't update over Wi-Fi yet: flash it once by USB from the flasher."
+      : `The update didn't go: ${e.message || e}`, true);
+  } finally { b.disabled = false; }
+};
 // Sliders: sent a moment after you stop moving them, so the device writes its flash once.
 const levelTimers = {};
 for (const [id, key] of [["dev-vol", "volume"], ["dev-bright", "brightness"]]) {
@@ -504,6 +556,10 @@ for (const [id, key] of [["dev-vol", "volume"], ["dev-bright", "brightness"]]) {
       .catch((e) => devSay(`Couldn't change the ${key}: ${e.message || e}`, true)), 250);
   });
 }
+$("dev-switch").addEventListener("change", () => {
+  deviceLevels($("dev-addr").value.trim(), { transition: $("dev-switch").value })
+    .catch((e) => devSay(`Couldn't change how personas change: ${e.message || e}`, true));
+});
 async function findDevices() {
   if (finding) return finding;
   $("dev-scan").disabled = true;

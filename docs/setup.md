@@ -156,8 +156,8 @@ npm run desktop:build                        # app + installer (~3 min the first
    ```
    Networks added this way are saved without being joined, so a typo only shows up as a
    network the board never manages to join. The file holds passwords in plain text, so
-   delete it afterwards. The board's API is on your LAN without a login, like the rest of
-   Studio's device API: anyone on your network could add a network to it.
+   delete it afterwards. Without a **PIN** ([below](#using-the-device)) anyone on your network
+   could add a network to it, or change anything else Studio can.
 
    Building your own, you can also bake a network in with `firmware/sdkconfig.local`
    (git-ignored; read after `sdkconfig.defaults`); it joins the list as one more network:
@@ -212,8 +212,9 @@ If the port won't connect: hold **BOOT**, tap **PWR/RESET**, release BOOT.
 | Swipe left or right | change persona. It starts on the last one used after a power cycle |
 | Tap the side button (Key3, GPIO18) | replay the last reply, from the audio already received |
 | Tap the BOOT button | next persona (asleep: wakes it) |
-| Hold the BOOT button, talk, let go | talk, as when holding the screen |
+| Hold the BOOT button a moment | listen, hands free: let go and talk; it answers when you go quiet. Press BOOT again to cancel |
 | Say "Go to sleep" or "Sleep now" | sleep, as holding the side button (also in the app). Only when that's all you say: "please", the persona's name or a "hey" around it is fine |
+| Hold BOOT and the side button together 5 s | clear the device PIN, if you forgot it |
 | Hold the side button 1 s | sleep: the screen dims and the persona dozes off (eyes shut, slow deep breaths, drifting z's); the mic is off and reminders wait. A tap of the button or the screen wakes it and the persona greets you |
 
 When the persona ends on a question, it **listens for your answer** without a touch (the
@@ -224,8 +225,20 @@ you Send to device.
 The screen shows **NO SIGNAL** when it's offline. **Volume** and **brightness** are sliders in
 Studio's *Send to device* dialog; the board keeps them (volume starts at `CONFIG_FACET_VOLUME`
 in menuconfig, default 100, i.e. 0 dB; the firmware adds up to 2× gain on top, with a
-limiter). The same dialog shows the board's firmware version and says when the app carries a
-newer one.
+limiter). **Persona change** picks how a switch looks on the board: *Swipe* slides the new
+face across, *Fade* dims the screen to dark and brings the new one up (power up and waking fade
+up too). The app's own Settings → *Persona change* does the same for the face on the computer.
+
+The same dialog shows the board's firmware version and says when the app carries a newer one.
+From 0.1.4 on, **Update over Wi-Fi** sends it: the screen shows UPDATING, the board restarts
+into it and keeps everything (Wi-Fi, name, settings, personas). If the new firmware doesn't
+come up properly, the board goes back to the one it had. A board on 0.1.3 or older has to be
+flashed by USB once. The app's flasher keeps the board's settings when *erase* is left
+unticked (from 0.1.4: it writes the pieces at their own places, not one image over the lot).
+
+**PIN.** Set one in the same dialog so nobody else on your network can change the board
+(send personas, rename it, change its Wi-Fi, update it). Studio remembers it for that board;
+another computer asks for it once. Forgot it? Hold BOOT and the side button together for 5 seconds.
 
 **Send to device.** In the desktop app, open the Studio and click **Send to device**. **Find**
 scans the network for Facets (or type the board's IP), then **Send** puts every persona you

@@ -75,6 +75,8 @@ export const RIGS = {
 
 const DEFAULT_PALETTE = { primary: "#7FE7FF", accent: "#FFFFFF", glow: "#1C8FB0", bg: "#000000" };
 
+const FADE_OUT = 1.2, FADE_IN = 2.4;   // seconds: the fade between personas, down then up (as the board)
+
 export class Face {
   constructor(canvas, opts = {}) {
     this.canvas = canvas;
@@ -93,7 +95,8 @@ export class Face {
     this.round = !!opts.round;
     this.setPersona({ face: { rig: "facet" } }, false);
     this.t = 0; this.nextBlink = 1.5; this.nextSaccade = 1; this.blinkPhase = -1;
-    this.transition = null;       // {t, dir, snap}: horizontal swipe between personas
+    this.transition = null;       // {t, dir, snap, fade}: the change between personas
+    this.switchFx = "swipe";      // how a persona change looks: "swipe" or "fade" (dim to dark and back)
     this.glitch = 0;
     this.scan = this.makeScanlines();
     this.last = performance.now();
@@ -142,9 +145,14 @@ export class Face {
       const snap = document.createElement("canvas");
       snap.width = snap.height = 480;
       snap.getContext("2d").drawImage(this.lastSrc, 0, 0);
-      this.transition = { t: 0, dir: dir < 0 ? -1 : 1, snap };
+      this.transition = { t: 0, dir: dir < 0 ? -1 : 1, snap, fade: this.switchFx === "fade" };
     }
     this.look = next;
+  }
+
+  // Fade the face up out of the dark (only with the fade setting): on power up and on waking.
+  reveal() {
+    if (this.switchFx === "fade" && !this.still) this.transition = { t: FADE_OUT / (FADE_OUT + FADE_IN), fade: true, snap: null };
   }
 
   setExpression(name, holdSeconds = 4) {
@@ -157,6 +165,7 @@ export class Face {
 
   setState(state) {
     if (state === this.state) return;
+    if (this.state === "asleep") this.reveal();     // waking comes up out of the dark
     this.state = state;
     if (state === "listening") this.p.scale.v += 0.4;
     if (state === "thinking") this.thinkStart = this.t;
@@ -249,9 +258,18 @@ export class Face {
   }
 
   stepTransition(dt) {
-    // Swipe: the old face slides out one side while the new one slides in.
-    this.transition.t += dt / 0.45;
+    // Swipe: the old face slides out one side while the new one slides in (0.45 s). Fade: the
+    // old face dims to dark, then the new one comes up, at about the pace of the sleep breathing.
+    this.transition.t += dt / (this.transition.fade ? FADE_OUT + FADE_IN : 0.45);
     if (this.transition.t >= 1) this.transition = null;
+  }
+
+  // Fade only: how dark the picture is (0 none, 1 black), and whether the old face still shows.
+  fadeLevel() {
+    const tr = this.transition, cut = FADE_OUT / (FADE_OUT + FADE_IN);
+    if (!tr?.fade) return { dark: 0, old: false };
+    const t = Math.min(1, tr.t);
+    return t < cut ? { dark: easeInOut(t / cut), old: true } : { dark: 1 - easeInOut((t - cut) / (1 - cut)), old: false };
   }
 
   // ---- drawing ------------------------------------------------------------
@@ -309,20 +327,25 @@ export class Face {
 
     // Swipe offsets, in 480-units: far enough that each face fully clears the canvas edge.
     let xIn = 0, xOut = 0;
-    const tr = this.transition;
-    if (tr) {
+    const tr = this.transition, fade = this.fadeLevel();
+    if (tr && !tr.fade) {
       const e = easeInOut(Math.min(1, tr.t)), dist = (W / s + 480) / 2;
       xIn = tr.dir * (1 - e) * dist; xOut = -tr.dir * e * dist;
     }
     ctx.save();
     const src = look.face?.crt ? this.phosphor(pal) : this.layer;
     this.lastSrc = src;
-    if (tr) {
+    if (fade.old) {
+      // Still going down: the frozen old face, then the darkness over everything below.
+      ctx.globalAlpha = 0.5; ctx.filter = "blur(4px)"; ctx.drawImage(tr.snap, 0, 0);
+      ctx.globalAlpha = 1; ctx.filter = "none"; ctx.drawImage(tr.snap, 0, 0);
+    } else if (tr && !tr.fade) {
       ctx.save(); ctx.translate(xOut, 0);
       ctx.globalAlpha = 0.5; ctx.filter = "blur(4px)"; ctx.drawImage(tr.snap, 0, 0);   // keep its glow
       ctx.globalAlpha = 1; ctx.filter = "none"; ctx.drawImage(tr.snap, 0, 0);
       ctx.restore();
     }
+    if (!fade.old) {
     ctx.translate(xIn, 0);
     const glow = clamp(P.glow.x, 0, 1.5);
     ctx.globalAlpha = 0.85 * glow * (rig.bloom ?? 1);
@@ -336,6 +359,7 @@ export class Face {
       ctx.globalCompositeOperation = "source-over"; ctx.globalAlpha = 1;
     }
     ctx.drawImage(src, 0, 0);
+    }
     ctx.restore();
 
     // Screen-space CRT overlays span the whole canvas (so kiosk/fullscreen mode looks
@@ -356,7 +380,13 @@ export class Face {
     const vg = ctx.createRadialGradient(W / 2, H / 2, 150 * s, W / 2, H / 2, outer);
     vg.addColorStop(0, "rgba(0,0,0,0)"); vg.addColorStop(1, "rgba(0,0,0,0.75)");
     ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
-    if (this.state === "asleep") { ctx.fillStyle = "rgba(0,0,0,0.55)"; ctx.fillRect(0, 0, W, H); }   // dimmed
+    // Dimmed, and the light breathes with the face: as dim as before at the top of each breath,
+    // darker as it breathes out (as the board's screen does).
+    if (this.state === "asleep") {
+      const inhale = (Math.sin(this.t * TAU / 5.5) + 1) / 2;
+      ctx.fillStyle = `rgba(0,0,0,${(0.55 + 0.25 * (1 - inhale)).toFixed(3)})`; ctx.fillRect(0, 0, W, H);
+    }
+    if (fade.dark > 0.001) { ctx.fillStyle = `rgba(0,0,0,${fade.dark.toFixed(3)})`; ctx.fillRect(0, 0, W, H); }
   }
 
   // Monochrome phosphor version of the face layer (any persona can opt in with face.crt).

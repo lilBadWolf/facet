@@ -3,12 +3,14 @@
 // Controls: hold the screen to talk; swipe left/right to change persona.
 // The Key3 button (GPIO18): tap to replay the last reply; hold 1 s to sleep (screen dark, not
 // listening, reminders wait). Asleep, a tap of the button or the screen wakes it.
-// The BOOT button (GPIO0): tap for the next persona; hold to talk, as on the screen.
+// The BOOT button (GPIO0): tap for the next persona; hold a moment to listen hands-free (it ends
+// when you go quiet; press BOOT again to cancel). Both buttons held 5 s clear the device PIN.
 // When the persona ends on a question, it listens for the answer without a touch (follow_task).
 #include <stdlib.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "driver/gpio.h"
+#include "esp_ota_ops.h"
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 #include "nvs_flash.h"
@@ -23,16 +25,18 @@
 static const char *TAG = "main";
 #define KEY3 GPIO_NUM_18            // "Key3" user button, active low (10k pull-up on board)
 #define BOOT_KEY GPIO_NUM_0         // BOOT: only a strapping pin at reset; after that a free button
-#define PTT_MS 250                  // BOOT held this long is push-to-talk; shorter is a tap
+#define LISTEN_MS 250               // BOOT held this long starts listening; shorter is a tap
 #define HOLD_MS 1000                // a press this long is "hold": sleep or wake
 #define TAP_MS 30                   // shorter is contact bounce
+#define PIN_CLEAR_MS 5000           // BOOT and Key3 held together this long clear the device PIN
 
 static volatile bool s_talking, s_asleep, s_swallow;
 static volatile bool s_follow_want, s_following;   // a question was asked / listening for its answer
+static volatile bool s_listen_want;                // BOOT asked it to listen
 
 static void follow_stop(void)
 {
-    s_follow_want = false;
+    s_follow_want = s_listen_want = false;
     if (s_following) { s_following = false; audio_listen_cancel(); }
 }
 
@@ -61,6 +65,7 @@ static void set_asleep(bool on)
 }
 
 void ui_sleep(void) { set_asleep(true); }
+void ui_wake(void) { set_asleep(false); }
 
 void ui_ptt(bool down)
 {
@@ -112,10 +117,30 @@ static bool follow_enabled(int *wait_ms, int *silence_ms)
 
 void ui_follow_up(void) { if (!s_asleep && !s_talking) s_follow_want = true; }
 
+// BOOT's listening: as for an answer, but asked for, so it doesn't need the follow-up setting and
+// it cuts off the persona if it's speaking. Ends by itself when you go quiet.
+static void ui_listen(void) { if (!s_asleep && !s_talking) s_listen_want = true; }
+static bool ui_listening(void) { return s_following || s_listen_want; }
+
 static void follow_task(void *arg)
 {
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(50));
+        if (s_listen_want && !s_following) {
+            s_listen_want = s_follow_want = false;
+            int wait_ms, silence_ms;
+            follow_enabled(&wait_ms, &silence_ms);
+            if (audio_is_playing() || face_get_state() == ST_SPEAKING || face_get_state() == ST_THINKING) {
+                brain_abort();                       // barge-in, as holding the screen does
+                vTaskDelay(pdMS_TO_TICKS(200));      // the speaker's tail fades
+            }
+            if (s_asleep || s_talking) continue;
+            s_following = true;
+            audio_listen_start(wait_ms, silence_ms);
+            face_set_state(ST_LISTENING);
+            ESP_LOGI(TAG, "listening (BOOT)");
+            continue;
+        }
         if (s_follow_want && !s_following) {
             s_follow_want = false;
             int wait_ms, silence_ms;
@@ -148,40 +173,84 @@ static void follow_task(void *arg)
 
 // Key3: tap = replay (or wake), hold = sleep (or wake). Hold acts at 1 s, without waiting
 // for the release, so you know when to let go.
-// BOOT: tap = next persona (or wake), hold = push-to-talk like holding the screen (it starts
-// at PTT_MS, so a tap never cuts off speech; asleep, the hold just wakes it).
+// BOOT: tap = next persona (or wake); hold LISTEN_MS = listen, hands free: let go and talk, and
+// it ends when you go quiet (asleep, the hold just wakes it). While it listens, a press of BOOT
+// cancels it.
+// Both together for PIN_CLEAR_MS: clears the device PIN (whoever has the board in hand can always
+// get back in). Nothing else holds both, so it never goes off by accident; once both are down
+// neither does anything else (listening BOOT started is cancelled) until both are let go.
 static void button_task(void *arg)
 {
     gpio_config_t io = { .pin_bit_mask = (1ULL << KEY3) | (1ULL << BOOT_KEY), .mode = GPIO_MODE_INPUT,
                          .pull_up_en = GPIO_PULLUP_ENABLE };
     gpio_config(&io);
-    bool was = false, held = false;
-    bool b_was = false, b_ptt = false;
-    TickType_t t0 = 0, b_t0 = 0;
+    bool was = false, held = false, k_used = false;
+    bool b_was = false, b_held = false, b_used = false;
+    bool both_was = false, cleared = false;
+    TickType_t t0 = 0, b_t0 = 0, both_t0 = 0;
     for (;;) {
         TickType_t now = xTaskGetTickCount();
-        bool b_down = gpio_get_level(BOOT_KEY) == 0;
-        if (b_down && !b_was) { b_t0 = now; b_ptt = false; }
-        if (b_down && !b_ptt && now - b_t0 >= pdMS_TO_TICKS(PTT_MS)) { b_ptt = true; ui_ptt(true); }
-        if (!b_down && b_was) {
-            if (b_ptt) ui_ptt(false);
-            else if (now - b_t0 >= pdMS_TO_TICKS(TAP_MS)) {
+        bool b_down = gpio_get_level(BOOT_KEY) == 0, down = gpio_get_level(KEY3) == 0;
+        if (b_down && !b_was) {
+            b_t0 = now; b_held = false; b_used = false;
+            if (ui_listening()) { follow_stop(); face_set_state(ST_IDLE); b_used = true; }   // cancel
+        }
+        if (down && !was) { t0 = now; held = false; k_used = false; }
+
+        // Both held: the PIN reset, and nothing else.
+        bool both = b_down && down;
+        if (both && !both_was) {
+            both_t0 = now; cleared = false;
+            b_used = k_used = true;
+            if (b_held && ui_listening()) { follow_stop(); face_set_state(ST_IDLE); }
+            b_held = false;
+        }
+        if (both && !cleared && now - both_t0 >= pdMS_TO_TICKS(PIN_CLEAR_MS)) {
+            cleared = true;
+            if (*dev_pin() && dev_set_pin("") == ESP_OK) face_caption("PIN cleared. Set a new one from the Studio.");
+            else face_caption("This Facet has no PIN.");
+        }
+        both_was = both;
+
+        if (b_down && !b_used && !down && !b_held && now - b_t0 >= pdMS_TO_TICKS(LISTEN_MS)) {
+            b_held = true;                    // held: listen (or wake), on the spot, not at the release
+            if (s_asleep) set_asleep(false);
+            else ui_listen();
+        }
+        if (!b_down && b_was && !b_used && !b_held) {
+            if (now - b_t0 >= pdMS_TO_TICKS(TAP_MS)) {
                 if (s_asleep) set_asleep(false);
                 else ui_next_persona(1);
             }
         }
         b_was = b_down;
 
-        bool down = gpio_get_level(KEY3) == 0;
-        if (down && !was) { t0 = now; held = false; }
-        if (down && !held && now - t0 >= pdMS_TO_TICKS(HOLD_MS)) { held = true; set_asleep(!s_asleep); }
-        if (!down && was && !held && now - t0 >= pdMS_TO_TICKS(TAP_MS)) {
+        if (down && !k_used && !b_down && !held && now - t0 >= pdMS_TO_TICKS(HOLD_MS)) { held = true; set_asleep(!s_asleep); }
+        if (!down && was && !k_used && !held && now - t0 >= pdMS_TO_TICKS(TAP_MS)) {
             if (s_asleep) set_asleep(false);
             else { follow_stop(); brain_replay(); }
         }
         was = down;
         vTaskDelay(pdMS_TO_TICKS(15));
     }
+}
+
+// A firmware fresh from an update over Wi-Fi (server.c /api/ota) boots on probation: until it
+// says it's good, any restart goes back to the old one. It's good once its web server is up (so
+// Studio can reach it), or after a minute without crashing (a router that's down isn't its fault).
+static void mark_good(void)
+{
+    esp_ota_img_states_t st;
+    if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY
+        && esp_ota_mark_app_valid_cancel_rollback() == ESP_OK)
+        ESP_LOGI(TAG, "new firmware marked good");
+}
+
+static void mark_good_later(void *arg)
+{
+    vTaskDelay(pdMS_TO_TICKS(60000));
+    mark_good();
+    vTaskDelete(NULL);
 }
 
 void app_main(void)
@@ -192,6 +261,7 @@ void app_main(void)
         ESP_ERROR_CHECK(nvs_flash_init());
     }
     improv_start();   // Wi-Fi setup over USB answers from the first second, as the flasher expects
+    xTaskCreate(mark_good_later, "ota_ok", 3072, NULL, 2, NULL);
     // Power chip first: the display and radio draw more than its defaults allow on USB alone.
     if (pmu_init() != ESP_OK) ESP_LOGW(TAG, "power chip not configured; carrying on");
     storage_init();   // the pack, voices and faces sent from Studio (the built-in pack if none)
@@ -222,6 +292,7 @@ void app_main(void)
     esp_sntp_config_t sntp = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
     esp_netif_sntp_init(&sntp);
     server_start();   // Studio's "Send to device"
+    mark_good();
     wyoming_start();  // Home Assistant: an Assist device it can send announcements to
     ESP_ERROR_CHECK(brain_init());
     face_boot(95, 98);

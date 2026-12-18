@@ -50,14 +50,27 @@ jobs:
         run: |
           VERSION="$(cat firmware/version.txt)"
           mkdir -p out
+          # facet.bin: everything in one image from 0x0, for a release download and esptool. It
+          # blanks the settings area too (Wi-Fi, name, PIN), so the flasher doesn't use it: it
+          # writes the pieces at their own places and leaves NVS (0x9000) alone unless erase is
+          # ticked. facet-app.bin is also what the app sends for an update over Wi-Fi.
           cp firmware/build/facet-merged.bin out/facet.bin
+          cp firmware/build/bootloader/bootloader.bin out/bootloader.bin
+          cp firmware/build/partition_table/partition-table.bin out/partition-table.bin
+          cp firmware/build/ota_data_initial.bin out/ota_data_initial.bin
+          cp firmware/build/facet.bin out/facet-app.bin
           cat > out/manifest.json <<EOF
           {
             "name": "Facet",
             "version": "$VERSION",
             "new_install_prompt_erase": true,
             "builds": [
-              { "chipFamily": "ESP32-S3", "parts": [ { "path": "facet.bin", "offset": 0 } ] }
+              { "chipFamily": "ESP32-S3", "parts": [
+                { "path": "bootloader.bin", "offset": 0 },
+                { "path": "partition-table.bin", "offset": 32768 },
+                { "path": "ota_data_initial.bin", "offset": 61440 },
+                { "path": "facet-app.bin", "offset": 131072 }
+              ] }
             ]
           }
           EOF

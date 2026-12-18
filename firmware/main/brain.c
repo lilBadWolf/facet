@@ -670,8 +670,9 @@ static void reminder_task(void *arg)
 // Now and then, while nothing's going on, the persona says one of its idle_lines. Same rules as
 // web/idle.js: a random gap of min..max minutes, not within after_talk minutes of anything else
 // happening, not in quiet hours (when on), never the same line twice in a row. In quiet hours,
-// when a line would be due, it goes to sleep instead (bedtime); woken then, it answers as usual
-// and dozes off again at the next due moment.
+// when a line would be due, it goes to sleep instead (bedtime), with both waits halved; woken
+// then, it answers as usual and dozes off again at the next due moment. Put to sleep at bedtime,
+// it wakes when quiet hours end (morning); put to sleep by hand or by voice, it stays asleep.
 static int idle_num(const char *key, int dflt)
 {
     const cJSON *v = setting("idle", key);
@@ -703,32 +704,42 @@ static int quiet_state(void)
 static void idle_task(void *arg)
 {
     const int64_t MIN = 60LL * 1000000;
-    int64_t last_talk = esp_timer_get_time(), next = 0;
+    int64_t last_talk = esp_timer_get_time(), from = 0, gap = 0;
     int last_line = -1;
+    bool bedtime = false;                         // asleep because quiet hours put it to sleep
     const persona_t *who = NULL;
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(5000));
         int64_t now = esp_timer_get_time();
         int lo = idle_num("min_minutes", 5), hi = idle_num("max_minutes", 15);
         if (hi < lo) hi = lo;
-        if (!next || who != s_persona) {          // first time, or a new persona: start a gap
+        if (!from || who != s_persona) {          // first time, or a new persona: start a gap
             who = s_persona; last_line = -1;
-            next = now + (lo * MIN) + (int64_t)(esp_random() % ((hi - lo) * 60 + 1)) * 1000000;
+            from = now; gap = (lo * MIN) + (int64_t)(esp_random() % ((hi - lo) * 60 + 1)) * 1000000;
         }
+        if (ui_asleep()) {                        // morning: wake if bedtime put it to sleep
+            if (bedtime && quiet_state() == 0) {
+                bedtime = false;
+                ESP_LOGI(TAG, "quiet hours over: waking up");
+                ui_wake();
+            }
+            continue;
+        }
+        bedtime = false;                          // awake (woken, or never asleep)
         bool quiet_room = !ui_asleep() && net_connected() && face_get_state() == ST_IDLE
             && !uxQueueMessagesWaiting(s_jobs) && !uxQueueMessagesWaiting(s_says) && !s_tts_busy && !audio_is_playing();
         if (!quiet_room) { if (!ui_asleep()) last_talk = now; continue; }
-        if (cJSON_IsFalse(setting("idle", "enabled")) || now < next
-            || now < last_talk + idle_num("after_talk_minutes", 3) * MIN) continue;
-        // Quiet hours: no line. With the real time known it's bedtime; without it, just wait
-        // (a line could land in the middle of the night, and so could a nap at noon).
+        // Quiet hours: no line, and both waits halved. With the real time known it's bedtime;
+        // without it, just wait (a line could land in the middle of the night, a nap at noon).
         int quiet = quiet_state();
+        int64_t div = quiet > 0 ? 2 : 1;
+        if (cJSON_IsFalse(setting("idle", "enabled")) || now < from + gap / div
+            || now < last_talk + idle_num("after_talk_minutes", 3) * MIN / div) continue;
+        from = now; gap = (lo * MIN) + (int64_t)(esp_random() % ((hi - lo) * 60 + 1)) * 1000000;
         if (quiet) {
-            next = now + (lo * MIN) + (int64_t)(esp_random() % ((hi - lo) * 60 + 1)) * 1000000;
-            if (quiet > 0) { ESP_LOGI(TAG, "quiet hours: going to sleep"); ui_sleep(); }
+            if (quiet > 0) { ESP_LOGI(TAG, "quiet hours: going to sleep"); bedtime = true; ui_sleep(); }
             continue;
         }
-        next = now + (lo * MIN) + (int64_t)(esp_random() % ((hi - lo) * 60 + 1)) * 1000000;
         int n = cJSON_GetArraySize(s_persona->idle_lines);
         if (n <= 0) continue;
         int k = esp_random() % n;

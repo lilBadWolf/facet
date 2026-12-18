@@ -10,6 +10,7 @@ import { idleConfig } from "./idle.js";
 
 const KEY = "facet.device";     // the device's address, as last used
 const LIST = "facet.devices";  // every device used here: [{address, name}], newest first
+const PINS = "facet.devpins";  // {host: PIN} for devices that have one; only ever on this computer
 
 export const deviceAddress = () => localStorage.getItem(KEY) || "";
 export const setDeviceAddress = (a) => localStorage.setItem(KEY, a.trim());
@@ -33,12 +34,14 @@ export function rememberDevice(address, name = "", was = "") {
 }
 export function forgetDevice(address) {
   localStorage.setItem(LIST, JSON.stringify(knownDevices().filter((d) => d.address !== address)));
+  rememberPin(address, "");
   if (deviceAddress() === address) localStorage.removeItem(KEY);
 }
 // A device's name, for the list: what it calls itself, else its address.
 export const deviceLabel = (d) => d.name || d.info?.name || d.address;
 
-// Volume (0..100) and brightness (10..100), either one; the device applies them at once.
+// Volume (0..100), brightness (10..100) and transition ("swipe" or "fade"), any of them; the
+// device applies them at once.
 export const deviceLevels = (address, levels) => call(`${base(address)}/api/device`, {
   method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(levels),
 }, 5000);
@@ -78,12 +81,33 @@ function base(address) {
   return /^https?:\/\//.test(a) ? a : `http://${a}`;
 }
 
+// A device's PIN, as typed here, kept by host so every call to that device carries it.
+// It never goes into a pack or an export.
+function pins() {
+  try { const p = JSON.parse(localStorage.getItem(PINS) || "{}"); return p && typeof p === "object" ? p : {}; }
+  catch { return {}; }
+}
+const hostOf = (urlOrAddress) => { try { return new URL(base(urlOrAddress)).host; } catch { return ""; } };
+export const pinFor = (address) => pins()[hostOf(address)] || "";
+export function rememberPin(address, pin) {
+  const p = pins(), h = hostOf(address);
+  if (!h) return;
+  if (pin) p[h] = pin; else delete p[h];
+  localStorage.setItem(PINS, JSON.stringify(p));
+}
+export const validPin = (pin) => pin === "" || /^\d{4,8}$/.test(pin);
+
 async function call(url, init = {}, ms = 20000) {
+  const pin = pinFor(url);
+  if (pin) init = { ...init, headers: { ...(init.headers || {}), "X-Facet-Pin": pin } };
   const r = await fetch(url, { ...init, signal: AbortSignal.timeout(ms) });
   if (!r.ok) {
     let why = "";
     try { why = (await r.json()).error || ""; } catch { /* not JSON */ }
-    throw new Error(`${r.status} ${why || r.statusText}`.trim());
+    const e = new Error(`${r.status} ${why || r.statusText}`.trim());
+    e.status = r.status;
+    e.needsPin = r.status === 401;
+    throw e;
   }
   return r.json().catch(() => ({}));
 }
@@ -233,3 +257,51 @@ export function parseWifiFile(text) {
 // ---- can the board reach its model servers? (http:// or https://, with their keys) ---------
 // Resolves to { servers: [{ jobs, url, status?, ms?, error? }] }. Up to ~10 s a server.
 export const deviceCheck = (address) => call(`${base(address)}/api/check`, { method: "POST" }, 45000);
+
+// Set the device's PIN (4..8 digits), or take it away with "". The call carries the old one, if
+// there is one; the new one is kept here once the device has it.
+export async function devicePin(address, pin) {
+  if (!validPin(pin)) throw new Error("A PIN is 4 to 8 digits.");
+  const r = await call(`${base(address)}/api/pin`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pin }),
+  }, 5000);
+  rememberPin(address, pin);
+  return r;
+}
+
+// Try a PIN for a device that has one: kept here only if the device takes it. (Listing its
+// Wi-Fi is behind the PIN and changes nothing, so it makes a fair test.)
+export async function unlockDevice(address, pin) {
+  if (!validPin(pin) || !pin) throw new Error("A PIN is 4 to 8 digits.");
+  const was = pinFor(address);
+  rememberPin(address, pin);
+  try { await call(`${base(address)}/api/wifi`, {}, 4000); }
+  catch (e) { rememberPin(address, was); throw e; }
+}
+
+// Put new firmware on the device over Wi-Fi: the app image (not the merged one for the flasher).
+// The device checks it, writes it to its spare slot and restarts into it; then this waits for it
+// to answer again (it marks the new firmware good once it's up, else it goes back to the old).
+// A 404 is firmware from before 0.1.4: it has to be flashed by USB once.
+export async function deviceUpdate(address, bytes, onStep = () => {}) {
+  onStep("sending");
+  const r = await call(`${base(address)}/api/ota`, {
+    method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: bytes,
+  }, 240000);
+  onStep("restarting");
+  const until = Date.now() + 120000;
+  await new Promise((ok) => setTimeout(ok, 4000));
+  while (Date.now() < until) {
+    try { return { ...r, info: await deviceInfo(address) }; }
+    catch { await new Promise((ok) => setTimeout(ok, 2000)); }
+  }
+  throw new Error("It took the firmware but hasn't come back on the Wi-Fi yet. Give it a minute, or check its screen.");
+}
+
+// The app-only firmware image the app carries, for updates over Wi-Fi (null when it has none).
+export async function bundledFirmwareImage() {
+  try {
+    const r = await fetch("firmware/facet-app.bin", { signal: AbortSignal.timeout(10000) });
+    return r.ok ? new Uint8Array(await r.arrayBuffer()) : null;
+  } catch { return null; }
+}

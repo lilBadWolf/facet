@@ -121,6 +121,7 @@ void brain_replay(void);               // say the last reply again, from the aud
 bool brain_can_replay(void);
 bool ui_asleep(void);                  // main.c: the face is asleep (the sleeping face, not listening)
 void ui_sleep(void);                   // main.c: go to sleep (as holding Key3)
+void ui_wake(void);                    // main.c: wake up and greet
 void ui_follow_up(void);               // main.c: a reply ended in a question; listen for the answer
 bool ends_with_question(const char *text);   // text.c
 
@@ -139,5 +140,12 @@ void face_brightness_changed(void);  // dev_brightness() changed: the screen fol
 #define DEV_BRIGHT_MIN 10
 int dev_volume(void);                 // 0..100, default CONFIG_FACET_VOLUME
 int dev_brightness(void);             // DEV_BRIGHT_MIN..100, default 100
-esp_err_t dev_set(int volume, int brightness);   // -1 leaves one as it is
-void face_progress(int pct, int upto); // the same box, headed RECEIVING, while Studio sends personas; -1 ends it
+bool dev_fade(void);                  // persona changes (and waking) fade through dark, not swipe
+esp_err_t dev_set(int volume, int brightness, int fade);   // -1 leaves one as it is
+#define DEV_PIN_MIN 4
+#define DEV_PIN_MAX 8
+const char *dev_pin(void);            // "" when there's none
+bool dev_pin_valid(const char *pin);  // 4..8 digits, or "" (none)
+esp_err_t dev_set_pin(const char *pin);
+void face_progress(int pct, int upto);       // the boot box, headed RECEIVING, while Studio sends personas; -1 ends it
+void face_progress_head(const char *text);   // the box's heading (a static string): RECEIVING, UPDATING

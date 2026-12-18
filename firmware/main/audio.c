@@ -153,7 +153,7 @@ void audio_record_start(void) { s_listening = false; s_listen = LISTEN_IDLE; s_r
 void audio_listen_start(int wait_ms, int silence_ms)
 {
     s_recording = s_listening = false;
-    vad_init(&s_vad, wait_ms, silence_ms, 20000);
+    vad_init(&s_vad, wait_ms, silence_ms, 28000);   // a turn ends by 28 s of speech (the buffer holds 30)
     s_rec_len = 0;
     s_listen = LISTEN_WAITING;
     s_listening = s_recording = true;

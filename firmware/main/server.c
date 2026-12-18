@@ -6,10 +6,13 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "esp_app_desc.h"
+#include "esp_app_format.h"
+#include "esp_ota_ops.h"
 #include "esp_heap_caps.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "esp_system.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
@@ -22,7 +25,7 @@ static void cors(httpd_req_t *req)
 {
     httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
     httpd_resp_set_hdr(req, "Access-Control-Allow-Methods", "GET, PUT, POST, OPTIONS");
-    httpd_resp_set_hdr(req, "Access-Control-Allow-Headers", "Content-Type");
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Headers", "Content-Type, X-Facet-Pin");
     httpd_resp_set_hdr(req, "Access-Control-Allow-Private-Network", "true");
 }
 
@@ -41,6 +44,53 @@ static esp_err_t on_options(httpd_req_t *req)
     return httpd_resp_send(req, NULL, 0);
 }
 
+// ---- the PIN ----
+// With one set, every request that changes the device (or lists its Wi-Fi) carries it in an
+// X-Facet-Pin header. /api/info stays open so Studio can find the board and see it needs one;
+// the screen's send-progress box stays open too (plain POSTs, no preflight). Five wrong in a
+// row and it refuses everyone for a minute, so it can't be guessed by trying them all.
+#define PIN_TRIES 5
+#define PIN_LOCK_US (60 * 1000000LL)
+
+static esp_err_t pin_guard(httpd_req_t *req)
+{
+    static int wrong;
+    static int64_t locked_until;
+    const char *pin = dev_pin();
+    if (*pin) {
+        int64_t now = esp_timer_get_time();
+        if (now < locked_until)
+            return reply(req, "429 Too Many Requests", "{\"error\":\"too many wrong PINs; try again in a minute\",\"pin\":true}");
+        char got[DEV_PIN_MAX + 2] = "";
+        bool have = httpd_req_get_hdr_value_str(req, "X-Facet-Pin", got, sizeof(got)) == ESP_OK;
+        // Compare every digit whatever the first mismatch, so the time taken gives nothing away.
+        size_t n = strlen(pin), m = strlen(got);
+        unsigned diff = n ^ m;
+        for (size_t i = 0; i < n; i++) diff |= (unsigned char)pin[i] ^ (unsigned char)(i < m ? got[i] : 0);
+        if (diff) {
+            if (have && ++wrong >= PIN_TRIES) { wrong = 0; locked_until = now + PIN_LOCK_US; ESP_LOGW(TAG, "PIN: locked a minute"); }
+            return reply(req, "401 Unauthorized", have ? "{\"error\":\"wrong PIN\",\"pin\":true}"
+                                                       : "{\"error\":\"this Facet has a PIN\",\"pin\":true}");
+        }
+        wrong = 0;
+    }
+    return ((esp_err_t (*)(httpd_req_t *))req->user_ctx)(req);
+}
+
+static cJSON *read_json(httpd_req_t *req);
+
+// {"pin": "1234"} sets it (4..8 digits), {"pin": ""} takes it away. Behind the PIN itself.
+static esp_err_t on_pin(httpd_req_t *req)
+{
+    cJSON *j = read_json(req);
+    const cJSON *p = cJSON_GetObjectItem(j, "pin");
+    esp_err_t err = cJSON_IsString(p) ? dev_set_pin(p->valuestring) : ESP_ERR_INVALID_ARG;
+    cJSON_Delete(j);
+    if (err == ESP_ERR_INVALID_ARG) return reply(req, "400 Bad Request", "{\"error\":\"a PIN is 4 to 8 digits\"}");
+    if (err != ESP_OK) return reply(req, "500 Internal Server Error", "{\"error\":\"couldn't save it\"}");
+    return reply(req, "200 OK", *dev_pin() ? "{\"pin\":true}" : "{\"pin\":false}");
+}
+
 static esp_err_t on_info(httpd_req_t *req)
 {
     cJSON *o = cJSON_CreateObject(), *list = cJSON_AddArrayToObject(o, "personas");
@@ -52,6 +102,8 @@ static esp_err_t on_info(httpd_req_t *req)
     cJSON_AddStringToObject(o, "firmware", esp_app_get_description()->version);
     cJSON_AddNumberToObject(o, "volume", dev_volume());
     cJSON_AddNumberToObject(o, "brightness", dev_brightness());
+    cJSON_AddStringToObject(o, "transition", dev_fade() ? "fade" : "swipe");
+    cJSON_AddBoolToObject(o, "pin", *dev_pin() != 0);
     for (int i = 0; i < pack_count(); i++) cJSON_AddItemToArray(list, cJSON_CreateString(pack_get(i)->id));
     size_t used, total;
     storage_usage(&used, &total);
@@ -261,20 +313,116 @@ static esp_err_t on_name(httpd_req_t *req)
     return reply(req, "200 OK", out);
 }
 
-// Volume and brightness: {"volume": 0..100, "brightness": 10..100}, either one. Applied at once.
+// Volume, brightness, persona change: {"volume": 0..100, "brightness": 10..100,
+// "transition": "swipe" | "fade"}, any of them. Applied at once.
 static esp_err_t on_device(httpd_req_t *req)
 {
     cJSON *j = read_json(req);
-    const cJSON *v = cJSON_GetObjectItem(j, "volume"), *b = cJSON_GetObjectItem(j, "brightness");
-    esp_err_t err = !j || (!cJSON_IsNumber(v) && !cJSON_IsNumber(b)) ? ESP_ERR_INVALID_ARG
-        : dev_set(cJSON_IsNumber(v) ? v->valueint : -1, cJSON_IsNumber(b) ? b->valueint : -1);
+    const cJSON *v = cJSON_GetObjectItem(j, "volume"), *b = cJSON_GetObjectItem(j, "brightness"),
+                *t = cJSON_GetObjectItem(j, "transition");
+    int fade = !t ? -1 : !cJSON_IsString(t) ? 2 : !strcmp(t->valuestring, "fade") ? 1 : !strcmp(t->valuestring, "swipe") ? 0 : 2;
+    esp_err_t err = !j || (!cJSON_IsNumber(v) && !cJSON_IsNumber(b) && !t) ? ESP_ERR_INVALID_ARG
+        : dev_set(cJSON_IsNumber(v) ? v->valueint : -1, cJSON_IsNumber(b) ? b->valueint : -1, fade);
     cJSON_Delete(j);
     if (err == ESP_ERR_INVALID_ARG)
-        return reply(req, "400 Bad Request", "{\"error\":\"volume is 0..100, brightness 10..100\"}");
+        return reply(req, "400 Bad Request", "{\"error\":\"volume is 0..100, brightness 10..100, transition swipe or fade\"}");
     if (err != ESP_OK) return reply(req, "500 Internal Server Error", "{\"error\":\"couldn't save it\"}");
-    char out[64];
-    snprintf(out, sizeof(out), "{\"volume\":%d,\"brightness\":%d}", dev_volume(), dev_brightness());
+    char out[96];
+    snprintf(out, sizeof(out), "{\"volume\":%d,\"brightness\":%d,\"transition\":\"%s\"}",
+             dev_volume(), dev_brightness(), dev_fade() ? "fade" : "swipe");
     return reply(req, "200 OK", out);
+}
+
+// ---- a new firmware over Wi-Fi ----
+// POST the app image (facet-app.bin, not the merged one) as the body. It goes into the other
+// OTA slot; only once the whole image checks out (esp_ota_end verifies it) does the board switch
+// to it and restart. The new firmware must then prove itself (main.c marks it good once it's
+// up), or the bootloader goes back to this one. Anything that isn't a Facet build for this chip
+// is refused at its first bytes, before anything is written.
+static void restart_soon(void *arg);
+
+// Does the image written into p (len bytes) hold together: every segment the header lists ends
+// inside what was sent? esp_ota_end's own check trusts those sizes, so a cut-short or damaged
+// file sends it reading gigabytes past the end (and the watchdog restarts the board).
+static bool image_fits(const esp_partition_t *p, size_t len)
+{
+    esp_image_header_t h;
+    if (esp_partition_read(p, 0, &h, sizeof(h)) != ESP_OK) return false;
+    if (h.segment_count == 0 || h.segment_count > ESP_IMAGE_MAX_SEGMENTS) return false;
+    size_t off = sizeof(h);
+    for (int i = 0; i < h.segment_count; i++) {
+        esp_image_segment_header_t sh;
+        if (len - off < sizeof(sh) || esp_partition_read(p, off, &sh, sizeof(sh)) != ESP_OK) return false;
+        off += sizeof(sh);
+        if (sh.data_len > len - off) return false;
+        off += sh.data_len;
+    }
+    return off < len;             // then the checksum (and hash)
+}
+
+static esp_err_t on_ota(httpd_req_t *req)
+{
+    const esp_partition_t *to = esp_ota_get_next_update_partition(NULL);
+    size_t len = req->content_len;
+    const size_t head = sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t) + sizeof(esp_app_desc_t);
+    if (!to) return reply(req, "500 Internal Server Error", "{\"error\":\"no update slot\"}");
+    if (len < head || len > to->size) return reply(req, "400 Bad Request", "{\"error\":\"that's not a firmware image of the right size\"}");
+    static char *buf;
+    if (!buf) buf = heap_caps_malloc(8192, MALLOC_CAP_SPIRAM);
+    if (!buf) return reply(req, "503 Service Unavailable", "{\"error\":\"no memory\"}");
+
+    // The first bytes: image header, first segment, app description. Check before writing.
+    size_t got = 0;
+    while (got < head) {
+        int n = httpd_req_recv(req, buf + got, head - got);
+        if (n == HTTPD_SOCK_ERR_TIMEOUT) continue;
+        if (n <= 0) return ESP_FAIL;
+        got += n;
+    }
+    const esp_image_header_t *ih = (const esp_image_header_t *)buf;
+    const esp_app_desc_t *d = (const esp_app_desc_t *)(buf + sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t));
+    if (ih->magic != ESP_IMAGE_HEADER_MAGIC || ih->chip_id != ESP_CHIP_ID_ESP32S3 || d->magic_word != ESP_APP_DESC_MAGIC_WORD
+        || strncmp(d->project_name, esp_app_get_description()->project_name, sizeof(d->project_name)))
+        return reply(req, "400 Bad Request", "{\"error\":\"that isn't Facet firmware for this board\"}");
+    char version[sizeof(d->version) + 1] = "";
+    memcpy(version, d->version, sizeof(d->version));
+    ESP_LOGI(TAG, "update: %s (%u bytes) into %s", version, (unsigned)len, to->label);
+
+    face_progress_head("UPDATING");
+    face_progress(0, 5);
+    esp_ota_handle_t ota;
+    esp_err_t err = esp_ota_begin(to, len, &ota);   // erases what the image needs (a few seconds)
+    if (err == ESP_OK) err = esp_ota_write(ota, buf, got);
+    size_t left = len - got;
+    int shown = -1;
+    while (err == ESP_OK && left > 0) {
+        int n = httpd_req_recv(req, buf, left < 8192 ? left : 8192);
+        if (n == HTTPD_SOCK_ERR_TIMEOUT) continue;
+        if (n <= 0) { err = ESP_FAIL; break; }
+        err = esp_ota_write(ota, buf, n);
+        left -= n;
+        int pct = (int)(100 * (len - left) / len);
+        if (pct != shown) { shown = pct; face_progress(pct, pct + 2 > 100 ? 100 : pct + 2); }
+    }
+    if (err == ESP_OK && !image_fits(to, len)) { err = ESP_ERR_OTA_VALIDATE_FAILED; esp_ota_abort(ota); }
+    else if (err == ESP_OK) err = esp_ota_end(ota); // checks the whole image (its hash)
+    else esp_ota_abort(ota);
+    if (err == ESP_OK) err = esp_ota_set_boot_partition(to);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "update failed: %s", esp_err_to_name(err));
+        face_progress(-1, 0);
+        face_progress_head("RECEIVING");
+        char out[96];
+        snprintf(out, sizeof(out), "{\"error\":\"the update failed (%s); still on the old firmware\"}", esp_err_to_name(err));
+        return reply(req, err == ESP_ERR_OTA_VALIDATE_FAILED ? "400 Bad Request" : "500 Internal Server Error", out);
+    }
+    face_progress(100, 100);
+    face_caption("Restarting with the new firmware...");
+    char out[96];
+    snprintf(out, sizeof(out), "{\"ok\":true,\"version\":\"%s\"}", version);
+    esp_err_t r = reply(req, "200 OK", out);
+    xTaskCreate(restart_soon, "restart", 2048, NULL, 5, NULL);
+    return r;
 }
 
 // Studio's send progress, for the screen: body "pct upto" (plain text, so no CORS preflight),
@@ -308,7 +456,7 @@ esp_err_t server_start(void)
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.uri_match_fn = httpd_uri_match_wildcard;
     cfg.stack_size = 6144;
-    cfg.max_uri_handlers = 14;
+    cfg.max_uri_handlers = 16;
     cfg.recv_wait_timeout = 15;
     httpd_handle_t h;
     esp_err_t err = httpd_start(&h, &cfg);
@@ -316,16 +464,18 @@ esp_err_t server_start(void)
     const httpd_uri_t routes[] = {
         {.uri = "/api/*", .method = HTTP_OPTIONS, .handler = on_options},
         {.uri = "/api/info", .method = HTTP_GET, .handler = on_info},
-        {.uri = "/api/files/*", .method = HTTP_PUT, .handler = on_put},
-        {.uri = "/api/wipe", .method = HTTP_POST, .handler = on_wipe},
-        {.uri = "/api/restart", .method = HTTP_POST, .handler = on_restart},
-        {.uri = "/api/wifi", .method = HTTP_GET, .handler = on_wifi_get},
-        {.uri = "/api/wifi", .method = HTTP_PUT, .handler = on_wifi_put},
-        {.uri = "/api/wifi/forget", .method = HTTP_POST, .handler = on_wifi_forget},
-        {.uri = "/api/check", .method = HTTP_POST, .handler = on_check},
+        {.uri = "/api/files/*", .method = HTTP_PUT, .handler = pin_guard, .user_ctx = on_put},
+        {.uri = "/api/wipe", .method = HTTP_POST, .handler = pin_guard, .user_ctx = on_wipe},
+        {.uri = "/api/restart", .method = HTTP_POST, .handler = pin_guard, .user_ctx = on_restart},
+        {.uri = "/api/wifi", .method = HTTP_GET, .handler = pin_guard, .user_ctx = on_wifi_get},
+        {.uri = "/api/wifi", .method = HTTP_PUT, .handler = pin_guard, .user_ctx = on_wifi_put},
+        {.uri = "/api/wifi/forget", .method = HTTP_POST, .handler = pin_guard, .user_ctx = on_wifi_forget},
+        {.uri = "/api/check", .method = HTTP_POST, .handler = pin_guard, .user_ctx = on_check},
         {.uri = "/api/progress", .method = HTTP_POST, .handler = on_progress},
-        {.uri = "/api/name", .method = HTTP_POST, .handler = on_name},
-        {.uri = "/api/device", .method = HTTP_POST, .handler = on_device},
+        {.uri = "/api/name", .method = HTTP_POST, .handler = pin_guard, .user_ctx = on_name},
+        {.uri = "/api/device", .method = HTTP_POST, .handler = pin_guard, .user_ctx = on_device},
+        {.uri = "/api/ota", .method = HTTP_POST, .handler = pin_guard, .user_ctx = on_ota},
+        {.uri = "/api/pin", .method = HTTP_POST, .handler = pin_guard, .user_ctx = on_pin},
     };
     for (size_t i = 0; i < sizeof(routes) / sizeof(*routes); i++) httpd_register_uri_handler(h, &routes[i]);
     ESP_LOGI(TAG, "listening on port 80 for Studio");

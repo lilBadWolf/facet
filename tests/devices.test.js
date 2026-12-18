@@ -7,8 +7,8 @@ globalThis.localStorage = {
   setItem: (k, v) => store.set(k, String(v)),
   removeItem: (k) => store.delete(k),
 };
-const { knownDevices, rememberDevice, forgetDevice, deviceLabel, deviceRename, setDeviceAddress, deviceAddress } =
-  await import("../web/device.js");
+const { knownDevices, rememberDevice, forgetDevice, deviceLabel, deviceRename, setDeviceAddress, deviceAddress,
+  pinFor, rememberPin, validPin, devicePin } = await import("../web/device.js");
 
 test("devices: the one address from before names becomes the list's first entry", () => {
   store.clear();
@@ -58,4 +58,38 @@ test("firmware versions: compared as release numbers; local builds can't be comp
   assert.equal(compareVersions("1", "0.1.3"), null);
   assert.equal(compareVersions("0.1.3", ""), null);
   assert.equal(compareVersions(undefined, "0.1.3"), null);
+});
+
+test("PIN: 4 to 8 digits, or none", () => {
+  for (const ok of ["", "1234", "00000000"]) assert.equal(validPin(ok), true, ok);
+  for (const bad of ["123", "123456789", "12a4", " 1234", "12 34"]) assert.equal(validPin(bad), false, bad);
+});
+
+test("PIN: kept by host, the same however the address is written, gone when forgotten", () => {
+  store.clear();
+  rememberDevice("192.168.1.10", "Den");
+  rememberPin("192.168.1.10", "4321");
+  assert.equal(pinFor("http://192.168.1.10/"), "4321");
+  assert.equal(pinFor("http://192.168.1.10/api/device"), "4321");
+  assert.equal(pinFor("192.168.1.11"), "");
+  forgetDevice("192.168.1.10");
+  assert.equal(pinFor("192.168.1.10"), "");
+});
+
+test("PIN: every call to a device carries it, and a 401 says a PIN is needed", async () => {
+  store.clear();
+  rememberPin("10.0.0.5", "2468");
+  const seen = [];
+  globalThis.fetch = async (url, init) => {
+    seen.push([url, init.headers?.["X-Facet-Pin"]]);
+    return url.includes("10.0.0.5")
+      ? { ok: true, status: 200, json: async () => ({ pin: true }) }
+      : { ok: false, status: 401, statusText: "Unauthorized", json: async () => ({ error: "this Facet has a PIN" }) };
+  };
+  await devicePin("10.0.0.5", "1357");
+  assert.deepEqual(seen[0], ["http://10.0.0.5/api/pin", "2468"]);   // the old one opens the door
+  assert.equal(pinFor("10.0.0.5"), "1357");                          // the new one is kept
+  await assert.rejects(devicePin("10.0.0.6", "1111"), (e) => e.needsPin && e.status === 401);
+  assert.equal(pinFor("10.0.0.6"), "");                              // not kept when refused
+  await assert.rejects(devicePin("10.0.0.5", "12"), /4 to 8 digits/);
 });

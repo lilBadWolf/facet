@@ -149,6 +149,8 @@
   #dev-fw { margin: 8px 0 0; }
   #dev-fw:empty { display: none; }
   #dev-fw.old { color: #ffcc80; }
+  #dev-update { margin-top: 6px; }
+  #dev-pin { max-width: 9em; }
   #dev-msg.err { color: #ff8a80; }
   #dev-msg { white-space: pre-line; }
   #dev-wifi { margin-top: 12px; }
@@ -200,12 +202,25 @@
         title="Letters, digits, spaces and . _ ' - (up to 24). Home Assistant and the Facet's own screen show it too."></label>
     <button class="btn" id="dev-rename" type="button" title="Name this Facet; with several, name each one">Rename</button>
   </div>
+  <div class="dev-row" id="dev-pin-row" hidden>
+    <label class="f"><span id="dev-pin-label">PIN</span>
+      <input id="dev-pin" type="password" inputmode="numeric" maxlength="8" placeholder="4 to 8 digits" autocomplete="off"
+        title="With a PIN, nobody else on your Wi-Fi can change this Facet. Forgot it? Hold BOOT and the side button on the board together for 5 seconds."></label>
+    <button class="btn" id="dev-pin-set" type="button">Set PIN</button>
+    <button class="btn" id="dev-pin-off" type="button" hidden title="Anyone on your Wi-Fi can change it again">Remove</button>
+  </div>
   <div class="dev-row" id="dev-levels" hidden>
     <label class="f">Volume <input type="range" id="dev-vol" min="0" max="100" step="5"></label>
     <label class="f">Brightness <input type="range" id="dev-bright" min="10" max="100" step="5"
       title="Asleep, the screen dims to a third of this"></label>
+    <label class="f" id="dev-switch-row" hidden>Persona change <select id="dev-switch">
+      <option value="swipe" title="Slides across">Swipe</option>
+      <option value="fade" title="Dims to dark and back">Fade</option>
+    </select></label>
   </div>
   <p class="muted" id="dev-fw"></p>
+  <button class="btn" id="dev-update" type="button" hidden
+    title="Sends the firmware this app carries; the Facet checks it, restarts into it and keeps everything">Update over Wi-Fi</button>
   <details id="dev-wifi">
     <summary>Wi-Fi networks</summary>
     <p class="muted">The networks this Facet knows (up to 8). It joins the strongest one in range, and moves to a
