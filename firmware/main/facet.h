@@ -15,6 +15,7 @@
 #define AUDIO_RATE 24000
 
 esp_err_t audio_init(int volume);
+void audio_set_volume(int volume);   // 0..100, at once
 void audio_record_start(void);
 // Stops recording; returns a malloc'd 16-bit mono PCM buffer (caller frees).
 int16_t *audio_record_stop(size_t *samples);
@@ -34,6 +35,11 @@ void audio_listen_cancel(void);
 
 // ---- network (net.c) -----------------------------------------------------
 esp_err_t net_start(void);      // Wi-Fi STA + mDNS; blocks until connected or times out
+#define DEVICE_NAME_MAX 24
+const char *net_name(void);                 // the device's name, "Facet" when none is set
+void net_host(char *out, size_t len);       // its mDNS host name: "kitchen-facet", or "facet"
+bool net_name_valid(const char *name);
+esp_err_t net_set_name(const char *name);   // "" clears it; renames on the network at once
 bool net_connected(void);
 bool net_wait(uint32_t ms);     // wait for an address (portMAX_DELAY: until there is one)
 // Known networks (up to 8, NVS): the board joins the strongest in range.
@@ -97,6 +103,7 @@ void chunker_free(chunker_t *c);
 const persona_t *match_persona_switch(const char *text);
 // Finds a switch phrase anywhere and copies the text before/after it (empty if none).
 const persona_t *split_persona_switch(const char *text, char *before, size_t bn, char *after, size_t an);
+bool is_sleep_command(const char *text);   // "go to sleep", "sleep now, Victor": the whole utterance
 
 // ---- brain (brain.c): STT -> LLM stream -> TTS, straight to omlx -----------------
 typedef enum { ST_IDLE, ST_LISTENING, ST_THINKING, ST_SPEAKING, ST_OFFLINE } face_state_t;
@@ -112,7 +119,8 @@ const persona_t *brain_persona(void);
 void brain_abort(void);
 void brain_replay(void);               // say the last reply again, from the audio kept of it
 bool brain_can_replay(void);
-bool ui_asleep(void);                  // main.c: the face is asleep (SLEEP banner, not listening)
+bool ui_asleep(void);                  // main.c: the face is asleep (the sleeping face, not listening)
+void ui_sleep(void);                   // main.c: go to sleep (as holding Key3)
 void ui_follow_up(void);               // main.c: a reply ended in a question; listen for the answer
 bool ends_with_question(const char *text);   // text.c
 
@@ -126,3 +134,10 @@ void face_set_expression(const char *expr);
 void face_caption(const char *text);
 void face_set_awake(bool awake);       // asleep: NO SIGNAL, dimmed
 void face_boot(int pct, int upto);     // boot progress: shows pct, creeps toward upto while waiting; -1 ends it
+void face_brightness_changed(void);  // dev_brightness() changed: the screen follows
+// Device settings (devcfg.c, NVS "dev"), set from Studio's /api/device.
+#define DEV_BRIGHT_MIN 10
+int dev_volume(void);                 // 0..100, default CONFIG_FACET_VOLUME
+int dev_brightness(void);             // DEV_BRIGHT_MIN..100, default 100
+esp_err_t dev_set(int volume, int brightness);   // -1 leaves one as it is
+void face_progress(int pct, int upto); // the same box, headed RECEIVING, while Studio sends personas; -1 ends it

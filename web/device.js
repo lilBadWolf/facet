@@ -8,10 +8,70 @@ import { onlyAvailable } from "./store.js";
 import { posixTZ } from "./clock.js";
 import { idleConfig } from "./idle.js";
 
-const KEY = "facet.device";   // the device's address, as last used
+const KEY = "facet.device";     // the device's address, as last used
+const LIST = "facet.devices";  // every device used here: [{address, name}], newest first
 
 export const deviceAddress = () => localStorage.getItem(KEY) || "";
 export const setDeviceAddress = (a) => localStorage.setItem(KEY, a.trim());
+
+// The devices this app has talked to. The name is the device's own (it keeps it; this is a copy
+// for the list). Apps from before names had one address only: it becomes the first entry.
+export function knownDevices() {
+  let list = [];
+  try { list = JSON.parse(localStorage.getItem(LIST) || "[]"); } catch { /* start over */ }
+  if (!Array.isArray(list)) list = [];
+  list = list.filter((d) => d && typeof d.address === "string" && d.address);
+  const last = deviceAddress();
+  if (last && !list.some((d) => d.address === last)) list.unshift({ address: last, name: "" });
+  return list;
+}
+export function rememberDevice(address, name = "", was = "") {
+  address = address.trim();
+  if (!address) return;
+  const list = knownDevices().filter((d) => d.address !== address && d.address !== was);
+  localStorage.setItem(LIST, JSON.stringify([{ address, name }, ...list].slice(0, 20)));
+}
+export function forgetDevice(address) {
+  localStorage.setItem(LIST, JSON.stringify(knownDevices().filter((d) => d.address !== address)));
+  if (deviceAddress() === address) localStorage.removeItem(KEY);
+}
+// A device's name, for the list: what it calls itself, else its address.
+export const deviceLabel = (d) => d.name || d.info?.name || d.address;
+
+// Volume (0..100) and brightness (10..100), either one; the device applies them at once.
+export const deviceLevels = (address, levels) => call(`${base(address)}/api/device`, {
+  method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(levels),
+}, 5000);
+
+// "0.1.2" vs "0.1.10": -1, 0 or 1. null when either isn't a release number (a local build
+// says "1" or a git hash): then nobody can say which is newer.
+export function compareVersions(a, b) {
+  const parse = (v) => /^\d+\.\d+\.\d+$/.test(String(v || "").replace(/^v/, "")) ? String(v).replace(/^v/, "").split(".").map(Number) : null;
+  const x = parse(a), y = parse(b);
+  if (!x || !y) return null;
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1;
+  return 0;
+}
+
+// The firmware this app carries for its flasher (firmware/manifest.json, stamped with the
+// release's version), or "" where there's none (a page served from source).
+let bundled;
+export function bundledFirmware() {
+  bundled ??= fetch("firmware/manifest.json", { signal: AbortSignal.timeout(3000) })
+    .then((r) => (r.ok ? r.json() : {})).then((m) => String(m.version || "")).catch(() => "");
+  return bundled;
+}
+
+// Rename a device ("" clears it). Answers {name, host}; a device found by host name
+// (facet.local) moves to its new one, which the caller should switch to.
+export async function deviceRename(address, name) {
+  const r = await call(`${base(address)}/api/name`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }),
+  }, 8000);
+  const a = address.trim().replace(/^https?:\/\//, "").replace(/\/+$/, "");
+  const moved = /\.local(:\d+)?$/i.test(a) && r.host ? a.replace(/^[^.:]+\.local/i, `${r.host}.local`) : a;
+  return { ...r, address: moved };
+}
 
 function base(address) {
   const a = address.trim().replace(/\/+$/, "");
@@ -74,34 +134,65 @@ export async function sendToDevice(address, fullPack, settings, onStatus = () =>
   const put = (path, bytes) => call(`${url}/api/files/${path}`, {
     method: "PUT", headers: { "Content-Type": "application/octet-stream" }, body: bytes,
   }, 60000);
-  await call(`${url}/api/wipe`, { method: "POST" });
+  const tell = progressReporter(url);
+  try {
+    await call(`${url}/api/wipe`, { method: "POST" });
 
-  let sent = 0;
-  const list = pack.personas;
-  for (const [i, p] of list.entries()) {
-    const share = (k) => (i + k) / (list.length + 1);
-    onStatus(`Drawing ${p.name}'s face…`, share(0));
-    const { files } = await renderFaceKit(p);
-    const names = Object.keys(files);
-    for (const [j, name] of names.entries()) {
-      onStatus(`Sending ${p.name}'s face…`, share(0.2 + 0.6 * (j / names.length)));
-      await put(`faces/${p.id}/${name}`, files[name]);
-      sent += files[name].length;
+    let sent = 0;
+    const list = pack.personas;
+    for (const [i, p] of list.entries()) {
+      const share = (k) => (i + k) / (list.length + 1);
+      onStatus(`Drawing ${p.name}'s face…`, share(0));
+      await tell(share(0), share(0.2));
+      const { files } = await renderFaceKit(p);
+      const names = Object.keys(files);
+      for (const [j, name] of names.entries()) {
+        onStatus(`Sending ${p.name}'s face…`, share(0.2 + 0.6 * (j / names.length)));
+        await tell(share(0.2 + 0.6 * (j / names.length)), share(0.2 + 0.6 * ((j + 1) / names.length)));
+        await put(`faces/${p.id}/${name}`, files[name]);
+        sent += files[name].length;
+      }
+      if (p.qwen?.ref_audio) {
+        onStatus(`Sending ${p.name}'s voice…`, share(0.85));
+        await tell(share(0.85), share(1));
+        const wav = b64bytes(p.qwen.ref_audio);
+        await put(`voices/${p.id}.wav`, wav);
+        sent += wav.length;
+      }
     }
-    if (p.qwen?.ref_audio) {
-      onStatus(`Sending ${p.name}'s voice…`, share(0.85));
-      const wav = b64bytes(p.qwen.ref_audio);
-      await put(`voices/${p.id}.wav`, wav);
-      sent += wav.length;
-    }
+    onStatus("Sending the personas…", list.length / (list.length + 1));
+    await tell(list.length / (list.length + 1), 0.99);
+    const json = new TextEncoder().encode(JSON.stringify(devicePack(pack, settings)));
+    await put("pack.json", json);
+    sent += json.length;
+    await tell(1, 1);
+    await call(`${url}/api/restart`, { method: "POST" });
+    onStatus("Sent. The device is restarting with them.", 1);
+    return sent;
+  } catch (e) {
+    await tell.end();
+    throw e;
   }
-  onStatus("Sending the personas…", list.length / (list.length + 1));
-  const json = new TextEncoder().encode(JSON.stringify(devicePack(pack, settings)));
-  await put("pack.json", json);
-  sent += json.length;
-  await call(`${url}/api/restart`, { method: "POST" });
-  onStatus("Sent. The device is restarting with them.", 1);
-  return sent;
+}
+
+// Shows the send's progress on the device's screen: tell(fraction, upTo) posts "pct upto" to
+// /api/progress whenever the whole percent changes. Never fails the send: a device without the
+// endpoint (older firmware) or one that doesn't answer just stops being told.
+export function progressReporter(url, post = (body) =>
+  fetch(`${url}/api/progress`, { method: "POST", body, signal: AbortSignal.timeout(3000) })) {
+  let last = "", off = false;
+  const send = async (body) => {
+    if (off) return;
+    try { const r = await post(body); if (!r.ok) off = true; } catch { off = true; }
+  };
+  const tell = async (f, upTo = f) => {
+    const pct = Math.floor(f * 100), upto = Math.floor(upTo * 100);
+    if (`${pct}` === last.split(" ")[0] && pct !== 100) return;
+    last = `${pct} ${upto}`;
+    await send(last);
+  };
+  tell.end = () => send("-1");
+  return tell;
 }
 
 // ---- Wi-Fi: the networks the board knows (it joins the strongest in range) -----------------

@@ -29,11 +29,14 @@ looks robotic in the bad way.
 
 1. **Expression** (`neutral happy angry smug thinking surprised sad wink`): a partial set of
    targets. It comes from `[tag]`s in the LLM output, holds about 4 s, then relaxes to neutral.
-2. **State overlay** (`idle listening thinking speaking offline`):
+2. **State overlay** (`idle listening thinking speaking offline asleep`):
    - *listening*: eyes widen, brows lift with mic level, a rotating ring reacts to your voice
    - *thinking*: gaze drifts up and to the side, three pulsing dots
    - *speaking*: lip-sync drives the mouth; the head bobs with loudness
    - *offline*: half-closed eyes, dimmed glow, "NO SIGNAL"
+   - *asleep*: eyes shut (no blinks), slow deep breaths that lift the face and part the mouth,
+     z's rising, the picture dimmed; the board does the same, drifting so the AMOLED never
+     holds one picture
 3. **Life**: blinks every 2.2–6 s (15% are double blinks), saccades (quick small glances,
    sometimes in bursts), breathing bob with a 4.5 s period, slow head-roll drift.
 4. **Impulses**: kicking a spring's velocity (`p.scale.v += 0.6`) gives a pop on

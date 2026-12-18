@@ -211,22 +211,36 @@ If the port won't connect: hold **BOOT**, tap **PWR/RESET**, release BOOT.
 | Hold the screen, talk, let go | talk to the persona (a touch that moves is a swipe, not talking) |
 | Swipe left or right | change persona. It starts on the last one used after a power cycle |
 | Tap the side button (Key3, GPIO18) | replay the last reply, from the audio already received |
-| Hold the side button 1 s | sleep: the screen dims to a SLEEP banner, the mic is off and reminders wait. A tap of the button or the screen wakes it and the persona greets you |
+| Tap the BOOT button | next persona (asleep: wakes it) |
+| Hold the BOOT button, talk, let go | talk, as when holding the screen |
+| Say "Go to sleep" or "Sleep now" | sleep, as holding the side button (also in the app). Only when that's all you say: "please", the persona's name or a "hey" around it is fine |
+| Hold the side button 1 s | sleep: the screen dims and the persona dozes off (eyes shut, slow deep breaths, drifting z's); the mic is off and reminders wait. A tap of the button or the screen wakes it and the persona greets you |
 
 When the persona ends on a question, it **listens for your answer** without a touch (the
 screen's edges glow while it listens; it stops after you go quiet). Now and then it says an
 **idle line** ([personas](personas.md#idle-lines)). Both follow the desktop app's Settings once
 you Send to device.
 
-The screen shows **NO SIGNAL** when it's offline. Volume is `CONFIG_FACET_VOLUME` in
-menuconfig (default 100, i.e. 0 dB; the firmware adds up to 2× gain on top, with a limiter).
+The screen shows **NO SIGNAL** when it's offline. **Volume** and **brightness** are sliders in
+Studio's *Send to device* dialog; the board keeps them (volume starts at `CONFIG_FACET_VOLUME`
+in menuconfig, default 100, i.e. 0 dB; the firmware adds up to 2× gain on top, with a
+limiter). The same dialog shows the board's firmware version and says when the app carries a
+newer one.
 
 **Send to device.** In the desktop app, open the Studio and click **Send to device**. **Find**
 scans the network for Facets (or type the board's IP), then **Send** puts every persona you
 show in the app on the board: faces, cloned voices and personalities. Hidden personas stay
 behind. It also sends the app's model servers, the captions setting, the persona showing now
 and the computer's time zone, then the board restarts with them. Send again after changing a
-persona. **Find** needs the desktop app; elsewhere, type the IP. Send doesn't touch Wi-Fi:
+persona. **Find** needs the desktop app; elsewhere, type the IP. While a send runs, the board's
+screen shows **RECEIVING** with a progress bar.
+
+**Several boards.** Give each one a name in the same dialog (**This Facet's name**, then
+**Rename**): Studio lists the boards by name and remembers every one you've used, Home
+Assistant shows the name, and the board shows it under its boot bar. On the network a board
+named *Kitchen* answers at `kitchen-facet.local`; an unnamed one is *Facet* at `facet.local`,
+so two unnamed boards clash there (Find still tells them apart by IP). Names are up to 24
+letters, digits, spaces and `. _ ' -`. Send doesn't touch Wi-Fi:
 the networks are managed in the same dialog's **Wi-Fi networks** section (see
 [First boot](#first-boot-the-board-just-arrived)).
 

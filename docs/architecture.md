@@ -121,10 +121,14 @@ The device runs a small HTTP API on port 80 (`firmware/main/server.c`):
 
 | Endpoint | Does |
 |---|---|
-| `GET /api/info` | `{device: "facet", …}`, including the personas it has. The desktop app's **Find** scans the LAN for it |
+| `GET /api/info` | `{device: "facet", name, host, …}`, including the personas it has. The desktop app's **Find** scans the LAN for it |
+| `POST /api/name` | `{"name": "Kitchen"}` (`""` clears it): renames the device at once (mDNS host `kitchen-facet`, Home Assistant, boot screen); kept in NVS `dev`/`name` |
+| `POST /api/progress` | `pct upto` as plain text (no CORS preflight), `-1` to end: the screen shows RECEIVING with a progress bar during a send |
 | `POST /api/wipe` | clears what was sent before (and the remembered persona) |
 | `PUT /api/files/<path>` | writes a file to the LittleFS `storage` partition (9.9 MB) |
 | `POST /api/restart` | restarts with the new files |
+| `GET`/`PUT /api/wifi`, `POST /api/wifi/forget` | the known Wi-Fi networks (names only come back) |
+| `POST /api/check` | tests the board's model servers ([setup](setup.md#servers-over-https-over-the-internet)) |
 
 Studio's **Send to device** (`web/device.js`) sends only the personas shown in the app (hidden
 ones would just take flash). For each persona it draws the face with the app's own engine

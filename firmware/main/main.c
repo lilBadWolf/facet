@@ -3,6 +3,7 @@
 // Controls: hold the screen to talk; swipe left/right to change persona.
 // The Key3 button (GPIO18): tap to replay the last reply; hold 1 s to sleep (screen dark, not
 // listening, reminders wait). Asleep, a tap of the button or the screen wakes it.
+// The BOOT button (GPIO0): tap for the next persona; hold to talk, as on the screen.
 // When the persona ends on a question, it listens for the answer without a touch (follow_task).
 #include <stdlib.h>
 #include "freertos/FreeRTOS.h"
@@ -21,6 +22,8 @@
 
 static const char *TAG = "main";
 #define KEY3 GPIO_NUM_18            // "Key3" user button, active low (10k pull-up on board)
+#define BOOT_KEY GPIO_NUM_0         // BOOT: only a strapping pin at reset; after that a free button
+#define PTT_MS 250                  // BOOT held this long is push-to-talk; shorter is a tap
 #define HOLD_MS 1000                // a press this long is "hold": sleep or wake
 #define TAP_MS 30                   // shorter is contact bounce
 
@@ -56,6 +59,8 @@ static void set_asleep(bool on)
         brain_set_persona(brain_persona(), true);   // greet
     }
 }
+
+void ui_sleep(void) { set_asleep(true); }
 
 void ui_ptt(bool down)
 {
@@ -143,15 +148,31 @@ static void follow_task(void *arg)
 
 // Key3: tap = replay (or wake), hold = sleep (or wake). Hold acts at 1 s, without waiting
 // for the release, so you know when to let go.
+// BOOT: tap = next persona (or wake), hold = push-to-talk like holding the screen (it starts
+// at PTT_MS, so a tap never cuts off speech; asleep, the hold just wakes it).
 static void button_task(void *arg)
 {
-    gpio_config_t io = { .pin_bit_mask = 1ULL << KEY3, .mode = GPIO_MODE_INPUT, .pull_up_en = GPIO_PULLUP_ENABLE };
+    gpio_config_t io = { .pin_bit_mask = (1ULL << KEY3) | (1ULL << BOOT_KEY), .mode = GPIO_MODE_INPUT,
+                         .pull_up_en = GPIO_PULLUP_ENABLE };
     gpio_config(&io);
     bool was = false, held = false;
-    TickType_t t0 = 0;
+    bool b_was = false, b_ptt = false;
+    TickType_t t0 = 0, b_t0 = 0;
     for (;;) {
-        bool down = gpio_get_level(KEY3) == 0;
         TickType_t now = xTaskGetTickCount();
+        bool b_down = gpio_get_level(BOOT_KEY) == 0;
+        if (b_down && !b_was) { b_t0 = now; b_ptt = false; }
+        if (b_down && !b_ptt && now - b_t0 >= pdMS_TO_TICKS(PTT_MS)) { b_ptt = true; ui_ptt(true); }
+        if (!b_down && b_was) {
+            if (b_ptt) ui_ptt(false);
+            else if (now - b_t0 >= pdMS_TO_TICKS(TAP_MS)) {
+                if (s_asleep) set_asleep(false);
+                else ui_next_persona(1);
+            }
+        }
+        b_was = b_down;
+
+        bool down = gpio_get_level(KEY3) == 0;
         if (down && !was) { t0 = now; held = false; }
         if (down && !held && now - t0 >= pdMS_TO_TICKS(HOLD_MS)) { held = true; set_asleep(!s_asleep); }
         if (!down && was && !held && now - t0 >= pdMS_TO_TICKS(TAP_MS)) {
@@ -179,7 +200,7 @@ void app_main(void)
     face_set_persona(pack_default());
     face_set_state(ST_OFFLINE);
     face_boot(12, 18);
-    ESP_ERROR_CHECK(audio_init(CONFIG_FACET_VOLUME));
+    ESP_ERROR_CHECK(audio_init(dev_volume()));   // CONFIG_FACET_VOLUME until Studio sets one
     face_boot(25, 30);
     face_boot(30, 80);              // joining Wi-Fi: the long wait
 

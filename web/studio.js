@@ -10,7 +10,9 @@ import { loadPack, upsertCustom, deleteCustom, slugify, download, loadSettings }
 import { sharedServers } from "./share.js";
 import { modelFor, clones, noModelMessage, DEFAULT_VOICE, loadRefClip, wavBlob } from "./voices.js";
 import { hostOf, deviceSettings, withoutKeys } from "./servers.js";
-import { deviceAddress, setDeviceAddress, sendToDevice, wifiList, wifiAdd, wifiForget, parseWifiFile, deviceCheck } from "./device.js";
+import { deviceAddress, setDeviceAddress, sendToDevice, wifiList, wifiAdd, wifiForget, parseWifiFile, deviceCheck,
+  deviceInfo, knownDevices, rememberDevice, forgetDevice, deviceLabel, deviceRename, deviceLevels,
+  compareVersions, bundledFirmware } from "./device.js";
 
 const $ = (id) => document.getElementById(id);
 let pack = await loadPack();
@@ -415,51 +417,139 @@ edit(structuredClone(pack.personas.find((p) => p.id === startId) || pack.persona
 
 // ---- send to device ---------------------------------------------------------------
 $("dev-addr").value = deviceAddress();
-$("dev-addr").addEventListener("change", () => { setDeviceAddress($("dev-addr").value); refreshWifi(); });
+$("dev-addr").addEventListener("change", () => { setDeviceAddress($("dev-addr").value); showDevices(); refreshDevice(); });
 // The desktop app can look for Facets on the network; a browser page can't, so it asks for the address.
 const canFind = !!window.__TAURI__?.core?.invoke && !shared;
 $("dev-scan").hidden = !canFind;
-let finding = null;
+let finding = null, lastFound = [];
+function devSay(text, err = false) { $("dev-msg").textContent = text; $("dev-msg").classList.toggle("err", err); }
+
+// The list: every Facet used from here (by name), with the ones Find just saw first.
+function showDevices() {
+  const list = $("dev-found"), cur = $("dev-addr").value.trim();
+  const seen = new Map(lastFound.map((d) => [d.address, d]));
+  const all = [...lastFound, ...knownDevices().filter((d) => !seen.has(d.address))];
+  list.replaceChildren(...all.map((d) => {
+    const row = document.createElement("div");
+    row.className = "dev-item";
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "btn"; b.classList.toggle("on", d.address === cur);
+    const label = deviceLabel(d);
+    b.append(label === d.address ? `Facet at ${d.address}` : label);
+    const small = document.createElement("small");
+    const n = d.info?.personas?.length;
+    small.textContent = [label === d.address ? "" : d.address,
+      n === undefined ? (seen.has(d.address) ? "" : "saved") : `${n} persona${n === 1 ? "" : "s"}${d.info?.sent_pack ? "" : ", built-in pack"}`]
+      .filter(Boolean).join(" · ");
+    b.append(small);
+    b.onclick = () => pickDevice(d.address);
+    row.append(b);
+    if (!seen.has(d.address)) {
+      const x = document.createElement("button");
+      x.type = "button"; x.className = "btn"; x.textContent = "Forget"; x.title = "Take it off this list (the Facet keeps everything)";
+      x.onclick = () => { forgetDevice(d.address); if ($("dev-addr").value.trim() === d.address) $("dev-addr").value = ""; showDevices(); };
+      row.append(x);
+    }
+    return row;
+  }));
+}
+function pickDevice(addr) {
+  $("dev-addr").value = addr; setDeviceAddress(addr);
+  showDevices(); refreshDevice();
+}
+// Ask the picked Facet its name (and keep it in the list), and its Wi-Fi if that's open.
+async function refreshDevice() {
+  const addr = $("dev-addr").value.trim();
+  $("dev-name").value = "";
+  $("dev-levels").hidden = true;
+  showFirmware(null);
+  if ($("dev-wifi").open) refreshWifi();
+  if (!addr) return;
+  try {
+    const info = await deviceInfo(addr);
+    if (info.device !== "facet" || $("dev-addr").value.trim() !== addr) return;
+    $("dev-name").value = info.name && info.name !== "Facet" ? info.name : "";
+    rememberDevice(addr, info.name || "");
+    showDevices();
+    if (typeof info.volume === "number") {             // firmware from before these: no sliders
+      $("dev-vol").value = info.volume; $("dev-bright").value = info.brightness;
+      $("dev-levels").hidden = false;
+    }
+    showFirmware(info);
+  } catch { /* not reachable now: Send and Check servers say so */ }
+}
+// Which firmware the picked Facet runs, and whether the app carries a newer one.
+async function showFirmware(info) {
+  const el = $("dev-fw");
+  el.textContent = ""; el.classList.remove("old");
+  if (!info) return;
+  const have = info.firmware, latest = await bundledFirmware();
+  if ($("dev-addr").value.trim() && !have) {
+    el.textContent = `This Facet's firmware is older than 0.1.3${latest ? `; flash ${latest} from the flasher` : ""} for names, volume and brightness.`;
+    el.classList.add("old");
+    return;
+  }
+  const cmp = compareVersions(have, latest);
+  el.textContent = cmp === -1 ? `Firmware ${have}: ${latest} is out. Flash it from the flasher (leave erase unticked) to update.`
+    : compareVersions(have, have) === 0 ? `Firmware ${have}.` : "";
+  el.classList.toggle("old", cmp === -1);
+}
+// Sliders: sent a moment after you stop moving them, so the device writes its flash once.
+const levelTimers = {};
+for (const [id, key] of [["dev-vol", "volume"], ["dev-bright", "brightness"]]) {
+  $(id).addEventListener("input", () => {
+    clearTimeout(levelTimers[key]);
+    const addr = $("dev-addr").value.trim(), value = Number($(id).value);
+    levelTimers[key] = setTimeout(() => deviceLevels(addr, { [key]: value })
+      .catch((e) => devSay(`Couldn't change the ${key}: ${e.message || e}`, true)), 250);
+  });
+}
 async function findDevices() {
   if (finding) return finding;
-  const list = $("dev-found"), msg = $("dev-msg");
-  const say = (text, err = false) => { msg.textContent = text; msg.classList.toggle("err", err); };
   $("dev-scan").disabled = true;
-  say("Looking for your Facet on the Wi-Fi…");
+  devSay("Looking for your Facet on the Wi-Fi…");
   finding = window.__TAURI__.core.invoke("scan_devices").then((found) => {
-    list.replaceChildren();
+    lastFound = found;
+    for (const d of found) rememberDevice(d.address, d.info?.name || "");
     if (!found.length) {
-      say("No Facet answered. Check it shows its face (not \"no Wi-Fi\") and is on the same network, or type its address.", true);
+      showDevices();
+      devSay("No Facet answered. Check it shows its face (not \"no Wi-Fi\") and is on the same network, or type its address.", true);
       return;
     }
-    const pick = (addr) => {
-      $("dev-addr").value = addr; setDeviceAddress(addr);
-      for (const b of list.children) b.classList.toggle("on", b.dataset.addr === addr);
-      refreshWifi();
-    };
-    for (const d of found) {
-      const b = document.createElement("button");
-      b.type = "button"; b.className = "btn"; b.dataset.addr = d.address;
-      const n = d.info?.personas?.length || 0;
-      b.append(`Facet at ${d.address}`);
-      const small = document.createElement("small");
-      small.textContent = `${n} persona${n === 1 ? "" : "s"}${d.info?.sent_pack ? "" : ", built-in pack"}`;
-      b.append(small);
-      b.onclick = () => pick(d.address);
-      list.append(b);
-    }
     const known = found.find((d) => d.address === $("dev-addr").value.trim());
-    pick((known || found[0]).address);
-    say(found.length === 1 ? "Found your Facet." : `Found ${found.length} Facets: pick one.`);
-  }).catch((e) => say(`Couldn't look for devices: ${e.message || e}`, true))
+    pickDevice((known || found[0]).address);
+    const names = found.map(deviceLabel);
+    const twins = names.filter((n, i) => names.indexOf(n) !== i).length;
+    devSay(found.length === 1 ? `Found ${deviceLabel(found[0]) === found[0].address ? "your Facet" : deviceLabel(found[0])}.`
+      : `Found ${found.length} Facets: pick one.${twins ? " Some share a name: give each its own (Rename)." : ""}`);
+  }).catch((e) => devSay(`Couldn't look for devices: ${e.message || e}`, true))
     .finally(() => { finding = null; $("dev-scan").disabled = false; });
   return finding;
 }
+$("dev-rename").onclick = async () => {
+  const addr = $("dev-addr").value.trim(), name = $("dev-name").value.trim();
+  if (!addr) { devSay("Pick or type the Facet's address first.", true); return; }
+  if (!/^[A-Za-z0-9 ._'-]{0,24}$/.test(name)) { devSay("A name is up to 24 letters, digits, spaces and . _ ' -", true); return; }
+  $("dev-rename").disabled = true;
+  try {
+    const r = await deviceRename(addr, name);
+    rememberDevice(r.address, r.name, addr);
+    lastFound = lastFound.map((d) => d.address === addr ? { ...d, address: r.address, info: { ...d.info, name: r.name, host: r.host } } : d);
+    if (r.address !== addr) { $("dev-addr").value = r.address; setDeviceAddress(r.address); }
+    showDevices();
+    devSay(name ? `Named it ${r.name}. On the network it's now ${r.host}.local.` : `Name cleared: it's Facet again, at ${r.host}.local.`);
+  } catch (e) {
+    devSay(/^404/.test(e.message) ? "This Facet's firmware is too old to take a name: update it from the flasher first."
+      : `Couldn't rename it: ${e.message || e}`, true);
+  } finally { $("dev-rename").disabled = false; }
+};
+$("dev-name").addEventListener("keydown", (e) => { if (e.key === "Enter") $("dev-rename").click(); });
 $("dev-scan").onclick = findDevices;
 $("dev-open").onclick = () => {
   $("dev-dialog").showModal();
+  showDevices();
   if (canFind) findDevices();
-  else if (!$("dev-addr").value) $("dev-addr").focus();
+  else { refreshDevice(); if (!$("dev-addr").value) $("dev-addr").focus(); }
 };
 $("dev-close").onclick = () => $("dev-dialog").close();
 
@@ -565,6 +655,7 @@ $("dev-send").onclick = async () => {
     const s = shared ? rest.settings : deviceSettings(rest.settings, settings, brain.servers);
     const bytes = await sendToDevice(addr, pack, s, (text, f) => { say(text); bar.value = f; });
     say(`Sent ${(bytes / 1e6).toFixed(1)} MB. The device restarts with them in a few seconds.`);
+    rememberDevice(addr, knownDevices().find((d) => d.address === addr)?.name || "");
   } catch (e) {
     say(`Couldn't send: ${e.message || e}`, true);
   } finally {

@@ -136,12 +136,14 @@ static void check_played(void)
 static void send_info(void)
 {
     // Satellite info, so Home Assistant treats this as an Assist satellite (not a service).
-    static const char *info =
+    // The name is the device's (net.c keeps it to characters that need no JSON escaping).
+    char info[600];
+    snprintf(info, sizeof(info),
         "{\"asr\":[],\"tts\":[],\"handle\":[],\"intent\":[],\"wake\":[],\"mic\":[],\"snd\":[],"
-        "\"satellite\":{\"name\":\"Facet\",\"description\":\"Facet: personas on a Waveshare AMOLED board\","
+        "\"satellite\":{\"name\":\"%s\",\"description\":\"Facet: personas on a Waveshare AMOLED board\","
         "\"attribution\":{\"name\":\"Facet\",\"url\":\"\"},\"installed\":true,\"version\":\"1.0\","
         "\"area\":null,\"has_vad\":false,\"active_wake_words\":[],\"max_active_wake_words\":0,"
-        "\"supports_trigger\":false}}";
+        "\"supports_trigger\":false}}", net_name());
     send_event("info", info);
 }
 
@@ -263,6 +265,6 @@ static void wyoming_task(void *arg)
 
 void wyoming_start(void)
 {
-    mdns_service_add("Facet", "_wyoming", "_tcp", PORT, NULL, 0);
+    mdns_service_add(net_name(), "_wyoming", "_tcp", PORT, NULL, 0);
     xTaskCreatePinnedToCoreWithCaps(wyoming_task, "wyoming", 6144, NULL, 4, NULL, 1, MALLOC_CAP_SPIRAM);
 }

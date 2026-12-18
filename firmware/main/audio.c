@@ -120,6 +120,11 @@ static void recorder_task(void *arg)
     }
 }
 
+void audio_set_volume(int volume)
+{
+    if (s_spk) esp_codec_dev_set_out_vol(s_spk, volume);
+}
+
 esp_err_t audio_init(int volume)
 {
     s_spk = bsp_audio_codec_speaker_init();

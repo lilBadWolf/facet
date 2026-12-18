@@ -294,3 +294,92 @@ bool ends_with_question(const char *text)
     }
     return n && text[n - 1] == '?';
 }
+
+// ---- "go to sleep" by voice (port of isSleepCommand in web/text.js) ------------------------
+// The whole utterance is a sleep phrase, with only a greeting word, "please" and a persona's
+// name (or "Facet") around it; peeled a word at a time, checking for the phrase after each.
+static const char *SLEEP_PHRASES[] = {"go to sleep", "sleep now", "go to sleep now"};
+static const char *SLEEP_LEAD[] = {"hey", "ok", "okay", "alright", "now", "please", "mr"};
+static const char *SLEEP_TRAIL[] = {"please", "now", "then", "mr"};
+#define SLEEP_MAXW 16
+
+// Lowercase words of a-z0-9 (apostrophes dropped, anything else splits), NUL-separated in buf.
+static int sleep_words(const char *s, char *buf, size_t bn, char **w, int maxw)
+{
+    int n = 0;
+    size_t k = 0;
+    bool in = false;
+    for (; s && *s; s++) {
+        char c = tolower((unsigned char)*s);
+        if (c == '\'') continue;
+        if (isalnum((unsigned char)c)) {
+            if (k + 2 >= bn) return -1;
+            if (!in) { if (n == maxw) return -1; w[n++] = buf + k; in = true; }
+            buf[k++] = c;
+        } else if (in) { buf[k++] = 0; in = false; }
+    }
+    if (in) buf[k] = 0;
+    return n;
+}
+
+static bool in_list(const char *word, const char *const *list, size_t n)
+{
+    for (size_t i = 0; i < n; i++) if (!strcmp(word, list[i])) return true;
+    return false;
+}
+
+static bool sleep_matches(char **w, int a, int b)
+{
+    char joined[64];
+    size_t k = 0;
+    for (int i = a; i < b; i++) {
+        size_t l = strlen(w[i]);
+        if (k + l + 2 > sizeof(joined)) return false;
+        if (i > a) joined[k++] = ' ';
+        memcpy(joined + k, w[i], l);
+        k += l;
+    }
+    joined[k] = 0;
+    return in_list(joined, SLEEP_PHRASES, sizeof(SLEEP_PHRASES) / sizeof(*SLEEP_PHRASES));
+}
+
+// The longest name (in words) at the front (or end) of w[a..b), shorter than the window.
+static int name_words_at(char **w, int a, int b, bool from_end, const char *name, int best)
+{
+    char buf[96], *nw[8];
+    int k = sleep_words(name, buf, sizeof(buf), nw, 8);
+    if (k <= best || k >= b - a) return best;
+    int at = from_end ? b - k : a;
+    for (int i = 0; i < k; i++) if (strcmp(w[at + i], nw[i])) return best;
+    return k;
+}
+
+static bool sleep_peel(char **w, int *a, int *b, bool from_end)
+{
+    const char *edge = from_end ? w[*b - 1] : w[*a];
+    bool filler = from_end ? in_list(edge, SLEEP_TRAIL, sizeof(SLEEP_TRAIL) / sizeof(*SLEEP_TRAIL))
+                           : in_list(edge, SLEEP_LEAD, sizeof(SLEEP_LEAD) / sizeof(*SLEEP_LEAD));
+    if (*b - *a > 1 && filler) { if (from_end) (*b)--; else (*a)++; return true; }
+    int k = name_words_at(w, *a, *b, from_end, "facet", 0);
+    for (int i = 0; i < pack_count(); i++) {
+        const persona_t *p = pack_get(i);
+        k = name_words_at(w, *a, *b, from_end, p->id, k);
+        k = name_words_at(w, *a, *b, from_end, p->name, k);
+        const cJSON *al;
+        cJSON_ArrayForEach(al, p->aliases) if (cJSON_IsString(al)) k = name_words_at(w, *a, *b, from_end, al->valuestring, k);
+    }
+    if (!k) return false;
+    if (from_end) *b -= k; else *a += k;
+    return true;
+}
+
+bool is_sleep_command(const char *text)
+{
+    char buf[200], *w[SLEEP_MAXW];
+    int n = sleep_words(text, buf, sizeof(buf), w, SLEEP_MAXW);
+    if (n <= 0) return false;
+    int a = 0, b = n;
+    while (!sleep_matches(w, a, b) && sleep_peel(w, &a, &b, false)) {}
+    while (!sleep_matches(w, a, b) && sleep_peel(w, &a, &b, true)) {}
+    return sleep_matches(w, a, b);
+}

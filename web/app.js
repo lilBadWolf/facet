@@ -110,6 +110,7 @@ brain.addEventListener("tools", (e) => {
 });
 brain.addEventListener("tool", (e) => { lookupStatus(`Looking it up: ${toolLabel(e.detail.name)}…`); face.setExpression("thinking", 3); });
 brain.addEventListener("face", (e) => face.setExpression(e.detail));
+brain.addEventListener("sleep", () => sleep());   // "Go to sleep" / "Goodnight": no reply, just sleep
 // Spoken-line captions can be turned off in Settings (system notices still show).
 let showCaptions = localStorage.getItem("facet.captions") !== "0";
 brain.addEventListener("say", (e) => { endLookup(); if (showCaptions) caption(e.detail, 8000); });
@@ -178,7 +179,9 @@ let lastIdleLine = null;
 brain.addEventListener("state", (e) => { if (!idleTurn && e.detail !== "idle") idleTimer.activity(); });
 brain.addEventListener("persona", () => idleTimer.activity());
 setInterval(() => {
-  if (!powered || talking || face.state !== "idle" || audio.playing || audio.vad || !idleTimer.due()) return;
+  if (!powered || talking || face.state !== "idle" || audio.playing || audio.vad) return;
+  if (idleTimer.bedtime()) { idleTimer.line(); sleep(); return; }   // quiet hours: doze off instead
+  if (!idleTimer.due()) return;
   const line = pickLine(brain.persona.idle_lines, lastIdleLine);
   idleTimer.line();
   if (!line) return;
@@ -323,7 +326,7 @@ function sleep() {
   clearTimeout(reminderWait); reminderWait = null;
   endLookup();
   $("caption").classList.remove("show");
-  face.setState("offline");
+  face.setState("asleep");
   $("sleep").hidden = true;
   showReplay();
   $("power").hidden = false;

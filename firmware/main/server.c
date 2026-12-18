@@ -5,6 +5,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include "esp_app_desc.h"
 #include "esp_heap_caps.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
@@ -44,6 +45,13 @@ static esp_err_t on_info(httpd_req_t *req)
 {
     cJSON *o = cJSON_CreateObject(), *list = cJSON_AddArrayToObject(o, "personas");
     cJSON_AddStringToObject(o, "device", "facet");
+    char host[DEVICE_NAME_MAX + 8];
+    net_host(host, sizeof(host));
+    cJSON_AddStringToObject(o, "name", net_name());
+    cJSON_AddStringToObject(o, "host", host);
+    cJSON_AddStringToObject(o, "firmware", esp_app_get_description()->version);
+    cJSON_AddNumberToObject(o, "volume", dev_volume());
+    cJSON_AddNumberToObject(o, "brightness", dev_brightness());
     for (int i = 0; i < pack_count(); i++) cJSON_AddItemToArray(list, cJSON_CreateString(pack_get(i)->id));
     size_t used, total;
     storage_usage(&used, &total);
@@ -237,6 +245,50 @@ static esp_err_t on_check(httpd_req_t *req)
     return r;
 }
 
+// Rename the device: {"name": "Kitchen"} ("" clears it). Answers like /api/info's name and host.
+static esp_err_t on_name(httpd_req_t *req)
+{
+    cJSON *j = read_json(req);
+    const char *name = cJSON_GetStringValue(cJSON_GetObjectItem(j, "name"));
+    esp_err_t err = name ? net_set_name(name) : ESP_ERR_INVALID_ARG;
+    cJSON_Delete(j);
+    if (err == ESP_ERR_INVALID_ARG)
+        return reply(req, "400 Bad Request", "{\"error\":\"a name is up to 24 letters, digits, spaces and . _ ' -\"}");
+    if (err != ESP_OK) return reply(req, "500 Internal Server Error", "{\"error\":\"couldn't save the name\"}");
+    char host[DEVICE_NAME_MAX + 8], out[96];
+    net_host(host, sizeof(host));
+    snprintf(out, sizeof(out), "{\"name\":\"%s\",\"host\":\"%s\"}", net_name(), host);
+    return reply(req, "200 OK", out);
+}
+
+// Volume and brightness: {"volume": 0..100, "brightness": 10..100}, either one. Applied at once.
+static esp_err_t on_device(httpd_req_t *req)
+{
+    cJSON *j = read_json(req);
+    const cJSON *v = cJSON_GetObjectItem(j, "volume"), *b = cJSON_GetObjectItem(j, "brightness");
+    esp_err_t err = !j || (!cJSON_IsNumber(v) && !cJSON_IsNumber(b)) ? ESP_ERR_INVALID_ARG
+        : dev_set(cJSON_IsNumber(v) ? v->valueint : -1, cJSON_IsNumber(b) ? b->valueint : -1);
+    cJSON_Delete(j);
+    if (err == ESP_ERR_INVALID_ARG)
+        return reply(req, "400 Bad Request", "{\"error\":\"volume is 0..100, brightness 10..100\"}");
+    if (err != ESP_OK) return reply(req, "500 Internal Server Error", "{\"error\":\"couldn't save it\"}");
+    char out[64];
+    snprintf(out, sizeof(out), "{\"volume\":%d,\"brightness\":%d}", dev_volume(), dev_brightness());
+    return reply(req, "200 OK", out);
+}
+
+// Studio's send progress, for the screen: body "pct upto" (plain text, so no CORS preflight),
+// "-1" when a send fails. Old apps never call it; the box lets go by itself if they stop.
+static esp_err_t on_progress(httpd_req_t *req)
+{
+    char b[24] = "";
+    int n = req->content_len < sizeof(b) - 1 ? httpd_req_recv(req, b, req->content_len) : -1;
+    int pct = -1, upto = -1;
+    if (n <= 0 || sscanf(b, "%d %d", &pct, &upto) < 1) return reply(req, "400 Bad Request", "{\"error\":\"send: pct upto\"}");
+    face_progress(pct, upto);
+    return reply(req, "200 OK", "{\"ok\":true}");
+}
+
 static void restart_soon(void *arg)
 {
     vTaskDelay(pdMS_TO_TICKS(400));   // let the reply go out first
@@ -256,7 +308,7 @@ esp_err_t server_start(void)
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.uri_match_fn = httpd_uri_match_wildcard;
     cfg.stack_size = 6144;
-    cfg.max_uri_handlers = 12;
+    cfg.max_uri_handlers = 14;
     cfg.recv_wait_timeout = 15;
     httpd_handle_t h;
     esp_err_t err = httpd_start(&h, &cfg);
@@ -271,6 +323,9 @@ esp_err_t server_start(void)
         {.uri = "/api/wifi", .method = HTTP_PUT, .handler = on_wifi_put},
         {.uri = "/api/wifi/forget", .method = HTTP_POST, .handler = on_wifi_forget},
         {.uri = "/api/check", .method = HTTP_POST, .handler = on_check},
+        {.uri = "/api/progress", .method = HTTP_POST, .handler = on_progress},
+        {.uri = "/api/name", .method = HTTP_POST, .handler = on_name},
+        {.uri = "/api/device", .method = HTTP_POST, .handler = on_device},
     };
     for (size_t i = 0; i < sizeof(routes) / sizeof(*routes); i++) httpd_register_uri_handler(h, &routes[i]);
     ESP_LOGI(TAG, "listening on port 80 for Studio");

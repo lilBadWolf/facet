@@ -84,7 +84,7 @@ export class Face {
     this.lctx = this.layer.getContext("2d");
     this.p = {};
     for (const [k, [v, s, d]] of Object.entries(PARAMS)) this.p[k] = new Spring(v, s, d);
-    this.state = "idle";          // idle | listening | thinking | speaking | offline
+    this.state = "idle";          // idle | listening | thinking | speaking | offline | asleep
     this.expression = "neutral";
     this.exprUntil = 0;
     this.audioLevel = 0;          // 0..1, speech output envelope (lip-sync)
@@ -184,6 +184,19 @@ export class Face {
     const ex = { ...NEUTRAL, ...EXPRESSIONS[this.expression === "neutral" && rest in EXPRESSIONS ? rest : this.expression] };
     for (const [k, v] of Object.entries(ex)) p[k].target = v;
 
+    // Asleep: deep slumber (as on the board): eyes shut, no blinks or glances, a long slow
+    // breath in (rise and swell) with the mouth falling open on it. The picture is dimmed too.
+    if (this.state === "asleep") {
+      const b = Math.sin(t * TAU / 5.5), inhale = (b + 1) / 2;
+      p.browY.target = -0.25; p.browTilt.target = 0; p.smile.target = 0.05;
+      p.eyeOpenL.target = p.eyeOpenR.target = 0;
+      p.lookX.target = 0; p.lookY.target = 0.2;
+      p.mouthOpen.target = 0.1 + 0.32 * inhale * inhale; p.mouthWidth.target = 0.7;
+      p.bob.target = -b * 7; p.scale.target = 1 + 0.035 * inhale;
+      p.glow.target = 0.6;
+      this.blinkPhase = -1;
+      return;
+    }
     // State overlays
     let open = 1, lookRange = 0.35;
     if (this.state === "listening") {
@@ -343,6 +356,7 @@ export class Face {
     const vg = ctx.createRadialGradient(W / 2, H / 2, 150 * s, W / 2, H / 2, outer);
     vg.addColorStop(0, "rgba(0,0,0,0)"); vg.addColorStop(1, "rgba(0,0,0,0.75)");
     ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
+    if (this.state === "asleep") { ctx.fillStyle = "rgba(0,0,0,0.55)"; ctx.fillRect(0, 0, W, H); }   // dimmed
   }
 
   // Monochrome phosphor version of the face layer (any persona can opt in with face.crt).
@@ -532,6 +546,17 @@ export class Face {
     c.restore();
   }
 
+  // Where the mouth is on screen (480 space), for sleep's z's: a picture's mouth anchor, a
+  // cartoon's mouth point, else the drawn face's mouth line; moved with the breathing bob.
+  mouthPoint() {
+    const look = this.look, P = this.p;
+    const at = look.rig.kind === "image" ? look.face?.anchors?.mouth
+      : look.rig.kind === "toon" ? CHARACTERS[look.face?.character]?.mouth
+      : [240, look.rig.mouthY || 340];
+    const [x, y] = at || [240, 340];
+    return [240 + (x - 240) * P.scale.x, 240 + P.bob.x + (y - 240) * P.scale.x];
+  }
+
   drawStateFx(c, pal) {
     const t = this.t;
     c.save(); c.strokeStyle = pal.primary; c.fillStyle = pal.primary;
@@ -547,6 +572,18 @@ export class Face {
         const a = t * 3 + i * 0.5;
         c.globalAlpha = 0.4 + 0.6 * Math.max(0, Math.sin(a));
         c.beginPath(); c.arc(215 + i * 25, 440, 6, 0, TAU); c.fill();
+      }
+    } else if (this.state === "asleep") {
+      // z's out of the mouth, one per breath and a half, drifting up and out, growing and fading.
+      // In the accent color with a dark edge, so they show over any face (a primary can match it).
+      const [mx, my] = this.mouthPoint();
+      c.textAlign = "center"; c.lineJoin = "round";
+      c.fillStyle = pal.accent || "#FFFFFF"; c.strokeStyle = "rgba(0,0,0,0.7)";
+      for (let i = 0; i < 3; i++) {
+        const ph = (t / (5.5 * 1.5) + i / 3) % 1, x = mx + 18 + ph * 110 + 8 * Math.sin(t * 1.3 + i), y = my - 6 - ph * 170;
+        c.globalAlpha = Math.min(1, ph * 5) * (1 - ph);
+        c.font = `700 ${Math.round(16 + ph * 30)}px ui-sans-serif, system-ui, sans-serif`;
+        c.lineWidth = 3 + ph * 2; c.strokeText("z", x, y); c.fillText("z", x, y);
       }
     } else if (this.state === "offline") {
       c.globalAlpha = 0.5 + 0.5 * Math.sin(t * 3);

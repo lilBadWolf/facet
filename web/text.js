@@ -145,6 +145,38 @@ export function matchPersonaSwitch(text, personas) {
   return splitPersonaSwitch(text, personas)?.persona || null;
 }
 
+// "Go to sleep" / "Sleep now, Victor": the whole utterance is a sleep command, with
+// only a greeting word, "please" and the persona's name (or "Facet") around it. Anything more
+// ("I couldn't go to sleep last night") is a sentence for the persona, not a command.
+// Words, not a regex, so firmware/main/text.c can do exactly the same.
+export const SLEEP_PHRASES = ["go to sleep", "sleep now", "go to sleep now"];
+const SLEEP_LEAD = new Set(["hey", "ok", "okay", "alright", "now", "please"]);
+const SLEEP_TRAIL = new Set(["please", "now", "then"]);
+export function isSleepCommand(text, personas = []) {
+  let w = String(text || "").toLowerCase().replace(/[^a-z0-9' ]+/g, " ").replace(/'/g, "").split(/\s+/).filter(Boolean);
+  const names = [...new Set(["facet", ...personas.flatMap((p) => [p.id, p.name, ...(p.aliases || [])])]
+    .filter(Boolean).map((n) => String(n).toLowerCase().replace(/[^a-z0-9' -]+/g, " ").replace(/'/g, "").split(/[\s-]+/).filter(Boolean))
+    .filter((n) => n.length).map((n) => n.join(" ")))].sort((a, b) => b.length - a.length);
+  // Peel one filler word or name off the front (or the end); false when there's none to peel.
+  const peel = (fromEnd) => {
+    const edge = fromEnd ? w[w.length - 1] : w[0];
+    if (w.length > 1 && ((fromEnd ? SLEEP_TRAIL : SLEEP_LEAD).has(edge) || edge === "mr")) { fromEnd ? w.pop() : w.shift(); return true; }
+    const hit = names.find((n) => {
+      const nw = n.split(" ");
+      return nw.length < w.length && (fromEnd ? w.slice(-nw.length) : w.slice(0, nw.length)).join(" ") === n;
+    });
+    if (!hit) return false;
+    const k = hit.split(" ").length;
+    w = fromEnd ? w.slice(0, -k) : w.slice(k);
+    return true;
+  };
+  // Checked after every word peeled, so "sleep now" matches before its "now" goes.
+  const matches = () => SLEEP_PHRASES.includes(w.join(" "));
+  while (!matches() && peel(false));
+  while (!matches() && peel(true));
+  return matches();
+}
+
 // Does a spoken reply end by asking something? Then the face listens for the answer.
 // Looks at the end only: "Shall I? Very well." is not waiting for you.
 export function endsWithQuestion(text) {

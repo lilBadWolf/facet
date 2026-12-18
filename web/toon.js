@@ -220,6 +220,7 @@ export const CHARACTERS = {
   // Smiley face on a glowing rounded screen.
   yesman: {
     label: "Smiley screen",
+    mouth: [240, 270],                       // where sleep z's rise from
     base(c) {
       c.beginPath(); c.roundRect(40, 70, 400, 340, 90);
       const g = c.createRadialGradient(240, 220, 30, 240, 240, 260);
@@ -254,6 +255,7 @@ export const CHARACTERS = {
   // Soldier: netted steel helmet, loose chinstraps, short beard, cigar, a permanent scowl.
   mk2: {
     label: "Soldier",
+    mouth: [240, 366],                       // where sleep z's rise from
     head: { cx: 240, top: 160, w: 100, cheekY: 292, chinY: 440, chinW: 64 },
     base(c) {
       const h = this.head, [skin, shade] = SKIN.tan;
@@ -321,6 +323,7 @@ export const CHARACTERS = {
   // Cowboy: big white hat, red bandana, cigarette.
   victor: {
     label: "Cowboy",
+    mouth: [254, 364],                       // where sleep z's rise from
     head: { cx: 252, top: 150, w: 100, cheekY: 280, chinY: 430, chinW: 46 },
     base(c) {
       const h = this.head, [skin, shade] = SKIN.light;
@@ -358,6 +361,7 @@ export const CHARACTERS = {
   // Brunette showgirl: big curls, flower, purple shadow, red lips.
   jane: {
     label: "Brunette starlet",
+    mouth: [240, 342],                       // where sleep z's rise from
     head: { cx: 240, top: 140, w: 92, cheekY: 262, chinY: 398, chinW: 34 },
     base(c) {
       const h = this.head, [skin, shade] = SKIN.fair;
@@ -396,6 +400,7 @@ export const CHARACTERS = {
   // Blonde bombshell: platinum waves, blue shadow, beauty mark.
   marilyn: {
     label: "Blonde starlet",
+    mouth: [240, 348],                       // where sleep z's rise from
     head: { cx: 240, top: 150, w: 90, cheekY: 268, chinY: 400, chinW: 34 },
     base(c) {
       const h = this.head, [skin, shade] = SKIN.fair;
@@ -432,6 +437,7 @@ export const CHARACTERS = {
   // Clock: a round orange wall clock with a face of its own; hands parked at ten past ten.
   clock: {
     label: "Clock",
+    mouth: [240, 322],                       // where sleep z's rise from
     base(c) {
       const cx = 240, cy = 246, R = 212;
       ellipse(c, cx + 6, cy + 10, R, R); c.fillStyle = "rgba(0,0,0,0.18)"; c.fill();       // drop shadow

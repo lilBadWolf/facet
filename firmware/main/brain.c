@@ -577,7 +577,10 @@ static void brain_task(void *arg)
             char *text = transcribe(job.pcm, job.samples);
             free(job.pcm);
             ESP_LOGI(TAG, "heard: %s", text ? text : "(nothing)");
-            if (text && *text && gen == s_gen) run_text(text, gen);
+            if (text && *text && gen == s_gen && is_sleep_command(text)) {
+                face_set_state(ST_IDLE);
+                ui_sleep();                      // "Go to sleep": no reply, just sleep
+            } else if (text && *text && gen == s_gen) run_text(text, gen);
             else { face_set_expression("thinking"); face_set_state(ST_IDLE); }
             free(text);
         } else if (job.kind == JOB_TEXT) {
@@ -666,7 +669,9 @@ static void reminder_task(void *arg)
 // ---- idle lines ------------------------------------------------------------------------------
 // Now and then, while nothing's going on, the persona says one of its idle_lines. Same rules as
 // web/idle.js: a random gap of min..max minutes, not within after_talk minutes of anything else
-// happening, not in quiet hours (when on), never the same line twice in a row.
+// happening, not in quiet hours (when on), never the same line twice in a row. In quiet hours,
+// when a line would be due, it goes to sleep instead (bedtime); woken then, it answers as usual
+// and dozes off again at the next due moment.
 static int idle_num(const char *key, int dflt)
 {
     const cJSON *v = setting("idle", key);
@@ -679,19 +684,20 @@ static int hm(const char *s, int dflt)
     return s && sscanf(s, "%d:%d", &h, &m) == 2 ? h * 60 + m : dflt;
 }
 
-static bool quiet_now(void)
+// 1 in quiet hours, 0 not (or turned off), -1 no network time yet (nobody knows).
+static int quiet_state(void)
 {
     const cJSON *q = setting("idle", "quiet_hours");
-    if (cJSON_IsFalse(cJSON_GetObjectItem(q, "enabled"))) return false;
+    if (cJSON_IsFalse(cJSON_GetObjectItem(q, "enabled"))) return 0;
     int s = hm(cJSON_GetStringValue(cJSON_GetObjectItem(q, "start")), 22 * 60);
     int e = hm(cJSON_GetStringValue(cJSON_GetObjectItem(q, "end")), 8 * 60);
     time_t now = time(NULL);
     struct tm t;
     localtime_r(&now, &t);
-    if (t.tm_year < 2025 - 1900) return true;   // no network time yet: don't risk the middle of the night
+    if (t.tm_year < 2025 - 1900) return -1;
     int m = t.tm_hour * 60 + t.tm_min;
-    if (s == e) return false;
-    return s < e ? (m >= s && m < e) : (m >= s || m < e);
+    if (s == e) return 0;
+    return (s < e ? (m >= s && m < e) : (m >= s || m < e)) ? 1 : 0;
 }
 
 static void idle_task(void *arg)
@@ -713,7 +719,15 @@ static void idle_task(void *arg)
             && !uxQueueMessagesWaiting(s_jobs) && !uxQueueMessagesWaiting(s_says) && !s_tts_busy && !audio_is_playing();
         if (!quiet_room) { if (!ui_asleep()) last_talk = now; continue; }
         if (cJSON_IsFalse(setting("idle", "enabled")) || now < next
-            || now < last_talk + idle_num("after_talk_minutes", 3) * MIN || quiet_now()) continue;
+            || now < last_talk + idle_num("after_talk_minutes", 3) * MIN) continue;
+        // Quiet hours: no line. With the real time known it's bedtime; without it, just wait
+        // (a line could land in the middle of the night, and so could a nap at noon).
+        int quiet = quiet_state();
+        if (quiet) {
+            next = now + (lo * MIN) + (int64_t)(esp_random() % ((hi - lo) * 60 + 1)) * 1000000;
+            if (quiet > 0) { ESP_LOGI(TAG, "quiet hours: going to sleep"); ui_sleep(); }
+            continue;
+        }
         next = now + (lo * MIN) + (int64_t)(esp_random() % ((hi - lo) * 60 + 1)) * 1000000;
         int n = cJSON_GetArraySize(s_persona->idle_lines);
         if (n <= 0) continue;

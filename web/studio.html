@@ -139,8 +139,16 @@
   #dev-found { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
   #dev-found:empty { display: none; }
   #dev-found button { text-align: left; }
+  #dev-found .dev-item { display: flex; gap: 6px; }
+  #dev-found .dev-item > button:first-child { flex: 1; }
   #dev-found button.on { border-color: var(--accent); }
   #dev-found small { color: var(--muted, #999); margin-left: 6px; }
+  #dev-name-row { margin-top: 10px; }
+  #dev-levels { margin-top: 10px; }
+  #dev-levels input[type=range] { width: 100%; accent-color: var(--accent); }
+  #dev-fw { margin: 8px 0 0; }
+  #dev-fw:empty { display: none; }
+  #dev-fw.old { color: #ffcc80; }
   #dev-msg.err { color: #ff8a80; }
   #dev-msg { white-space: pre-line; }
   #dev-wifi { margin-top: 12px; }
@@ -186,6 +194,18 @@
     <button class="btn" id="dev-scan" type="button" hidden title="Look for Facets on your Wi-Fi">Find</button>
   </div>
   <div id="dev-found"></div>
+  <div class="dev-row" id="dev-name-row">
+    <label class="f">This Facet's name
+      <input id="dev-name" placeholder="Facet" maxlength="24" spellcheck="false" autocomplete="off"
+        title="Letters, digits, spaces and . _ ' - (up to 24). Home Assistant and the Facet's own screen show it too."></label>
+    <button class="btn" id="dev-rename" type="button" title="Name this Facet; with several, name each one">Rename</button>
+  </div>
+  <div class="dev-row" id="dev-levels" hidden>
+    <label class="f">Volume <input type="range" id="dev-vol" min="0" max="100" step="5"></label>
+    <label class="f">Brightness <input type="range" id="dev-bright" min="10" max="100" step="5"
+      title="Asleep, the screen dims to a third of this"></label>
+  </div>
+  <p class="muted" id="dev-fw"></p>
   <details id="dev-wifi">
     <summary>Wi-Fi networks</summary>
     <p class="muted">The networks this Facet knows (up to 8). It joins the strongest one in range, and moves to a

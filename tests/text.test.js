@@ -85,3 +85,14 @@ test("persona switch mid-utterance keeps the order", () => {
   assert.equal(split("I want a sandwich"), null);
 });
 
+
+test("sleep by voice: the whole utterance is the command", async () => {
+  const { isSleepCommand } = await import("../web/text.js");
+  const personas = [{ id: "house", name: "Mr. House" }, { id: "victor", name: "Victor" }, { id: "miss-minutes", name: "Miss Minutes" }];
+  for (const said of ["Go to sleep.", "Sleep now!", "go to sleep now please", "Okay, go to sleep.", "Sleep now, Victor.",
+    "Mr. House, go to sleep", "Hey Facet, go to sleep.", "Miss Minutes, sleep now", "Please go to sleep"])
+    assert.equal(isSleepCommand(said, personas), true, said);
+  for (const said of ["I couldn't go to sleep last night", "Goodnight, Victor", "sleep", "Don't go to sleep",
+    "go to sleep and tell me a story", "", "time for bed", "Victor"])
+    assert.equal(isSleepCommand(said, personas), false, said);
+});

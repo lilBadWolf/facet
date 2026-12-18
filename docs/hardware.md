@@ -55,8 +55,8 @@ Known I2C address: AXP2101 at `0x34`. Others aren't published; the BSP knows the
   updates**: only the eye and mouth regions change each frame. LVGL does this automatically
   with dirty areas.
 - **AMOLED burn-in.** Static bright pixels wear the panel unevenly. The face never holds
-  still (breathing bob, saccades, drift), and the SLEEP and NO SIGNAL banners drift and dim
-  the panel. Keep big static elements dim.
+  still (breathing bob, saccades, drift); the NO SIGNAL banner drifts, and asleep the
+  sleeping face drifts on a dimmed panel. Keep big static elements dim.
 - **Internal RAM is the scarce resource**, not PSRAM. Wi-Fi needs its buffers in the 512 KB of
   internal SRAM, so LVGL's heap, cJSON, big buffers and most task stacks live in PSRAM
   (`lv_mem_psram.c`, `heap_caps_malloc(MALLOC_CAP_SPIRAM)`). The boot log prints the free

@@ -2,7 +2,7 @@
 // TTS, each request to whichever server holds its model (servers.js).
 // The firmware implements the same flow in C (firmware/main/brain.c).
 
-import { SentenceChunker, splitPersonaSwitch } from "./text.js";
+import { SentenceChunker, splitPersonaSwitch, isSleepCommand } from "./text.js";
 import { McpClient, toOpenAiTools } from "./mcp.js";
 import { nowLine } from "./clock.js";
 import { speechBody, modelFor } from "./voices.js";
@@ -204,7 +204,8 @@ export class Brain extends EventTarget {
   stopKeepalive() { clearInterval(this.keepTimer); this.keepTimer = null; }
 
   // ---- turns --------------------------------------------------------------
-  // Emits: state(idle|thinking|speaking), stt(text), face(expr), say(text), audio(Int16Array), error(msg)
+  // Emits: state(idle|thinking|speaking), stt(text), face(expr), say(text), audio(Int16Array), error(msg),
+  // sleep (the whole utterance was "go to sleep": the app puts the face to sleep)
   async voiceTurn(wavBlob) {
     this.abort();
     const ctl = (this.abortCtl = new AbortController());
@@ -237,6 +238,7 @@ export class Brain extends EventTarget {
   async run(text, ctl) {
     text = text.trim();
     if (!text) return;
+    if (isSleepCommand(text, this.personas)) { this.emit("state", "idle"); this.emit("sleep"); return; }
     const sw = splitPersonaSwitch(text, this.personas);
     if (!sw) return this.answer(text, ctl);
     if (sw.before) {

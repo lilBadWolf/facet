@@ -116,7 +116,7 @@ static void rpc(const uint8_t *d, uint8_t len)
         break;
     case C_INFO: {
         const esp_app_desc_t *app = esp_app_get_description();
-        const char *s[] = { "Facet", app->version, "ESP32-S3", "Facet" };
+        const char *s[] = { "Facet", app->version, "ESP32-S3", net_name() };
         send_result(C_INFO, s, 4);
         break;
     }

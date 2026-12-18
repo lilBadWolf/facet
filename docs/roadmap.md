@@ -29,7 +29,7 @@
 ## M2: Device polish
 - [x] Every persona's face on the device: drawn by the app (`web/render.js`) and sent as sprites; eye and mouth frames swap over a base picture
 - [ ] CRT effects on the device (pre-baked scanlines, glow sprites)
-- [x] Sleep on Key3 hold (dimmed, drifting SLEEP banner)
+- [x] Sleep on Key3 hold (dimmed screen, the persona asleep: eyes shut, deep breaths, z's, drifting)
 - [ ] Sleep on its own after inactivity (AMOLED burn-in); pick up to wake (IMU)
 - [ ] Battery level in the UI; low-battery persona lines
 - [ ] Volume control (long-press the button, or the IMU tilt)

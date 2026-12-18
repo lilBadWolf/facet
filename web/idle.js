@@ -3,6 +3,8 @@
 //  - a random gap of min..max minutes between lines
 //  - never within after_talk minutes of the last conversation
 //  - never in quiet hours (if turned on), never the same line twice in a row
+//  - in quiet hours, when a line would be due, the face goes to sleep instead (bedtime): woken
+//    then, it answers as usual, and dozes off again at the next due moment
 // Lines aren't added to the conversation, and one that ends in "?" doesn't start listening.
 
 export const IDLE_DEFAULTS = {
@@ -40,10 +42,15 @@ export class IdleTimer {
     const { min_minutes: lo, max_minutes: hi } = this.cfg;
     this.next = now + (lo + this.rand() * Math.max(0, hi - lo)) * 60000;
   }
+  // Time for something: a line, or in quiet hours, sleep (the gap and after_talk both passed).
+  ready(now) {
+    return this.cfg.enabled && now >= this.next && now >= this.lastTalk + this.cfg.after_talk_minutes * 60000;
+  }
   due(now = Date.now(), date = new Date(now)) {
-    return this.cfg.enabled && now >= this.next
-      && now >= this.lastTalk + this.cfg.after_talk_minutes * 60000
-      && !inQuietHours(this.cfg.quiet_hours, date);
+    return this.ready(now) && !inQuietHours(this.cfg.quiet_hours, date);
+  }
+  bedtime(now = Date.now(), date = new Date(now)) {
+    return this.ready(now) && inQuietHours(this.cfg.quiet_hours, date);
   }
 }
 

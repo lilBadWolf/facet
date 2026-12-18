@@ -43,6 +43,90 @@ static volatile bool s_provisioning;       // setup over USB has the radio: the 
 #define ROAM_WEAK_DBM (-75)                // only look elsewhere below this
 #define ROAM_BETTER_DB 10                  // and only for a network this much stronger
 
+// ---- the device's name -------------------------------------------------------------------
+// Set from Studio (/api/name), kept in NVS "dev"/"name". Studio, Home Assistant and the boot
+// screen show it; the mDNS host name comes from it: "Kitchen" answers at kitchen-facet.local.
+// Unnamed, the board is "Facet" at facet.local, as before names existed.
+// Letters, digits, space and . _ ' - only (1..DEVICE_NAME_MAX): safe in JSON, a host name, the font.
+// Two buffers: a rename fills the spare one, then swaps, so readers never see half a name.
+static char s_names[2][DEVICE_NAME_MAX + 1];
+static volatile int s_name_at = -1;        // which buffer is live; -1 = not read from NVS yet
+
+static void apply_name(void)
+{
+    char host[DEVICE_NAME_MAX + 8];
+    net_host(host, sizeof(host));
+    const char *name = net_name();
+    mdns_hostname_set(host);                // all quietly fail before mdns_init / wyoming_start
+    mdns_instance_name_set(name);
+    mdns_service_instance_name_set("_wyoming", "_tcp", name);
+}
+
+bool net_name_valid(const char *name)
+{
+    size_t n = strlen(name);
+    if (n > DEVICE_NAME_MAX) return false;
+    for (const char *c = name; *c; c++)
+        if (!(isalnum((unsigned char)*c) || strchr(" ._'-", *c))) return false;
+    return true;
+}
+
+const char *net_name(void)
+{
+    if (s_name_at < 0) {
+        nvs_handle_t h;
+        size_t n = sizeof(s_names[0]);
+        s_names[0][0] = 0;
+        if (nvs_open("dev", NVS_READONLY, &h) == ESP_OK) {
+            if (nvs_get_str(h, "name", s_names[0], &n) != ESP_OK || !net_name_valid(s_names[0])) s_names[0][0] = 0;
+            nvs_close(h);
+        }
+        s_name_at = 0;
+    }
+    const char *n = s_names[s_name_at];
+    return *n ? n : "Facet";
+}
+
+void net_host(char *out, size_t len)
+{
+    const char *name = net_name();
+    char slug[DEVICE_NAME_MAX + 1];
+    size_t k = 0;
+    for (const char *c = name; *c && k < sizeof(slug) - 1; c++) {
+        if (isalnum((unsigned char)*c)) slug[k++] = tolower((unsigned char)*c);
+        else if (*c != '\'' && k && slug[k - 1] != '-') slug[k++] = '-';   // "Bob's" -> bobs
+    }
+    while (k && slug[k - 1] == '-') k--;
+    slug[k] = 0;
+    if (!k || !strcmp(slug, "facet")) strlcpy(out, "facet", len);
+    else if (k >= 5 && !strcmp(slug + k - 5, "facet")) strlcpy(out, slug, len);   // "Kitchen Facet"
+    else snprintf(out, len, "%s-facet", slug);
+}
+
+esp_err_t net_set_name(const char *name)
+{
+    char clean[DEVICE_NAME_MAX + 1];
+    while (*name == ' ') name++;
+    strlcpy(clean, name, sizeof(clean));
+    for (size_t n = strlen(clean); n && clean[n - 1] == ' '; ) clean[--n] = 0;
+    if (strlen(name) > DEVICE_NAME_MAX || !net_name_valid(clean)) return ESP_ERR_INVALID_ARG;
+    nvs_handle_t h;
+    esp_err_t err = nvs_open("dev", NVS_READWRITE, &h);
+    if (err != ESP_OK) return err;
+    err = *clean ? nvs_set_str(h, "name", clean) : nvs_erase_key(h, "name");
+    if (err == ESP_ERR_NVS_NOT_FOUND) err = ESP_OK;
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    if (err != ESP_OK) return err;
+    net_name();                             // make sure the live buffer is loaded
+    int spare = !s_name_at;
+    strlcpy(s_names[spare], clean, sizeof(s_names[spare]));
+    s_name_at = spare;
+    apply_name();
+    ESP_LOGI(TAG, "named \"%s\"", net_name());
+    return ESP_OK;
+}
+
 static void save_known(void)
 {
     nvs_handle_t h;
@@ -339,8 +423,7 @@ esp_err_t net_start(void)
     link_start();   // after esp_wifi_start; follows whatever channel the router picks
 #endif
     ESP_ERROR_CHECK(mdns_init());
-    mdns_hostname_set("facet");
-    mdns_instance_name_set("Facet");
+    apply_name();
     xTaskCreatePinnedToCoreWithCaps(wifi_task, "wifi", 4096, NULL, 4, NULL, 0, MALLOC_CAP_SPIRAM);
     if (!s_nknown) {
         ESP_LOGW(TAG, "no Wi-Fi yet: set it up over USB from the flasher, or send networks from Studio");

@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include "esp_log.h"
 #include "esp_random.h"
+#include "esp_timer.h"
 #include "lvgl.h"
 #include "bsp/esp-bsp.h"
 #include "bsp/display.h"
@@ -64,6 +65,13 @@ static rig_t rig_for(const char *name)
 
 static lv_obj_t *s_eye[2], *s_brow[2], *s_mouth_line, *s_mouth_open, *s_caption, *s_edge[4], *s_dots[3];
 static lv_obj_t *s_img_base, *s_img_eyes, *s_img_mouth;   // sprite mode
+static lv_obj_t *s_zzz[3];                                // asleep: z's out of the mouth
+static float s_mouth_x = W / 2, s_mouth_y = 340;          // the mouth on screen, as last drawn
+
+// Asleep: the face sleeps (eyes shut, slow deep breaths, z's) on a dimmed screen, and drifts
+// slowly so an AMOLED never holds one picture in one place all night.
+#define BREATH_S 5.5f
+static bool s_asleep;
 static bool s_sprite;
 static char s_rest[16];                                    // the persona's resting mood
 static const char *s_sprite_expr;                          // expression the sprites show
@@ -75,11 +83,15 @@ static lv_color_t s_primary, s_bg;
 static volatile face_state_t s_state = ST_OFFLINE, s_state_pending = ST_OFFLINE;
 static const persona_t *volatile s_persona_pending;
 static volatile bool s_awake_pending = true;
+static volatile bool s_bright_dirty = true;   // apply dev_brightness() on the next frame
 static const expr_t *s_expr = &EXPRS[0];
 static const char *volatile s_expr_pending;
 static char s_caption_pending[160];
 static volatile bool s_caption_dirty;
 static float s_t, s_expr_until, s_next_blink = 1.5f, s_blink = -1, s_next_saccade = 1, s_wink_until;
+static float breath(void) { return sinf(s_t * 6.2832f / BREATH_S); }   // -1 out .. 1 in
+static float drift_x(void) { return s_asleep ? 26.f * sinf(s_t * .031f) : 0; }
+static float drift_y(void) { return s_asleep ? 20.f * sinf(s_t * .023f + 1.f) : 0; }
 
 static float frand(float a, float b) { return a + (esp_random() / (float)UINT32_MAX) * (b - a); }
 
@@ -128,15 +140,19 @@ static void render_sprites(float sx)
         s_eye_frame = s_mouth_frame = -1;
     }
     float eye = (P[EYE_L].x + P[EYE_R].x) / 2;
-    int ef = s_state == ST_OFFLINE ? 1 : eye > .7f ? 0 : eye > .3f ? 1 : 2;
+    int ef = s_asleep ? 2 : s_state == ST_OFFLINE ? 1 : eye > .7f ? 0 : eye > .3f ? 1 : 2;
     int n = sprites_mouth_frames();
     int mf = (int)lroundf(fminf(1, fmaxf(0, P[MOUTH_OPEN].x)) * (n - 1));
     if (ef != s_eye_frame) { lv_image_set_src(s_img_eyes, sprites_eyes(ef)); s_eye_frame = ef; }
     if (mf != s_mouth_frame) { lv_image_set_src(s_img_mouth, sprites_mouth(mf)); s_mouth_frame = mf; }
     sprite_rect_t e = sprites_eyes_rect(), m = sprites_mouth_rect();
-    lv_obj_set_pos(s_img_base, sx, 0);
-    lv_obj_set_pos(s_img_eyes, e.x + sx, e.y);
-    lv_obj_set_pos(s_img_mouth, m.x + sx, m.y);
+    // Asleep the picture rises with each breath and drifts; awake it sits still (bob is for
+    // the drawn face). Whole pixels only, so it moves a few times a breath, not every frame.
+    int dx = (int)lroundf(sx + drift_x()), dy = s_asleep ? (int)lroundf(P[BOB].x * .6f + drift_y()) : 0;
+    lv_obj_set_pos(s_img_base, dx, dy);
+    lv_obj_set_pos(s_img_eyes, e.x + dx, e.y + dy);
+    lv_obj_set_pos(s_img_mouth, m.x + dx, m.y + dy);
+    s_mouth_x = m.x + dx + m.w / 2.f; s_mouth_y = m.y + dy + m.h * .3f;   // the strip runs down with the open mouth
 }
 
 static void apply_persona(const persona_t *p)
@@ -179,6 +195,9 @@ static void apply_persona(const persona_t *p)
         lv_obj_set_style_bg_grad_color(s_edge[i], s_primary, 0);
     }
     for (int i = 0; i < 3; i++) lv_obj_set_style_bg_color(s_dots[i], s_primary, 0);
+    // z's in the accent (a primary can match the face behind them, as on an orange clock).
+    lv_color_t accent = parse_color(pal, "accent", 0xFFFFFF);
+    for (int i = 0; i < 3; i++) lv_obj_set_style_text_color(s_zzz[i], accent, 0);
 }
 
 static void update_targets(float dt)
@@ -190,6 +209,21 @@ static void update_targets(float dt)
     P[MOUTH_W].target = s_expr->mouth_w;
     P[SQUINT].target = s_expr->squint;
 
+    if (s_asleep) {
+        // Deep slumber: a long slow breath in (rise and swell), the mouth falling open on it.
+        float b = breath(), in = (b + 1) / 2;
+        P[BROW_Y].target = -.25f;
+        P[BROW_TILT].target = 0;
+        P[SMILE].target = .05f;
+        P[EYE_L].target = P[EYE_R].target = 0;
+        P[LOOK_X].target = 0; P[LOOK_Y].target = .2f;
+        P[MOUTH_OPEN].target = .1f + .32f * in * in;
+        P[MOUTH_W].target = .7f;
+        P[BOB].target = -b * 7;
+        P[SCALE].target = 1 + .035f * in;
+        s_blink = -1;
+        return;
+    }
     float open = 1, look = .35f;
     switch (s_state) {
     case ST_LISTENING: open = 1.12f; P[BROW_Y].target += .3f + audio_mic_level() * .3f; look = .12f; break;
@@ -228,8 +262,9 @@ static void render_decorations(void);
 
 static void render(void)
 {
-    float sc = P[SCALE].x, bob = P[BOB].x, sx = P[SLIDE].x;
+    float sc = P[SCALE].x, bob = P[BOB].x + drift_y(), sx = P[SLIDE].x;
     if (s_sprite) { render_sprites(sx); render_decorations(); return; }
+    sx += drift_x();
     for (int i = 0; i < 2; i++) {
         int side = i ? 1 : -1;
         float open = fmaxf(.06f, P[i ? EYE_R : EYE_L].x);
@@ -255,6 +290,7 @@ static void render(void)
         s_mouth_pts[i] = (lv_point_precise_t){x, y};
     }
     lv_line_set_points(s_mouth_line, s_mouth_pts, 9);
+    s_mouth_x = W / 2 + sx; s_mouth_y = (corner + mid) / 2;
     float open = P[MOUTH_OPEN].x;
     if (open > .05f) {
         int ow = mw * .8f, oh = 8 + open * 55;
@@ -273,8 +309,24 @@ static void render(void)
 enum { EDGE_TOP, EDGE_BOTTOM, EDGE_LEFT, EDGE_RIGHT };
 static float s_edge_lvl;
 
+// Three z's out of the mouth, one per breath and a half, drifting up and out, growing and fading.
+static void render_zzz(void)
+{
+    for (int i = 0; i < 3; i++) {
+        lv_obj_set_hidden(s_zzz[i], !s_asleep);
+        if (!s_asleep) continue;
+        float ph = fmodf(s_t / (BREATH_S * 1.5f) + i / 3.f, 1.f);       // 0..1 over its rise
+        int x = (int)(s_mouth_x + 12 + ph * 110 + 8 * sinf(s_t * 1.3f + i));
+        int y = (int)(s_mouth_y - 26 - ph * 170);                        // label's top-left: lift it to the lips
+        lv_obj_set_pos(s_zzz[i], x, y);
+        lv_obj_set_style_text_opa(s_zzz[i], (lv_opa_t)(255 * fminf(1, ph * 5) * (1 - ph)), 0);
+        lv_obj_set_style_transform_scale(s_zzz[i], (int32_t)(256 * (.5f + ph * .9f)), 0);
+    }
+}
+
 static void render_decorations(void)
 {
+    render_zzz();
     bool on = s_state == ST_LISTENING;
     float m = on ? audio_mic_level() : 0;
     s_edge_lvl += (m - s_edge_lvl) * (m > s_edge_lvl ? .5f : .12f);   // quick to rise, slow to fall
@@ -304,25 +356,43 @@ static void render_decorations(void)
 }
 
 // ---- boot and NO SIGNAL screens ------------------------------------------------
-// One opaque layer over the face: a progress box while booting, then a banner: SLEEP while
-// asleep, NO SIGNAL while the model server is unreachable or Wi-Fi is down. Phosphor green on near-black, with
+// One opaque layer over the face: a progress box while booting (and while Studio sends), then
+// a banner: NO SIGNAL while the model server is unreachable or Wi-Fi is down (asleep, the
+// face sleeps instead). Phosphor green on near-black, with
 // a faint flicker. The banner drifts slowly so an AMOLED never holds one picture in one place.
 #define LIME lv_color_hex(0x9BE07A)   // House's phosphor green (his picture's highlights, brightened)
 #define INK  lv_color_hex(0x0E1A0C)
 #define BOX_W 300
 #define BOX_H 68
 #define FILL_W (BOX_W - 10)
-static lv_obj_t *s_over, *s_boot, *s_fill, *s_pct, *s_sig, *s_sig_text;
+static lv_obj_t *s_over, *s_boot, *s_fill, *s_pct, *s_head, *s_name, *s_sig, *s_sig_text;
 static volatile float s_boot_target = 5, s_boot_upto = 12;
 static volatile bool s_boot_abort;
 static float s_boot_shown, s_boot_full_at = -1;
 static bool s_booted;
+static int s_shown_pct = -1;
+
+// Receiving personas from Studio: the same box, headed RECEIVING. Set from the web server's
+// task; a send that stops reporting (the app closed mid-way) lets go after XFER_QUIET s.
+#define XFER_QUIET 20
+static volatile float s_xfer_target, s_xfer_upto;
+static volatile int64_t s_xfer_at;            // esp_timer time of the last report, 0 = none
+static bool s_xfer_shown;
 
 void face_boot(int pct, int upto)
 {
     if (pct < 0) { s_boot_abort = true; return; }
     s_boot_target = pct;
     s_boot_upto = upto > pct ? upto : pct;
+}
+
+void face_progress(int pct, int upto)
+{
+    if (pct < 0) { s_xfer_at = 0; return; }
+    if (pct > 100) pct = 100;
+    s_xfer_target = pct;
+    s_xfer_upto = upto > pct ? (upto > 100 ? 100 : upto) : pct;
+    s_xfer_at = esp_timer_get_time();
 }
 
 static lv_obj_t *plain(lv_obj_t *parent, int w, int h)
@@ -360,6 +430,19 @@ static void screens_create(lv_obj_t *scr)
     lv_obj_set_style_text_font(s_pct, &lv_font_montserrat_32, 0);
     lv_obj_set_style_text_color(s_pct, LIME, 0);
     lv_label_set_text(s_pct, "0%");
+    s_head = lv_label_create(s_over);
+    lv_obj_set_style_text_font(s_head, &lv_font_montserrat_22, 0);
+    lv_obj_set_style_text_color(s_head, LIME, 0);
+    lv_obj_set_style_text_letter_space(s_head, 4, 0);
+    lv_label_set_text(s_head, "RECEIVING");
+    lv_obj_align(s_head, LV_ALIGN_CENTER, 0, -BOX_H / 2 - 26);
+    lv_obj_set_hidden(s_head, true);
+    s_name = lv_label_create(s_over);                  // which board this is, under the box
+    lv_obj_set_style_text_font(s_name, &lv_font_montserrat_22, 0);
+    lv_obj_set_style_text_color(s_name, LIME, 0);
+    lv_obj_set_style_text_letter_space(s_name, 2, 0);
+    lv_label_set_text(s_name, net_name());
+    lv_obj_align(s_name, LV_ALIGN_CENTER, 0, BOX_H / 2 + 26);
 
     s_sig = plain(s_over, 360, 70);
     lv_obj_center(s_sig);
@@ -383,7 +466,27 @@ static void screens_create(lv_obj_t *scr)
     lv_obj_set_hidden(s_sig, true);
 }
 
-// banner: NULL for none, else what it says ("SLEEP", "NO SIGNAL"). Returns true while the
+// Move the bar toward target (quickly), then creep toward upto while waiting for the next report.
+static void bar_step(float dt, float target, float upto)
+{
+    if (s_boot_shown < target) s_boot_shown = fminf(target, s_boot_shown + fmaxf(25.f * dt, (target - s_boot_shown) * 5.f * dt));
+    else if (s_boot_shown < upto) s_boot_shown = fminf(upto, s_boot_shown + 3.f * dt);   // waiting: creep
+    int fw = (int)(FILL_W * s_boot_shown / 100.f);
+    lv_obj_set_width(s_fill, fw);
+    int pct = (int)s_boot_shown;
+    if (pct != s_shown_pct) {
+        s_shown_pct = pct;
+        lv_label_set_text_fmt(s_pct, "%d%%", pct);
+        lv_obj_update_layout(s_pct);
+        int lw = lv_obj_get_width(s_pct), x = 5 + fw + 10;
+        bool inside = x + lw > BOX_W - 12;               // no room after the fill: on it, dark
+        if (inside) x = 5 + fw - 10 - lw;
+        lv_obj_set_style_text_color(s_pct, inside ? INK : LIME, 0);
+        lv_obj_align(s_pct, LV_ALIGN_LEFT_MID, x - 3, 0);
+    }
+}
+
+// banner: NULL for none, else what it says ("NO SIGNAL"). Returns true while the
 // layer covers the face (which then needn't be drawn).
 static bool screens_update(float dt, const char *banner)
 {
@@ -392,23 +495,7 @@ static bool screens_update(float dt, const char *banner)
     bool flick = s_t - flicker_at > .09f;
     if (flick) flicker_at = s_t;
     if (!s_booted) {
-        float target = s_boot_target, upto = s_boot_upto;
-        if (s_boot_shown < target) s_boot_shown = fminf(target, s_boot_shown + fmaxf(25.f * dt, (target - s_boot_shown) * 5.f * dt));
-        else if (s_boot_shown < upto) s_boot_shown = fminf(upto, s_boot_shown + 3.f * dt);   // waiting: creep
-        int fw = (int)(FILL_W * s_boot_shown / 100.f);
-        lv_obj_set_width(s_fill, fw);
-        static int shown_pct = -1;
-        int pct = (int)s_boot_shown;
-        if (pct != shown_pct) {
-            shown_pct = pct;
-            lv_label_set_text_fmt(s_pct, "%d%%", pct);
-            lv_obj_update_layout(s_pct);
-            int lw = lv_obj_get_width(s_pct), x = 5 + fw + 10;
-            bool inside = x + lw > BOX_W - 12;               // no room after the fill: on it, dark
-            if (inside) x = 5 + fw - 10 - lw;
-            lv_obj_set_style_text_color(s_pct, inside ? INK : LIME, 0);
-            lv_obj_align(s_pct, LV_ALIGN_LEFT_MID, x - 3, 0);
-        }
+        bar_step(dt, s_boot_target, s_boot_upto);
         if (flick) lv_obj_set_style_opa(s_boot, 225 + esp_random() % 31, 0);
         if (s_boot_abort) s_booted = true;
         else if (s_boot_shown >= 99.9f) {
@@ -417,6 +504,23 @@ static bool screens_update(float dt, const char *banner)
         }
         if (!s_booted) return true;
         lv_obj_set_hidden(s_boot, true);
+        lv_obj_set_hidden(s_name, true);
+    }
+    int64_t at = s_xfer_at;
+    bool xfer = at && esp_timer_get_time() - at < XFER_QUIET * 1000000LL;
+    if (xfer != s_xfer_shown) {
+        s_xfer_shown = xfer;
+        if (xfer) { s_boot_shown = 0; s_shown_pct = -1; lv_label_set_text(s_name, net_name()); }
+        lv_obj_set_hidden(s_boot, !xfer);
+        lv_obj_set_hidden(s_head, !xfer);
+        lv_obj_set_hidden(s_name, !xfer);
+    }
+    if (xfer) {
+        bar_step(dt, s_xfer_target, s_xfer_upto);
+        if (flick) lv_obj_set_style_opa(s_boot, 225 + esp_random() % 31, 0);
+        lv_obj_set_hidden(s_over, false);
+        lv_obj_set_hidden(s_sig, true);
+        return true;
     }
     lv_obj_set_hidden(s_over, !no_signal);
     lv_obj_set_hidden(s_sig, !no_signal);
@@ -438,8 +542,14 @@ static void tick(lv_timer_t *t)
     s_t += dt;
 
     // Asleep: NO SIGNAL, dimmed. The panel command goes from here, the task that owns the display.
+    // Asleep it dims to 30% of the brightness set in Studio (never below 5%).
     static bool awake = true;
-    if (s_awake_pending != awake) { awake = s_awake_pending; bsp_display_brightness_set(awake ? 100 : 30); }
+    if (s_awake_pending != awake || s_bright_dirty) {
+        awake = s_awake_pending; s_bright_dirty = false;
+        s_asleep = !awake;
+        int b = dev_brightness();
+        bsp_display_brightness_set(awake ? b : (b * 30 / 100 > 5 ? b * 30 / 100 : 5));
+    }
 
     const persona_t *p = s_persona_pending;
     if (p) { s_persona_pending = NULL; apply_persona(p); }
@@ -461,7 +571,8 @@ static void tick(lv_timer_t *t)
     }
     if (s_caption_dirty) { s_caption_dirty = false; lv_label_set_text(s_caption, s_caption_pending); }
 
-    const char *banner = !awake ? "SLEEP"
+    // Asleep shows the sleeping face, not a banner; NO SIGNAL waits until it wakes.
+    const char *banner = !awake ? NULL
                        : (s_state == ST_OFFLINE || (s_booted && !net_connected())) ? "NO SIGNAL" : NULL;
     bool covered = screens_update(dt, banner);
     update_targets(dt);
@@ -618,6 +729,13 @@ esp_err_t face_init(void)
         lv_obj_set_pos(s_dots[i], 209 + i * 25, 434);
         lv_obj_set_clickable(s_dots[i], false);
     }
+    for (int i = 0; i < 3; i++) {
+        s_zzz[i] = lv_label_create(scr);
+        lv_label_set_text(s_zzz[i], "z");
+        lv_obj_set_style_text_font(s_zzz[i], &lv_font_montserrat_32, 0);
+        lv_obj_set_style_text_color(s_zzz[i], s_primary, 0);
+        lv_obj_set_hidden(s_zzz[i], true);
+    }
     screens_create(scr);   // over the face, under the caption
     s_caption = lv_label_create(scr);
     lv_obj_set_width(s_caption, 400);
@@ -635,6 +753,7 @@ esp_err_t face_init(void)
 }
 
 void face_set_awake(bool awake) { s_awake_pending = awake; }
+void face_brightness_changed(void) { s_bright_dirty = true; }
 void face_set_persona(const persona_t *p) { s_persona_pending = p; }
 void face_swipe(int dir) { s_swipe_dir = dir; }
 void face_set_state(face_state_t s) { s_state_pending = s; }
