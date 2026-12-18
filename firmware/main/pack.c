@@ -51,6 +51,7 @@ esp_err_t pack_load(void)
         d->name = str(p, "name", d->id);
         // Cloned voice: the clip is a file beside the pack; its words stay in the pack.
         d->ref_text = str(cJSON_GetObjectItem(p, "qwen"), "ref_text", "");
+        d->voice = str(p, "voice", "");
         char path[64];
         snprintf(path, sizeof(path), STORAGE "/voices/%s.wav", d->id);
         d->ref_clip = storage_exists(path) ? strdup(path) : NULL;

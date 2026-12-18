@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include "esp_log.h"
 #include "esp_http_client.h"
+#include "esp_crt_bundle.h"   // https:// servers: certificates checked against the public CAs
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "facet.h"
@@ -23,6 +24,7 @@ static const char *TAG = "mcp";
 
 static char s_url[192];
 static char s_session[96];
+static const char *s_key;                // tools.api_key, in the pack (kept for good): see http_auth
 static int s_next_id = 1;
 static cJSON *s_tools;                   // OpenAI-format tool definitions, allowed ones only
 static int64_t s_tools_at;
@@ -88,13 +90,14 @@ static cJSON *post(const char *method, cJSON *params, int id, int *status, char 
     cJSON_Delete(msg);
 
     resp_t r = {0};
-    esp_http_client_config_t cfg = { .url = s_url, .method = HTTP_METHOD_POST, .timeout_ms = 30000,
+    esp_http_client_config_t cfg = { .crt_bundle_attach = esp_crt_bundle_attach, .url = s_url, .method = HTTP_METHOD_POST, .timeout_ms = 30000,
                                      .buffer_size = 2048, .event_handler = on_event, .user_data = &r };
     esp_http_client_handle_t h = esp_http_client_init(&cfg);
     esp_http_client_set_header(h, "Content-Type", "application/json");
     esp_http_client_set_header(h, "Accept", "application/json, text/event-stream");
     esp_http_client_set_header(h, "MCP-Protocol-Version", PROTOCOL);
     if (s_session[0]) esp_http_client_set_header(h, "Mcp-Session-Id", s_session);
+    http_auth(h, s_key);
     esp_http_client_set_post_field(h, json, strlen(json));
     esp_err_t err = esp_http_client_perform(h);
     *status = err == ESP_OK ? esp_http_client_get_status_code(h) : -1;
@@ -155,8 +158,11 @@ void mcp_init(void)
     size_t n = strlen(raw);
     if (n > 4 && !strcmp(raw + n - 4, "/sse")) strcpy(raw + n - 4, "/mcp");
     net_resolve_url(raw, s_url, sizeof(s_url));
-    ESP_LOGI(TAG, "tool server: %s", s_url);
+    s_key = cJSON_GetStringValue(cJSON_GetObjectItem(tools, "api_key"));
+    ESP_LOGI(TAG, "tool server: %s%s", s_url, s_key && *s_key ? " (with a key)" : "");
 }
+
+void mcp_auth(esp_http_client_handle_t h) { http_auth(h, s_key); }
 
 const cJSON *mcp_tools(void)
 {

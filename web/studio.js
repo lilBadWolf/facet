@@ -8,9 +8,9 @@ import { Brain } from "./brain.js";
 import { AudioIO } from "./audio.js";
 import { loadPack, upsertCustom, deleteCustom, slugify, download, loadSettings } from "./store.js";
 import { sharedServers } from "./share.js";
-import { TTS_LABEL, modelFor, loadRefClip, wavBlob } from "./voices.js";
-import { hostOf, deviceSettings } from "./servers.js";
-import { deviceAddress, setDeviceAddress, sendToDevice } from "./device.js";
+import { modelFor, clones, noModelMessage, DEFAULT_VOICE, loadRefClip, wavBlob } from "./voices.js";
+import { hostOf, deviceSettings, withoutKeys } from "./servers.js";
+import { deviceAddress, setDeviceAddress, sendToDevice, wifiList, wifiAdd, wifiForget, parseWifiFile, deviceCheck } from "./device.js";
 
 const $ = (id) => document.getElementById(id);
 let pack = await loadPack();
@@ -31,7 +31,8 @@ const BLANK = {
 };
 
 // ---- voices -------------------------------------------------------------------
-// Every persona speaks with Qwen3-TTS, cloned from its own reference clip.
+// Every persona speaks with the one speech model Settings picked: by default Qwen3-TTS, cloned
+// from the persona's reference clip; any other model by the persona's voice name.
 let models = null;          // speech model ids on all the servers, null if none could be reached
 async function loadVoices() {
   if (!brain.servers.checked) await brain.servers.refresh();
@@ -94,6 +95,7 @@ function edit(p, keepDirty = false) {
   $("prompt").value = p.system_prompt || "";
   $("speed").value = p.speed ?? 1;
   $("ref-text").value = p.qwen?.ref_text || "";
+  $("voice-name").value = p.voice || "";
   $("ref-file").value = "";
   // A cartoon whose character isn't drawn any more opens as Facet's face.
   $("rig").value = f.rig in RIGS && !(f.rig === "toon" && !(f.character in CHARACTERS)) ? f.rig : "facet";
@@ -158,21 +160,27 @@ for (const id of ["name", "aliases", "greeting", "idle-lines", "prompt", "speed"
 $("rig").addEventListener("change", () => sync(true));
 $("character").replaceChildren(...Object.entries(CHARACTERS).map(([id, ch]) => new Option(ch.label, id)));
 $("rest").replaceChildren(...Object.keys(EXPRESSIONS).map((n) => new Option(n, n)));
-for (const id of ["character", "rest", "crt", "available", "ref-text"]) $(id).addEventListener("input", () => sync(false));
+for (const id of ["character", "rest", "crt", "available", "ref-text", "voice-name"]) $(id).addEventListener("input", () => sync(false));
 
 // ---- the cloned voice ----------------------------------------------------------
 function syncVoice() {
   const q = draft.qwen;
   if (q) q.ref_text = $("ref-text").value.trim();
-  const model = modelFor(models);
+  const name = $("voice-name").value.trim();
+  if (name) draft.voice = name; else delete draft.voice;
+  const model = modelFor(models, settings.ttsModel);
+  const fallback = pack.settings.tts?.voice || DEFAULT_VOICE;
+  $("voice-name").placeholder = `${fallback} (the default)`;
   $("ref-play").disabled = $("ref-clear").disabled = !q?.ref_audio;
   $("ref-info").textContent = q?.ref_audio ? `${q.ref_name || "Clip"} · ${(q.ref_seconds || 0).toFixed(1)} s`
     : "No clip: Qwen3-TTS speaks in its plain default voice.";
   const note = $("voice-note");
   note.classList.toggle("warn", !!models && !model);
+  const where = brain.servers.list.length > 1 && !shared ? `, on ${hostOf(brain.servers.serverFor(model, "tts")?.url || "")}` : "";
   note.textContent = !models ? "Couldn't reach the model server to check its speech models."
-    : !model ? `${TTS_LABEL} (a Base model) isn't on any model server: personas can't talk until it's loaded on one.`
-    : `Speaking with ${model}` + (brain.servers.list.length > 1 && !shared ? `, on ${hostOf(brain.servers.serverFor(model, "tts")?.url || "")}.` : ".");
+    : !model ? noModelMessage(models, settings.ttsModel)
+    : clones(model) ? `Speaking with ${model}${where}: it clones the clip below.`
+    : `Speaking with ${model}${where}: it doesn't clone, so this persona uses the voice name below.`;
 }
 
 $("ref-file").onchange = async (e) => {
@@ -365,7 +373,8 @@ $("export-all").onclick = () => {
   // Voice clips stay in: the device clones each persona's voice from them, as this app does.
   const slim = ({ custom, ...p }) => p;
   // The device gets this app's model picks and servers (a shared page's relays mean nothing to it).
-  const s = shared ? rest.settings : deviceSettings(rest.settings, settings, brain.servers);
+  // Keys stay out: a pack file gets passed around, and web/pack.json is built into the firmware.
+  const s = withoutKeys(shared ? rest.settings : deviceSettings(rest.settings, settings, brain.servers));
   saveExport("pack.json", { ...rest, settings: s, personas: pack.personas.map(slim) }, "the pack");
 };
 $("import").onclick = () => { if (discardOk()) $("import-file").click(); };
@@ -406,7 +415,7 @@ edit(structuredClone(pack.personas.find((p) => p.id === startId) || pack.persona
 
 // ---- send to device ---------------------------------------------------------------
 $("dev-addr").value = deviceAddress();
-$("dev-addr").addEventListener("change", () => setDeviceAddress($("dev-addr").value));
+$("dev-addr").addEventListener("change", () => { setDeviceAddress($("dev-addr").value); refreshWifi(); });
 // The desktop app can look for Facets on the network; a browser page can't, so it asks for the address.
 const canFind = !!window.__TAURI__?.core?.invoke && !shared;
 $("dev-scan").hidden = !canFind;
@@ -426,6 +435,7 @@ async function findDevices() {
     const pick = (addr) => {
       $("dev-addr").value = addr; setDeviceAddress(addr);
       for (const b of list.children) b.classList.toggle("on", b.dataset.addr === addr);
+      refreshWifi();
     };
     for (const d of found) {
       const b = document.createElement("button");
@@ -452,6 +462,92 @@ $("dev-open").onclick = () => {
   else if (!$("dev-addr").value) $("dev-addr").focus();
 };
 $("dev-close").onclick = () => $("dev-dialog").close();
+
+// ---- can the device reach its servers? ----
+const JOB = { chat: "chat", stt: "speech-to-text", tts: "voice" };
+$("dev-check").onclick = async () => {
+  const addr = $("dev-addr").value.trim(), out = $("dev-msg");
+  const say = (t, err = false) => { out.textContent = t; out.classList.toggle("err", err); };
+  if (!addr) { say("Pick or type the Facet's address first.", true); return; }
+  $("dev-check").disabled = true;
+  say("Asking the Facet to reach its servers…");
+  try {
+    const r = await deviceCheck(addr);
+    const lines = (r.servers || []).map((s) => {
+      const what = (s.jobs || []).map((j) => JOB[j] || j).join(", ");
+      return s.error ? `✗ ${what} (${hostOf(s.url)}): ${s.error}` : `✓ ${what} (${hostOf(s.url)}), ${s.ms} ms`;
+    });
+    say(lines.join("\n") || "The Facet has no model servers set.", (r.servers || []).some((s) => s.error));
+  } catch (e) {
+    say(/^404/.test(e.message) ? "This Facet's firmware is too old to check its servers: update it from the flasher first."
+      : `Couldn't reach the Facet: ${e.message || e}`, true);
+  } finally { $("dev-check").disabled = false; }
+};
+
+// ---- the device's Wi-Fi networks ----
+function wifiSay(text, err = false) { $("wifi-msg").textContent = text; $("wifi-msg").classList.toggle("err", err); }
+function showWifi(w) {
+  const list = $("wifi-list");
+  list.replaceChildren(...(w.networks || []).map((ssid) => {
+    const row = document.createElement("div");
+    row.className = "wifi-net";
+    const name = document.createElement("span");
+    name.textContent = ssid;
+    if (ssid === w.current) {
+      const now = document.createElement("small");
+      now.textContent = ` connected, ${w.rssi} dBm`;
+      name.append(now);
+    }
+    const forget = document.createElement("button");
+    forget.type = "button"; forget.className = "btn"; forget.textContent = "Forget";
+    forget.onclick = async () => {
+      if (ssid === w.current && !confirm(`Forget ${ssid}? The Facet stays on it until the connection drops, then joins another known network.`)) return;
+      try { showWifi(await wifiForget($("dev-addr").value, ssid)); wifiSay(`Forgot ${ssid}.`); }
+      catch (e) { wifiSay(`Couldn't forget it: ${e.message || e}`, true); }
+    };
+    row.append(name, forget);
+    return row;
+  }));
+  if (!w.networks?.length) wifiSay("No networks saved yet.");
+}
+async function refreshWifi() {
+  const addr = $("dev-addr").value.trim();
+  $("wifi-list").replaceChildren();
+  if (!addr) { wifiSay("Pick or type the Facet's address first."); return; }
+  wifiSay("Asking the Facet…");
+  try { const w = await wifiList(addr); wifiSay(""); showWifi(w); }
+  catch (e) {
+    wifiSay(/^404/.test(e.message) ? "This Facet's firmware is too old to keep several networks: update it from the flasher first."
+      : `Couldn't reach the Facet: ${e.message || e}`, true);
+  }
+}
+async function addWifi(networks) {
+  const addr = $("dev-addr").value.trim();
+  if (!addr) { wifiSay("Pick or type the Facet's address first.", true); return; }
+  try {
+    const w = await wifiAdd(addr, networks);
+    showWifi(w);
+    const bad = w.errors?.length ? ` Not added: ${w.errors.join(", ")}.` : "";
+    const n = networks.length - (w.errors?.length || 0);
+    wifiSay(`Added ${n} network${n === 1 ? "" : "s"}.${bad}`, !!bad);
+  } catch (e) { wifiSay(`Couldn't add: ${e.message || e}`, true); }
+}
+$("dev-wifi").addEventListener("toggle", () => { if ($("dev-wifi").open) refreshWifi(); });
+$("wifi-add").onclick = async () => {
+  try {
+    const [n] = parseWifiFile(JSON.stringify([{ ssid: $("wifi-ssid").value, password: $("wifi-pass").value }]));
+    await addWifi([n]);
+    $("wifi-ssid").value = $("wifi-pass").value = "";
+  } catch (e) { wifiSay(e.message, true); }
+};
+$("wifi-load").onclick = () => $("wifi-file").click();
+$("wifi-file").onchange = async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  try { await addWifi(parseWifiFile(await file.text())); }
+  catch (err) { wifiSay(err.message, true); }
+};
 $("dev-addr").addEventListener("keydown", (e) => { if (e.key === "Enter") $("dev-send").click(); });
 $("dev-send").onclick = async () => {
   const addr = $("dev-addr").value.trim(), out = $("dev-msg"), bar = $("dev-prog");

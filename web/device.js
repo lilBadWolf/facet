@@ -103,3 +103,42 @@ export async function sendToDevice(address, fullPack, settings, onStatus = () =>
   onStatus("Sent. The device is restarting with them.", 1);
   return sent;
 }
+
+// ---- Wi-Fi: the networks the board knows (it joins the strongest in range) -----------------
+// Names come back, never passwords.
+export const wifiList = (address) => call(`${base(address)}/api/wifi`, {}, 4000);
+
+// networks: [{ ssid, password }]. Added (or updated) on the board without joining them.
+export function wifiAdd(address, networks) {
+  return call(`${base(address)}/api/wifi`, { method: "PUT", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ networks }) });
+}
+
+export function wifiForget(address, ssid) {
+  return call(`${base(address)}/api/wifi/forget`, { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ssid }) });
+}
+
+// A networks file: {"networks": [{"ssid": "…", "password": "…"}, …]} (a bare list works too).
+// Returns the networks, or throws saying what's wrong. Limits are Wi-Fi's: a name of 1–32
+// bytes, a password of 8–63 characters (64 hex digits), or "" for an open network.
+export function parseWifiFile(text) {
+  let j;
+  try { j = JSON.parse(text); } catch { throw new Error("That isn't JSON. Expected {\"networks\": [{\"ssid\": …, \"password\": …}]}."); }
+  const list = Array.isArray(j) ? j : j?.networks;
+  if (!Array.isArray(list) || !list.length) throw new Error("No networks in it: expected {\"networks\": [{\"ssid\": …, \"password\": …}]}.");
+  const bytes = (s) => new TextEncoder().encode(s).length;
+  return list.map((n, i) => {
+    const ssid = typeof n?.ssid === "string" ? n.ssid : "";
+    const password = typeof n?.password === "string" ? n.password : n?.password == null ? "" : null;
+    if (!ssid || bytes(ssid) > 32) throw new Error(`Network ${i + 1}: the ssid must be 1–32 characters.`);
+    if (password === null) throw new Error(`${ssid}: the password must be text.`);
+    if (password && !(password.length >= 8 && password.length <= 63) && !/^[0-9a-f]{64}$/i.test(password))
+      throw new Error(`${ssid}: a Wi-Fi password is 8–63 characters (or "" for an open network).`);
+    return { ssid, password };
+  });
+}
+
+// ---- can the board reach its model servers? (http:// or https://, with their keys) ---------
+// Resolves to { servers: [{ jobs, url, status?, ms?, error? }] }. Up to ~10 s a server.
+export const deviceCheck = (address) => call(`${base(address)}/api/check`, { method: "POST" }, 45000);

@@ -68,17 +68,9 @@ static void send_url(uint8_t cmd)
 
 static void scan(void)
 {
-    wifi_scan_config_t sc = { .show_hidden = false };
-    uint16_t n = 0;
-    wifi_ap_record_t *aps = NULL;
-    if (esp_wifi_scan_start(&sc, true) == ESP_OK && esp_wifi_scan_get_ap_num(&n) == ESP_OK && n) {
-        if (n > 20) n = 20;
-        aps = calloc(n, sizeof(*aps));
-        if (!aps || esp_wifi_scan_get_ap_records(&n, aps) != ESP_OK) n = 0;
-    } else {
-        esp_wifi_clear_ap_list();
-        n = 0;
-    }
+    int n = 0;
+    wifi_ap_record_t *aps = calloc(20, sizeof(*aps));
+    if (aps) n = net_scan(aps, 20);
     for (int i = 0; i < n; i++) {
         const char *ssid = (const char *)aps[i].ssid;
         if (!*ssid) continue;

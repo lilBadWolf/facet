@@ -10,7 +10,7 @@ on an Apple Silicon Mac, which serves everything Facet needs. Use its IP rather 
 |---|---|---|
 | `qwen4` | VLM | chat (default). Run with thinking disabled |
 | `gemma4-e2b` | VLM | lighter alternative chat model |
-| `Qwen3-TTS-12Hz-0.6B-Base-8bit` | TTS | every persona's voice, cloned from its clip ([personas](personas.md#voices-qwen3-tts-cloning)). The app uses the biggest Base model a server has |
+| `Qwen3-TTS-12Hz-0.6B-Base-8bit` | TTS | every persona's voice, cloned from its clip ([personas](personas.md#voices-qwen3-tts-cloning)). The app uses the biggest Base model a server has, unless Settings → Voice picks another speech model |
 
 **Speech-to-text: Parakeet.** omlx serves `/v1/audio/transcriptions` (mlx-audio). The
 default is `parakeet-ultra-mlx` (Parakeet TDT 0.6B v3): ~0.2 s for a 5-second clip warm,
@@ -23,8 +23,12 @@ processor / feature-extractor". To use a different model, put its id in:
 
 Until then, typing works and voice input shows a hint.
 
-If your server needs an API key, set it in ⚙ Settings (Send to device passes it on), or as
-`omlx.api_key` in `personas/_settings.local.yaml`.
+If your server needs an API key, set it next to the server's address in ⚙ Settings, or as
+`omlx.api_key` in `personas/_settings.local.yaml`. A plain key goes out as
+`Authorization: Bearer <key>`, the OpenAI convention. For a server that wants another header,
+type the whole header instead, e.g. `X-API-Key: abc123` (a name, a colon and a space). Studio's
+**Send** gives the board each server's key, and the MCP key too. **Export** leaves keys out,
+because a pack file gets passed around.
 
 **Your own setup goes in `personas/_settings.local.yaml`** (git-ignored), merged over
 `_settings.yaml` by `tools/build_pack.py`: server addresses, the MCP tools URL, your own tool
@@ -109,8 +113,9 @@ npm run desktop:build                        # app + installer (~3 min the first
     working as soon as it's on. (This is `serve`, tailnet only, never `funnel`.)
 
   Shared devices talk only to the app: it relays their model-server and MCP calls
-  (`/_api/model`, `/_api/mcp`) to the servers in this app's Settings, adding this app's API
-  key if one is set. HTTPS pages can't call plain-http servers, so this is what makes voice
+  (`/_api/model`, `/_api/mcp`) to the servers in this app's Settings, adding this app's keys
+  (model servers and MCP) if any are set. Phones never see the keys, but in **lan** mode anyone
+  on your network who opens the link can use those servers through the app. HTTPS pages can't call plain-http servers, so this is what makes voice
   work; it also spares phones from resolving `.local` names. Each device keeps its own
   conversation, personas and display settings. The choice is remembered and resumes when
   the app starts.
@@ -138,9 +143,24 @@ npm run desktop:build                        # app + installer (~3 min the first
 4. **Wi-Fi**: right after flashing, the flasher offers **Connect to Wi-Fi** and sends the
    network over USB (the [Improv](https://www.improv-wifi.com/serial/) protocol; its menu has
    it later too). The board joins first and keeps the network only once it's in, so a typo
-   leaves the old one. Until it has one, it shows NO SIGNAL and waits. Building your own, you
-   can bake a network in instead with `firmware/sdkconfig.local` (git-ignored; read after
-   `sdkconfig.defaults`; a network sent over USB wins):
+   changes nothing. Until it has one, it shows NO SIGNAL and waits.
+
+   **More networks.** The board remembers up to 8 and joins the strongest one in range. If
+   that fails it tries the next, and it moves to a known network that's at least 10 dB
+   stronger when its own drops below −75 dBm (only while idle, so a reply is never cut
+   off). Each network set up over USB is added to the list. Studio's **Send to device →
+   Wi-Fi networks** shows the list (names only: passwords never come back), adds one, forgets
+   one, or loads a file of them:
+   ```json
+   { "networks": [ { "ssid": "Home", "password": "…" }, { "ssid": "Cafe", "password": "" } ] }
+   ```
+   Networks added this way are saved without being joined, so a typo only shows up as a
+   network the board never manages to join. The file holds passwords in plain text, so
+   delete it afterwards. The board's API is on your LAN without a login, like the rest of
+   Studio's device API: anyone on your network could add a network to it.
+
+   Building your own, you can also bake a network in with `firmware/sdkconfig.local`
+   (git-ignored; read after `sdkconfig.defaults`); it joins the list as one more network:
    ```
    CONFIG_FACET_WIFI_SSID="…"
    CONFIG_FACET_WIFI_PASSWORD="…"
@@ -206,11 +226,37 @@ scans the network for Facets (or type the board's IP), then **Send** puts every 
 show in the app on the board: faces, cloned voices and personalities. Hidden personas stay
 behind. It also sends the app's model servers, the captions setting, the persona showing now
 and the computer's time zone, then the board restarts with them. Send again after changing a
-persona. **Find** needs the desktop app; elsewhere, type the IP. Wi-Fi settings aren't sent:
-they stay in the firmware.
+persona. **Find** needs the desktop app; elsewhere, type the IP. Send doesn't touch Wi-Fi:
+the networks are managed in the same dialog's **Wi-Fi networks** section (see
+[First boot](#first-boot-the-board-just-arrived)).
 
 **Tools** work as on the web, through the same MCP server ([tools](tools.md)). The device
 uses the server's streamable-HTTP endpoint (`/voice/mcp` for a `/voice/sse` URL).
+
+### Servers over HTTPS (over the internet)
+
+The board can reach model servers and the MCP server at `https://` addresses, e.g. your own
+models published behind Caddy, a Cloudflare Tunnel or Tailscale Funnel. Put the `https://`
+URL in the app's Settings and **Send**. The certificate must come from a public certificate
+authority (Let's Encrypt, Cloudflare, Tailscale and the like all do). The board checks it
+against Espressif's bundle of common root certificates and refuses self-signed certificates,
+private CAs, expired certificates and certificates for another name. Use the server's real
+host name, not an IP: the certificate names the host. On the internet, give the server a
+key (Settings, next to its address) so nobody else can use your models.
+
+**Check servers** in Studio's Send dialog asks the board to reach each of its model servers
+and shows the result per job: how long it took, or why it failed (no answer, the host name
+didn't resolve, the certificate isn't trusted, or the key was refused). Its API takes any
+URL too: `POST /api/check {"base_url": "https://…/v1", "api_key": "…"}`.
+
+The board looks up host names with the DNS server your router hands out, then Cloudflare's
+`1.1.1.1` when that one doesn't answer (its log prints `DNS main: …` and `DNS fallback: …`
+after `got ip`). A name your server fails on takes about 14 s the first time, while the board
+gives up on your server; after that it's cached. If your DNS server is an ad blocker (Pi-hole,
+AdGuard), lookups that fall back skip its filtering. To change or drop the fallback, set
+`CONFIG_LWIP_FALLBACK_DNS_SERVER_ADDRESS` (or turn off `CONFIG_LWIP_FALLBACK_DNS_SERVER_SUPPORT`)
+in `firmware/sdkconfig.local`. To see whether your DNS server is the problem, try the same name
+from a computer: `nslookup <host> <dns server>`.
 
 ### Home Assistant
 

@@ -4,6 +4,7 @@
 //   tts task:   pops sentences, streams Qwen3-TTS PCM straight into the audio ring buffer
 #include <string.h>
 #include <stdlib.h>
+#include <ctype.h>
 #include "freertos/FreeRTOS.h"
 #include "esp_random.h"
 #include "esp_timer.h"
@@ -11,6 +12,8 @@
 #include "freertos/queue.h"
 #include "esp_log.h"
 #include "esp_http_client.h"
+#include "esp_crt_bundle.h"   // https:// servers: certificates checked against the public CAs
+#include "esp_tls_errors.h"
 #include "esp_heap_caps.h"
 #include <stdio.h>
 #include <time.h>
@@ -30,8 +33,10 @@ static const persona_t *s_persona;
 static cJSON *s_history;                 // [{role, content}...] for the current persona
 static volatile uint32_t s_gen;          // bumped on abort: stale work checks and bails
 // One model server, or one per job: the pack's llm/stt/tts base_url, else omlx.base_url.
+// Each with its key: the job's api_key when it has its own server, else omlx.api_key.
 enum { SRV_CHAT, SRV_STT, SRV_TTS, SRV_N };
 static char s_base[SRV_N][128];
+static const char *s_key[SRV_N];         // into the pack (kept for good), or NULL
 
 // ---- replay ------------------------------------------------------------------
 // Like the app, the device keeps the last reply's audio as it plays, so a replay is instant and
@@ -95,11 +100,12 @@ static char *transcribe(const int16_t *pcm, size_t samples)
     *(uint16_t *)(wav + 32) = 2; *(uint16_t *)(wav + 34) = 16; memcpy(wav + 36, "data", 4); *(uint32_t *)(wav + 40) = data;
 
     url(SRV_STT, u, sizeof(u), "/audio/transcriptions");
-    esp_http_client_config_t cfg = { .url = u, .method = HTTP_METHOD_POST, .timeout_ms = 60000, .buffer_size = 2048 };
+    esp_http_client_config_t cfg = { .crt_bundle_attach = esp_crt_bundle_attach, .url = u, .method = HTTP_METHOD_POST, .timeout_ms = 60000, .buffer_size = 2048 };
     esp_http_client_handle_t h = esp_http_client_init(&cfg);
     char ct[80];
     snprintf(ct, sizeof(ct), "multipart/form-data; boundary=%s", B);
     esp_http_client_set_header(h, "Content-Type", ct);
+    http_auth(h, s_key[SRV_STT]);
     char *text = NULL;
     if (esp_http_client_open(h, hl + 44 + data + tl) == ESP_OK) {
         esp_http_client_write(h, head, hl);
@@ -138,16 +144,36 @@ static bool send_clip_base64(esp_http_client_handle_t h, FILE *f)
     return true;
 }
 
+// Whether a speech model clones from a clip (Qwen3-TTS Base), as web/voices.js clones() decides:
+// "qwen3-tts" and later "base", any case. Other models take a voice name and no clip.
+static bool clones(const char *model)
+{
+    if (!model) return false;
+    char low[96];
+    size_t i = 0;
+    for (; model[i] && i < sizeof(low) - 1; i++) low[i] = (char)tolower((unsigned char)model[i]);
+    low[i] = 0;
+    const char *q = strstr(low, "qwen3-tts");
+    return q && strstr(q, "base");
+}
+
 static void speak(const char *text)
 {
     char u[192];
     url(SRV_TTS, u, sizeof(u), "/audio/speech");
+    const char *model = cJSON_GetStringValue(setting("tts", "model"));
+    bool cloning = clones(model);
     cJSON *body = cJSON_CreateObject();
-    cJSON_AddStringToObject(body, "model", cJSON_GetStringValue(setting("tts", "model")));
+    cJSON_AddStringToObject(body, "model", model ? model : "");
     cJSON_AddStringToObject(body, "input", text);
     cJSON_AddNumberToObject(body, "speed", s_persona->speed);
     cJSON_AddStringToObject(body, "response_format", "pcm");
-    FILE *clip = s_persona->ref_clip ? fopen(s_persona->ref_clip, "rb") : NULL;
+    if (!cloning) {   // a standard speech model: a voice name, the persona's, else the pack's
+        const char *v = s_persona->voice && *s_persona->voice ? s_persona->voice
+                      : cJSON_GetStringValue(setting("tts", "voice"));
+        cJSON_AddStringToObject(body, "voice", v && *v ? v : "alloy");
+    }
+    FILE *clip = cloning && s_persona->ref_clip ? fopen(s_persona->ref_clip, "rb") : NULL;
     long clip_len = clip ? storage_size(s_persona->ref_clip) : 0;
     if (clip) cJSON_AddStringToObject(body, "ref_text", s_persona->ref_text);
     char *json = cJSON_PrintUnformatted(body);
@@ -159,9 +185,10 @@ static void speak(const char *text)
     size_t b64_len = clip ? 4 * ((clip_len + 2) / 3) : 0;
     size_t total = clip ? (jl - 1) + strlen(open_ref) + b64_len + strlen(close_ref) : jl;
 
-    esp_http_client_config_t cfg = { .url = u, .method = HTTP_METHOD_POST, .timeout_ms = 60000, .buffer_size = 4096 };
+    esp_http_client_config_t cfg = { .crt_bundle_attach = esp_crt_bundle_attach, .url = u, .method = HTTP_METHOD_POST, .timeout_ms = 60000, .buffer_size = 4096 };
     esp_http_client_handle_t h = esp_http_client_init(&cfg);
     esp_http_client_set_header(h, "Content-Type", "application/json");
+    http_auth(h, s_key[SRV_TTS]);
     uint32_t gen = s_gen;
     if (esp_http_client_open(h, total) == ESP_OK) {
         bool sent;
@@ -279,13 +306,29 @@ static void append(char **s, size_t *len, const char *add)
 
 // One streamed completion: content goes to the chunker (spoken as it arrives) and to *reply;
 // returns how many tool calls the model made (in calls), or -1 if the request failed.
+// llm.extra_body (chat_template_kwargs and the like) is understood by omlx and vLLM and refused by
+// strict servers such as OpenAI's. Once the chat server refuses it by name, stop sending it, as
+// web/brain.js postChat does.
+static bool s_no_extra;
+
+// Whether a refused request's error names a field of llm.extra_body.
+static bool refuses_extra(const char *err)
+{
+    const cJSON *e;
+    cJSON_ArrayForEach(e, setting("llm", "extra_body")) if (e->string && strstr(err, e->string)) return true;
+    return false;
+}
+
+// Returns the number of tool calls, 0 for a plain reply, -1 on failure, -2 when the server
+// refused llm.extra_body (send again without it).
 static int completion(const char *json, chunker_t *ch, char **reply, size_t *reply_len, call_t *calls, uint32_t gen)
 {
     char u[192];
     url(SRV_CHAT, u, sizeof(u), "/chat/completions");
-    esp_http_client_config_t cfg = { .url = u, .method = HTTP_METHOD_POST, .timeout_ms = 120000, .buffer_size = 2048 };
+    esp_http_client_config_t cfg = { .crt_bundle_attach = esp_crt_bundle_attach, .url = u, .method = HTTP_METHOD_POST, .timeout_ms = 120000, .buffer_size = 2048 };
     esp_http_client_handle_t h = esp_http_client_init(&cfg);
     esp_http_client_set_header(h, "Content-Type", "application/json");
+    http_auth(h, s_key[SRV_CHAT]);
     int ncalls = 0;
     if (esp_http_client_open(h, strlen(json)) != ESP_OK) {
         ESP_LOGE(TAG, "can't reach the chat server at %s", u);
@@ -295,8 +338,16 @@ static int completion(const char *json, chunker_t *ch, char **reply, size_t *rep
     }
     write_all(h, json, strlen(json));
     esp_http_client_fetch_headers(h);
-    if (esp_http_client_get_status_code(h) != 200) {
-        ESP_LOGE(TAG, "LLM failed: HTTP %d", esp_http_client_get_status_code(h));
+    int status = esp_http_client_get_status_code(h);
+    if (status != 200) {
+        char err[512];
+        int got = esp_http_client_read(h, err, sizeof(err) - 1);
+        err[got > 0 ? got : 0] = 0;
+        if (!s_no_extra && (status == 400 || status == 422) && refuses_extra(err)) {
+            esp_http_client_cleanup(h);
+            return -2;
+        }
+        ESP_LOGE(TAG, "LLM failed: HTTP %d %.200s", status, err);
         face_set_expression("sad");
         face_set_state(ST_IDLE);
         esp_http_client_cleanup(h);
@@ -400,7 +451,7 @@ static void chat(const char *user_text, uint32_t gen)
         cJSON_AddBoolToObject(body, "stream", true);
         cJSON_AddItemToObject(body, "temperature", cJSON_Duplicate(cJSON_GetObjectItem(llm, "temperature"), true));
         cJSON_AddItemToObject(body, "max_tokens", cJSON_Duplicate(cJSON_GetObjectItem(llm, "max_tokens"), true));
-        const cJSON *extra = cJSON_GetObjectItem(llm, "extra_body"), *e;
+        const cJSON *extra = s_no_extra ? NULL : cJSON_GetObjectItem(llm, "extra_body"), *e;
         cJSON_ArrayForEach(e, extra) cJSON_AddItemToObject(body, e->string, cJSON_Duplicate(e, true));
         cJSON_AddItemReferenceToObject(body, "messages", msgs);
         if (use_tools && round < rounds) cJSON_AddItemReferenceToObject(body, "tools", (cJSON *)tools);
@@ -409,6 +460,12 @@ static void chat(const char *user_text, uint32_t gen)
         size_t said_from = reply_len;
         int n = json ? completion(json, &ch, &reply, &reply_len, calls, gen) : -1;
         free(json);
+        if (n == -2) {
+            ESP_LOGW(TAG, "the chat server refuses llm.extra_body: sending without it from now on");
+            s_no_extra = true;
+            round--;                             // the same round again
+            continue;
+        }
         if (n <= 0 || gen != s_gen) {
             for (int k = 0; k < (n > 0 ? n : 0); k++) free(calls[k].args);
             break;
@@ -577,8 +634,9 @@ static void reminder_task(void *arg)
         if (ui_asleep()) continue;              // asleep: keep them on the tool server for waking
         if (!net_connected() || face_get_state() != ST_IDLE || uxQueueMessagesWaiting(s_jobs)
             || uxQueueMessagesWaiting(s_says) || s_tts_busy || audio_is_playing()) continue;
-        esp_http_client_config_t cfg = { .url = claim, .method = HTTP_METHOD_POST, .timeout_ms = 5000 };
+        esp_http_client_config_t cfg = { .crt_bundle_attach = esp_crt_bundle_attach, .url = claim, .method = HTTP_METHOD_POST, .timeout_ms = 5000 };
         esp_http_client_handle_t h = esp_http_client_init(&cfg);
+        mcp_auth(h);                            // the reminders live on the tool server
         int n = -1;
         if (esp_http_client_open(h, 0) == ESP_OK) {
             esp_http_client_fetch_headers(h);
@@ -670,6 +728,66 @@ static void idle_task(void *arg)
     }
 }
 
+// ---- checking the servers ----------------------------------------------------
+// GET <base>/models with the key: whether the board can reach a model server, and over
+// https:// whether its certificate is trusted. For Studio (server.c /api/check).
+static void check_one(cJSON *out, const char *base, const char *key)
+{
+    char raw[200], u[200];
+    snprintf(raw, sizeof(raw), "%s/models", base);
+    net_resolve_url(raw, u, sizeof(u));
+    cJSON_AddStringToObject(out, "url", base);
+    esp_http_client_config_t cfg = { .crt_bundle_attach = esp_crt_bundle_attach, .url = u,
+                                     .method = HTTP_METHOD_GET, .timeout_ms = 10000 };
+    esp_http_client_handle_t h = esp_http_client_init(&cfg);
+    if (!h) { cJSON_AddStringToObject(out, "error", "bad URL"); return; }
+    http_auth(h, key);
+    int64_t t0 = esp_timer_get_time();
+    esp_err_t err = esp_http_client_open(h, 0);
+    if (err == ESP_OK && esp_http_client_fetch_headers(h) >= 0) {
+        int st = esp_http_client_get_status_code(h);
+        cJSON_AddNumberToObject(out, "status", st);
+        cJSON_AddNumberToObject(out, "ms", (double)((esp_timer_get_time() - t0) / 1000));
+        if (st == 401 || st == 403) cJSON_AddStringToObject(out, "error", "the server refused the key (or needs one)");
+        else if (st != 200) cJSON_AddStringToObject(out, "error", "the server answered with an error");
+    } else {
+        int tls_code = 0, cert_flags = 0;
+        esp_err_t tls = esp_http_client_get_and_clear_last_tls_error(h, &tls_code, &cert_flags);
+        // mbedTLS (esp-tls reports it without the sign): 0x2700 = the chain is trusted but the
+        // name or dates are wrong; 0x3000 = no trusted root signed it (self-signed, a private CA).
+        int code = tls_code < 0 ? -tls_code : tls_code;
+        bool cert = cert_flags || code == 0x2700 || code == 0x3000;
+        const char *why = cert ? "its certificate isn't trusted (self-signed, expired, or for another name)"
+                        : tls == ESP_ERR_ESP_TLS_CANNOT_RESOLVE_HOSTNAME ? "couldn't look up the host name (DNS)"
+                        : !strncmp(base, "https://", 8) && tls_code ? "the secure connection failed"
+                        : "no answer (wrong address, or not reachable from the board)";
+        cJSON_AddStringToObject(out, "error", why);
+        if (tls_code) cJSON_AddNumberToObject(out, "tls_code", tls_code);
+    }
+    esp_http_client_cleanup(h);
+}
+
+cJSON *brain_check(const char *base, const char *key)
+{
+    cJSON *o = cJSON_CreateObject(), *list = cJSON_AddArrayToObject(o, "servers");
+    if (base) {
+        check_one(cJSON_AddObjectToObject(o, "checked"), base, key);
+        cJSON_DeleteItemFromObject(o, "servers");
+        return o;
+    }
+    static const char *const role[SRV_N] = { "chat", "stt", "tts" };
+    for (int i = 0; i < SRV_N; i++) {
+        bool dup = false;   // one check per server; its row lists every job it does
+        for (int j = 0; j < i && !dup; j++) dup = !strcmp(s_base[i], s_base[j]);
+        if (dup) continue;
+        cJSON *s = cJSON_CreateObject(), *jobs = cJSON_AddArrayToObject(s, "jobs");
+        for (int j = i; j < SRV_N; j++) if (!strcmp(s_base[i], s_base[j])) cJSON_AddItemToArray(jobs, cJSON_CreateString(role[j]));
+        check_one(s, s_base[i], s_key[i]);
+        cJSON_AddItemToArray(list, s);
+    }
+    return o;
+}
+
 // ---- public API -----------------------------------------------------------
 static void *psram_malloc(size_t n) { return heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); }
 
@@ -678,10 +796,14 @@ esp_err_t brain_init(void)
     // TODO: NVS override set from the device setup page.
     const char *main_url = cJSON_GetStringValue(setting("omlx", "base_url"));
     if (!main_url || !*main_url) main_url = CONFIG_FACET_OMLX_URL;
+    const char *main_key = cJSON_GetStringValue(setting("omlx", "api_key"));
     static const char *const role[SRV_N] = { "llm", "stt", "tts" };
     for (int i = 0; i < SRV_N; i++) {
         const char *u = cJSON_GetStringValue(setting(role[i], "base_url"));
-        strlcpy(s_base[i], u && *u ? u : main_url, sizeof(s_base[i]));
+        bool own = u && *u;
+        strlcpy(s_base[i], own ? u : main_url, sizeof(s_base[i]));
+        s_key[i] = own ? cJSON_GetStringValue(setting(role[i], "api_key")) : main_key;
+        if (s_key[i] && *s_key[i]) ESP_LOGI(TAG, "%s: sending a key", role[i]);
     }
     // JSON (tool lists, tool results, the conversation) lives in PSRAM: internal RAM is for
     // Wi-Fi and the display.
@@ -698,7 +820,8 @@ esp_err_t brain_init(void)
     // runs from PSRAM (SPIRAM_XIP_FROM_PSRAM), so flash writes don't stall these tasks.
     xTaskCreatePinnedToCoreWithCaps(brain_task, "brain", 12288, NULL, 5, NULL, 0, MALLOC_CAP_SPIRAM);
     xTaskCreatePinnedToCoreWithCaps(tts_task, "tts", 8192, NULL, 6, NULL, 0, MALLOC_CAP_SPIRAM);
-    xTaskCreatePinnedToCoreWithCaps(reminder_task, "remind", 4096, NULL, 3, NULL, 0, MALLOC_CAP_SPIRAM);
+    xTaskCreatePinnedToCoreWithCaps(reminder_task, "remind", 8192,   // room for a TLS handshake
+                                    NULL, 3, NULL, 0, MALLOC_CAP_SPIRAM);
     xTaskCreatePinnedToCoreWithCaps(idle_task, "idle", 3072, NULL, 3, NULL, 0, MALLOC_CAP_SPIRAM);
     return ESP_OK;
 }

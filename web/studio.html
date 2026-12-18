@@ -142,6 +142,16 @@
   #dev-found button.on { border-color: var(--accent); }
   #dev-found small { color: var(--muted, #999); margin-left: 6px; }
   #dev-msg.err { color: #ff8a80; }
+  #dev-msg { white-space: pre-line; }
+  #dev-wifi { margin-top: 12px; }
+  #dev-wifi summary { cursor: pointer; }
+  #wifi-list { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
+  #wifi-list:empty { display: none; }
+  .wifi-net { display: flex; align-items: center; gap: 8px; }
+  .wifi-net span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .wifi-net small { color: var(--accent); }
+  #wifi-msg:empty { display: none; }
+  #wifi-msg.err { color: #ff8a80; }
 
   /* preview */
   #preview { width: 100%; aspect-ratio: 1; border-radius: 7%; background: #000; display: block; }
@@ -176,9 +186,26 @@
     <button class="btn" id="dev-scan" type="button" hidden title="Look for Facets on your Wi-Fi">Find</button>
   </div>
   <div id="dev-found"></div>
+  <details id="dev-wifi">
+    <summary>Wi-Fi networks</summary>
+    <p class="muted">The networks this Facet knows (up to 8). It joins the strongest one in range, and moves to a
+      clearly stronger one when its signal gets weak. Passwords go to the board and never come back.</p>
+    <div id="wifi-list"></div>
+    <div class="dev-row">
+      <label class="f">Network <input id="wifi-ssid" spellcheck="false" autocomplete="off" maxlength="32"></label>
+      <label class="f">Password <input id="wifi-pass" type="password" autocomplete="new-password" maxlength="64" placeholder="(none: open)"></label>
+      <button class="btn" id="wifi-add" type="button">Add</button>
+    </div>
+    <div class="dev-buttons" style="justify-content:flex-start">
+      <button class="btn" id="wifi-load" type="button" title='A JSON file: {"networks": [{"ssid": "…", "password": "…"}]}'>Load from a file…</button>
+      <input type="file" id="wifi-file" accept=".json,application/json" hidden>
+    </div>
+    <p class="muted" id="wifi-msg"></p>
+  </details>
   <progress id="dev-prog" max="1" value="0" hidden></progress>
   <p class="muted" id="dev-msg"></p>
   <div class="dev-buttons">
+    <button class="btn" id="dev-check" type="button" title="Ask the Facet whether it can reach its model servers (and trusts their certificates, over https)" style="margin-right:auto">Check servers</button>
     <button class="btn" id="dev-close" type="button">Close</button>
     <button class="btn primary" id="dev-send" type="button">Send</button>
   </div>
@@ -220,6 +247,11 @@
           <span class="muted" id="ref-info" style="margin:0"></span></div>
         <label class="f">Exact words in the clip (filled in for you; fix any mistakes)
           <textarea id="ref-text" class="short" placeholder="Upload a clip and its words appear here."></textarea></label>
+      </fieldset>
+      <fieldset class="voice-set" id="set-named">
+        <legend>Voice name (other speech models)</legend>
+        <label class="f">For speech models that don't clone, picked in the face's Settings → Voice: OpenAI's, Kokoro…
+          <input id="voice-name" spellcheck="false" autocomplete="off"></label>
       </fieldset>
       <div class="voice-foot">
         <label class="f">Speed <span class="val" id="speed-v"></span><input type="range" id="speed" min="0.7" max="1.3" step="0.01"></label>

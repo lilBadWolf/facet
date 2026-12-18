@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include "esp_err.h"
 #include "cJSON.h"
+#include "esp_wifi_types.h"
 
 // ---- audio (audio.c) --------------------------------------------------------
 // Mic (ES7210) and speaker (ES8311) share one I2S clock, so both run at the TTS
@@ -35,11 +36,21 @@ void audio_listen_cancel(void);
 esp_err_t net_start(void);      // Wi-Fi STA + mDNS; blocks until connected or times out
 bool net_connected(void);
 bool net_wait(uint32_t ms);     // wait for an address (portMAX_DELAY: until there is one)
-// Try a new network; kept (NVS) only once joined, else the old one comes back. Blocks ~20 s.
+// Known networks (up to 8, NVS): the board joins the strongest in range.
+// Join a new network now; added to the known list only once joined. Blocks up to ~30 s.
 esp_err_t net_provision(const char *ssid, const char *pass);
+esp_err_t net_known_add(const char *ssid, const char *pass);   // add or update, without joining
+bool net_known_forget(const char *ssid);
+cJSON *net_wifi_json(void);     // {networks: [names], max, current?, rssi?}: no passwords
+int net_scan(wifi_ap_record_t *out, int max);   // nearby networks, strongest first
 void improv_start(void);        // Wi-Fi setup over USB from the browser flasher (improv.c)
 // Resolve "http://host.local:port/..." to "http://<ip>:port/..." via mDNS (lwIP can't).
+// https:// URLs are left alone: their certificate names the host.
 void net_resolve_url(const char *in, char *out, size_t out_len);
+// Adds a server's key from the pack to a request, as web/auth.js reads it: a plain key is
+// "Authorization: Bearer <key>", "Name: value" is that header. NULL or "" adds nothing.
+struct esp_http_client;          // esp_http_client_handle_t, without its header (it declares send())
+void http_auth(struct esp_http_client *h, const char *key);
 
 // ---- link.c: ESP-NOW to body nodes (protocol: ../common/facet_link.h) ----
 #include "facet_link.h"
@@ -52,6 +63,7 @@ int link_node_count(void);                         // nodes heard from recently
 typedef struct {
     const char *id, *name, *greeting, *system_prompt, *model;
     const char *ref_clip, *ref_text;   // cloned voice: WAV path on /storage (NULL: Qwen's default voice)
+    const char *voice;                 // voice name for speech models that don't clone ("": the pack's)
     float speed;
     bool tools;         // may use the tool server (persona "tools": false turns it off)
     cJSON *face;        // rig, palette, scanlines, rig_overrides
@@ -91,6 +103,9 @@ typedef enum { ST_IDLE, ST_LISTENING, ST_THINKING, ST_SPEAKING, ST_OFFLINE } fac
 
 esp_err_t brain_init(void);
 void brain_voice_turn(int16_t *pcm, size_t samples);   // takes ownership of pcm
+// Can the board reach its model servers ({servers: [{jobs, url, status?, ms?, error?}]}), or the
+// one given ({checked: {…}})? Blocks up to ~10 s a server, and needs a stack fit for TLS.
+cJSON *brain_check(const char *base_url, const char *api_key);
 void brain_text_turn(const char *text);
 void brain_set_persona(const persona_t *p, bool greet);
 const persona_t *brain_persona(void);

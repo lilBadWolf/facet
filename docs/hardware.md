@@ -60,8 +60,12 @@ Known I2C address: AXP2101 at `0x34`. Others aren't published; the BSP knows the
 - **Internal RAM is the scarce resource**, not PSRAM. Wi-Fi needs its buffers in the 512 KB of
   internal SRAM, so LVGL's heap, cJSON, big buffers and most task stacks live in PSRAM
   (`lv_mem_psram.c`, `heap_caps_malloc(MALLOC_CAP_SPIRAM)`). The boot log prints the free
-  internal RAM; around 26 KB is normal. If Wi-Fi logs "malloc buffer fail", something new
-  took internal RAM.
+  internal RAM; around 12–13 KB is normal now (measured Dec 17, 2026, with HTTPS on). If
+  Wi-Fi logs "malloc buffer fail", something new took internal RAM.
+- **HTTPS** (`sdkconfig.defaults`): mbedTLS allocates in PSRAM (`MBEDTLS_EXTERNAL_MEM_ALLOC`),
+  so a TLS connection (~40 KB) doesn't touch internal RAM; turning it on cost under 1 KB at
+  boot. A handshake needs a big stack, so code that makes requests runs on PSRAM-stack tasks
+  of 8 KB or more (the web server's 6 KB stack is too small: `/api/check` runs its own task).
 - **Power.** With no battery, an unpowered USB hub can't cover the radio's start-up spike;
   `pmu.c` raises the AXP2101's USB input limit to 2 A and logs why it last powered off.
 - **ESP-IDF v5.5+ is required** by the BSP. Arduino examples exist (LVGL 8.4) but we use IDF.
