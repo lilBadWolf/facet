@@ -129,10 +129,11 @@ function bigEye(c, face, cx, cy, rx, ry, pupil, side, lid) {
   ellipse(c, cx, cy, rx, ry); paint(c, null, 4);
 }
 
-function brow(c, face, cx, y, w, thick, side, color = INK, arch = 6) {
+// scowl: how far the inner end sits below the outer one at rest (a permanently cross face).
+function brow(c, face, cx, y, w, thick, side, color = INK, arch = 6, scowl = 0) {
   const P = face.p;
   const yy = y - P.browY.x * 14 + (side > 0 ? -P.browSkew.x * 10 : P.browSkew.x * 3);
-  const inner = P.browTilt.x * 11;                           // angry: inner end down
+  const inner = P.browTilt.x * 11 + scowl;                   // angry: inner end down
   c.beginPath();
   c.moveTo(cx - side * w * 0.5, yy + inner);
   c.quadraticCurveTo(cx - side * w * 0.05, yy - arch - 2, cx + side * w * 0.5, yy + 2);
@@ -151,8 +152,11 @@ function mouthGeom(face, cx, y, w, k = 1) {
   };
 }
 
+// m.curve lifts both corners (a resting grin); m.lift lifts the right one more (lopsided).
 function humanMouth(c, face, m) {
   const g = mouthGeom(face, 240 + (m.cx || 0), m.y, m.w);
+  if (m.curve) { g.ly -= m.curve; g.ry -= m.curve; g.lower += m.curve * 0.5; }
+  if (m.lift) g.ry -= m.lift;
   if (g.open > 0.06) {
     c.beginPath(); c.moveTo(g.lx, g.ly); c.quadraticCurveTo(g.cx, g.upper - g.open * 4, g.rx, g.ry);
     c.quadraticCurveTo(g.cx, g.lower, g.lx, g.ly); c.closePath();
@@ -247,6 +251,73 @@ export const CHARACTERS = {
   },
 
 
+  // Soldier: netted steel helmet, loose chinstraps, short beard, cigar, a permanent scowl.
+  mk2: {
+    label: "Soldier",
+    head: { cx: 240, top: 160, w: 100, cheekY: 292, chinY: 440, chinW: 64 },
+    base(c) {
+      const h = this.head, [skin, shade] = SKIN.tan;
+      neck(c, 240, 405, 58, skin, shade);
+      ear(c, 140, 300, -1, skin); ear(c, 340, 300, 1, skin);
+      drawHead(c, h, skin, shade);
+      // short beard over the jaw and chin, rising to sideburns under the helmet
+      const beard = (k) => {
+        k.moveTo(h.cx - h.w - 10, 245); k.quadraticCurveTo(h.cx - h.w + 10, 318, h.cx - 62, 326);
+        k.quadraticCurveTo(h.cx, 312, h.cx + 62, 326); k.quadraticCurveTo(h.cx + h.w - 10, 318, h.cx + h.w + 10, 245);
+        k.lineTo(h.cx + h.w + 20, 480); k.lineTo(h.cx - h.w - 20, 480); k.closePath();
+      };
+      clipTo(c, (k) => headPath(k, h), () => {
+        c.beginPath(); beard(c); c.fillStyle = "#3A322B"; c.fill();
+        c.fillStyle = "rgba(255,240,220,0.18)";                 // bristle flecks
+        let r = 11; const rnd = () => ((r = (r * 9301 + 49297) % 233280) / 233280);
+        for (let i = 0; i < 160; i++) c.fillRect(h.cx - h.w + rnd() * h.w * 2, 340 + rnd() * 95, 2.5, 2.5);
+      });
+      c.beginPath(); headPath(c, h); paint(c, null, 5);
+      // cheek creases and a broken nose bridge
+      for (const s of [-1, 1]) { c.beginPath(); c.moveTo(240 + s * 34, 300); c.quadraticCurveTo(240 + s * 52, 322, 240 + s * 50, 336); paint(c, null, 3); }
+      // chinstraps, hanging loose from the rim
+      c.strokeStyle = "#4A4E38"; c.lineCap = "round";
+      for (const [x0, x1, x2] of [[140, 128, 150], [340, 356, 338]]) {
+        c.beginPath(); c.moveTo(x0, 232); c.quadraticCurveTo(x1, 360, x2, 478);
+        c.lineWidth = 13; c.strokeStyle = INK; c.stroke(); c.lineWidth = 8; c.strokeStyle = "#5C6244"; c.stroke();
+      }
+      // helmet: dome, netting, rim
+      const dome = (k) => { k.moveTo(116, 236); k.bezierCurveTo(100, 40, 384, 34, 370, 232); k.quadraticCurveTo(243, 206, 116, 236); k.closePath(); };
+      c.beginPath(); dome(c); paint(c, "#66704A", 5);
+      clipTo(c, dome, () => {
+        c.fillStyle = "rgba(0,0,0,0.22)"; ellipse(c, 345, 160, 70, 110); c.fill();
+        c.fillStyle = "rgba(255,255,255,0.12)"; ellipse(c, 185, 95, 55, 30, -0.4); c.fill();
+        c.strokeStyle = "#C8CCA8"; c.lineWidth = 2.5;
+        for (let i = -6; i < 8; i++) {                           // a slack, curved net
+          c.beginPath(); c.moveTo(70 + i * 40, 40); c.quadraticCurveTo(150 + i * 40, 120, 190 + i * 40, 250); c.stroke();
+          c.beginPath(); c.moveTo(410 - i * 40, 40); c.quadraticCurveTo(330 - i * 40, 130, 300 - i * 40, 250); c.stroke();
+        }
+      });
+      const rim = (k) => { k.moveTo(100, 232); k.quadraticCurveTo(243, 196, 388, 226); k.quadraticCurveTo(392, 246, 380, 252);
+        k.quadraticCurveTo(243, 222, 108, 256); k.quadraticCurveTo(94, 248, 100, 232); k.closePath(); };
+      c.beginPath(); rim(c); paint(c, "#545D3B", 5);
+    },
+    features(c, face) {
+      for (const side of [-1, 1]) {
+        humanEye(c, face, { x: 42, y: 278, w: 40, h: 15, iris: "#3A3026" }, side);
+        brow(c, face, 240 + side * 44, 256, 58, 13, side, INK, 2, 9);
+      }
+      c.beginPath(); c.moveTo(244, 286); c.quadraticCurveTo(236, 304, 230, 318);          // nose
+      c.quadraticCurveTo(246, 332, 262, 320); paint(c, null, 4);
+      const g0 = mouthGeom(face, 240, 364, 72);
+      const lo = g0.open > 0.06 ? g0.lower : (g0.upper + g0.lower) / 2 + 2;
+      c.beginPath(); c.moveTo(g0.lx + 4, g0.ly + 2); c.quadraticCurveTo(240, lo + 30, g0.rx - 4, g0.ry + 2);   // lower lip
+      c.quadraticCurveTo(240, lo + 4, g0.lx + 4, g0.ly + 2); paint(c, "#9A6A52", 3);
+      const g = humanMouth(c, face, { y: 364, w: 72, curve: -5 });
+      const mu = g.upper - g.open * 4;
+      c.beginPath(); c.moveTo(g.lx - 16, g.ly + 4);                                        // mustache
+      c.quadraticCurveTo(g.lx + 4, mu - 26, 240, mu - 24); c.quadraticCurveTo(g.rx - 4, mu - 26, g.rx + 16, g.ry + 4);
+      c.quadraticCurveTo(g.rx - 2, mu - 6, 240, mu - 9); c.quadraticCurveTo(g.lx + 2, mu - 6, g.lx - 16, g.ly + 4);
+      paint(c, "#54473C", 3.5);
+      smoke(c, face, g.lx + 6, g.ly + 3, "cigar", -1);
+    },
+  },
+
   // Cowboy: big white hat, red bandana, cigarette.
   victor: {
     label: "Cowboy",
@@ -282,6 +353,7 @@ export const CHARACTERS = {
       smoke(c, face, g.rx - 4, g.ry + 1, "cigarette", 1);
     },
   },
+
 
   // Brunette showgirl: big curls, flower, purple shadow, red lips.
   jane: {
