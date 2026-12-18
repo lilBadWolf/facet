@@ -285,8 +285,13 @@ async function followMoved() {
 }
 
 // ---- power on (user gesture unlocks audio) -----------------------------------------
-let powered = false;
+let powered = false, waking = false;
 $("power").onclick = async () => {
+  if (waking) return;
+  waking = true;
+  try { await powerOn(); } finally { waking = false; }
+};
+async function powerOn() {
   $("power").hidden = true;
   await audio.start();
   await checkServers();
@@ -312,7 +317,7 @@ $("power").onclick = async () => {
   brain.tools();   // connect to the MCP server now so the first question doesn't wait for it
   brain.greet(brain.persona.id);
   sayReminders();          // any that arrived just before it went to sleep
-};
+}
 
 // ---- sleep (power off): back to the Power-on screen, quiet and off the mic ------------------
 // Reminders aren't fetched while asleep: they wait on the tool server for the next wake
@@ -332,9 +337,14 @@ function sleep(bedtime = false) {
   face.setState("asleep");
   $("sleep").hidden = true;
   showReplay();
-  $("power").hidden = false;
-  status("Asleep. Tap Power on to wake.");
+  // No Power on screen over it: the sleeping face shows (breathing, z's). A tap on the face, the
+  // Talk button or Space wakes it, as a tap does on the board. (Power on is only for the first
+  // start, which needs a click before the browser lets it make a sound.)
+  status("Asleep. Tap the face, Talk or Space to wake.");
 }
+// Asleep (not the first start): wake and greet, as Power on does.
+const asleep = () => !powered && face.state === "asleep";
+function wake() { if (asleep()) $("power").click(); }
 $("sleep").onclick = (e) => { e.currentTarget.blur(); sleep(); };
 // Morning: asleep since bedtime and quiet hours are over: wake (and greet), as Power on does.
 // The audio was unlocked by the first Power on, so no tap is needed.
@@ -347,6 +357,7 @@ setInterval(() => {
 // ---- push-to-talk -------------------------------------------------------------
 let talking = false;
 async function talkStart() {
+  if (asleep()) { wake(); return; }     // this press only wakes it; talking comes after the greeting
   if (!powered || talking) return;
   talking = true;
   $("talk").classList.add("on");
