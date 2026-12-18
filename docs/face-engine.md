@@ -58,6 +58,7 @@ That's enough to read as speech. Viseme-accurate sync would need phoneme timings
 | `cowpoke` | (spare) | round eyes with pupils, hat silhouette, wide grin |
 | `starlet` | (spare) | almond eyes with lashes, cupid's-bow lips, optional beauty mark |
 | `grinner` | (spare) | dot eyes, huge toothy smile, no brows |
+| `toon` | your own personas | a full-color cartoon in ink outlines; `face.character` picks one (see below) |
 | `image` | your own personas | any picture (held in the persona), animated as a cutout puppet |
 
 All artwork is original and drawn procedurally. Rigs mark references (eyes, brows, mouth)
@@ -67,9 +68,15 @@ lower-lid (cheek) raise, so every rig gets squints, happy eyes and angry lids fo
 Per-persona options on every rig: `rest` (resting mood) and `crt` (monochrome phosphor tint
 applied at composite time).
 
-**Face art belongs to the persona, not the app.** The app ships only the generic drawn
-styles above; a character's own look (a cartoon, a portrait, a photo) is a picture inside
-its persona (`face.image`, with `face.anchors` marking the eyes and mouth), so it travels in
+### `toon` (cartoon)
+Each character in `web/toon.js` is a static base (head, hair, hat, clothes), drawn once and
+cached, plus eyes, brows and a lip-synced mouth drawn every frame from the springs.
+Characters: `yesman` (smiley screen), `victor` (cowboy with a cigarette), `jane` (brunette
+starlet), `marilyn` (blonde starlet). A persona naming a character that isn't drawn falls
+back to the `facet` face. The board can't draw cartoons; there it shows the `facet` face.
+
+**Any other face art belongs to the persona, not the app.** Past the drawn styles above,
+a character's own look (a portrait, a photo) is a picture inside its persona (`face.image`, with `face.anchors` marking the eyes and mouth), so it travels in
 persona packs.
 
 ### `image` (puppet)

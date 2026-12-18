@@ -3,6 +3,7 @@
 import "./keys.js";   // first: moves saved data from older key names
 import { Face, EXPRESSIONS, RIGS } from "./face.js";
 import { screenLook } from "./puppet.js";
+import { CHARACTERS } from "./toon.js";
 import { Brain } from "./brain.js";
 import { AudioIO } from "./audio.js";
 import { loadPack, upsertCustom, deleteCustom, slugify, download, loadSettings } from "./store.js";
@@ -94,7 +95,9 @@ function edit(p, keepDirty = false) {
   $("speed").value = p.speed ?? 1;
   $("ref-text").value = p.qwen?.ref_text || "";
   $("ref-file").value = "";
-  $("rig").value = f.rig in RIGS ? f.rig : "facet";   // an old built-in cartoon: Facet's face
+  // A cartoon whose character isn't drawn any more opens as Facet's face.
+  $("rig").value = f.rig in RIGS && !(f.rig === "toon" && !(f.character in CHARACTERS)) ? f.rig : "facet";
+  $("character").value = f.character in CHARACTERS ? f.character : "yesman";
   $("rest").value = f.rest || "neutral";
   $("crt").checked = !!f.crt;
   for (const k of ["primary", "accent", "glow", "bg"]) $("c-" + k).value = pal[k] || BLANK.face.palette[k];
@@ -135,7 +138,8 @@ function sync(animate = false) {
   const f = draft.face;
   f.rig = $("rig").value;
   f.rest = $("rest").value;
-  delete f.character;                               // the old built-in cartoons
+  if (f.rig === "toon") f.character = $("character").value; else delete f.character;
+  $("toon-tools").hidden = f.rig !== "toon";
   f.crt = $("crt").checked;
   for (const k of ["primary", "accent", "glow", "bg"]) f.palette[k] = $("c-" + k).value;
   f.scanlines = Number($("scan").value);
@@ -152,8 +156,9 @@ function sync(animate = false) {
 for (const id of ["name", "aliases", "greeting", "idle-lines", "prompt", "speed", "scan", "beauty", "screen-look", "bright", "eyeW", "mouthW",
   "c-primary", "c-accent", "c-glow", "c-bg"]) $(id).addEventListener("input", () => sync(false));
 $("rig").addEventListener("change", () => sync(true));
+$("character").replaceChildren(...Object.entries(CHARACTERS).map(([id, ch]) => new Option(ch.label, id)));
 $("rest").replaceChildren(...Object.keys(EXPRESSIONS).map((n) => new Option(n, n)));
-for (const id of ["rest", "crt", "available", "ref-text"]) $(id).addEventListener("input", () => sync(false));
+for (const id of ["character", "rest", "crt", "available", "ref-text"]) $(id).addEventListener("input", () => sync(false));
 
 // ---- the cloned voice ----------------------------------------------------------
 function syncVoice() {

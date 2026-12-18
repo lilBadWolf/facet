@@ -116,7 +116,7 @@
   .voice-foot label.f { flex: 1; margin: 0; }
 
   /* face */
-  #image-tools[hidden] { display: none; }
+  #image-tools[hidden], #toon-tools[hidden] { display: none; }
   .anchors { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0 0; }
   .anchors button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
 
@@ -236,9 +236,13 @@
           <option value="cowpoke">Cowpoke: round eyes, hat, big grin</option>
           <option value="starlet">Starlet: lashes and lips</option>
           <option value="grinner">Grinner: dot eyes, toothy smile</option>
+          <option value="toon">Cartoon character</option>
           <option value="image">My picture: animate an uploaded image</option>
         </select></label>
-      <label class="f">Resting mood <select id="rest"></select></label>
+      <div class="row2">
+        <label class="f" id="toon-tools">Character <select id="character"></select></label>
+        <label class="f">Resting mood <select id="rest"></select></label>
+      </div>
       <div id="image-tools" hidden>
         <h3>Picture</h3>
         <label class="f">Image <input type="file" id="image" accept="image/*"></label>

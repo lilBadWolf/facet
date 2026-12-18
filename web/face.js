@@ -7,6 +7,7 @@
 // mirrors these parameters and rigs one-for-one. See docs/face-engine.md.
 
 import { drawPuppet } from "./puppet.js";
+import { CHARACTERS, drawToon } from "./toon.js";
 
 const TAU = Math.PI * 2;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -66,6 +67,8 @@ export const RIGS = {
                mouthY: 345, mouthW: 110, lips: true, lashes: true },
   // Any uploaded picture, animated as a cut-out puppet. Geometry lives in puppet.js.
   image:     { kind: "image", bloom: 0.15 },
+  // Full-color cartoon characters (face.character picks one). Geometry lives in toon.js.
+  toon:      { kind: "toon", bloom: 0.1 },
   grinner:   { eyeX: 85, eyeY: 200, eyeW: 64, eyeH: 64, eyeShape: 2, pupil: false, browW: 0, browThick: 0, browGap: 0,
                mouthY: 330, mouthW: 230, lips: false, teeth: true },
 };
@@ -124,7 +127,9 @@ export class Face {
   setPersona(persona, animate = true, dir = 1) {
     const face = persona.face || {};
     const next = {
-      rig: { ...(RIGS[face.rig] || RIGS.facet), ...(face.rig_overrides || {}) },
+      // A cartoon whose character isn't drawn any more falls back to Facet's face.
+      rig: { ...((face.rig === "toon" && !(face.character in CHARACTERS) ? null : RIGS[face.rig]) || RIGS.facet),
+             ...(face.rig_overrides || {}) },
       palette: { ...DEFAULT_PALETTE, ...(face.palette || {}) },
       scanlines: face.scanlines ?? 0.3,
       name: persona.name || "",
@@ -250,6 +255,14 @@ export class Face {
     lctx.translate(-240, -240);
     lctx.fillStyle = pal.primary; lctx.strokeStyle = pal.primary;
     lctx.lineCap = "round"; lctx.lineJoin = "round";
+
+    if (rig.kind === "toon") {
+      drawToon(lctx, this, look.face.character);
+      lctx.restore();
+      this.drawStateFx(lctx, pal);
+      this.composite(look, pal, P);
+      return;
+    }
 
     if (rig.kind === "image") {
       drawPuppet(lctx, this, look.face, pal);
