@@ -73,7 +73,8 @@ Each character in `web/toon.js` is a static base (head, hair, hat, clothes), dra
 cached, plus eyes, brows and a lip-synced mouth drawn every frame from the springs.
 Characters: `yesman` (smiley screen), `victor` (cowboy with a cigarette), `jane` (brunette
 starlet), `marilyn` (blonde starlet). A persona naming a character that isn't drawn falls
-back to the `facet` face. The board can't draw cartoons; there it shows the `facet` face.
+back to the `facet` face. Like every style, cartoons reach the board as sprites the app
+draws when it sends the persona (`web/render.js`), so they look the same there.
 
 **Any other face art belongs to the persona, not the app.** Past the drawn styles above,
 a character's own look (a portrait, a photo) is a picture inside its persona (`face.image`, with `face.anchors` marking the eyes and mouth), so it travels in
