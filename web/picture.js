@@ -7,8 +7,8 @@ export const SHOW_TOOL = {
   function: {
     name: "show_picture",
     description: "Show a picture on your screen for a few seconds, for the people in the room to see. " +
-      "Use it when asking who someone is (show their face first: what=\"unknown\"), when someone asks " +
-      "to see what you saw, someone's face, or what something looks like (\"what does Dora the Explorer " +
+      "Use it when asking who someone you don't know is (show their face first: what=\"unknown\"; never " +
+      "show the face of someone you know), when someone asks what something looks like (\"what does Dora the Explorer " +
       "look like?\", the Eiffel Tower, a platypus), or on your own when a picture would help: talking about " +
       "ducks, show a duck (what=\"find\"). For fun or a reaction, an animated GIF (what=\"gif\": a happy " +
       "dance, a thumbs up, a dancing cat). Now and then, not every turn. Say what you're showing.",
@@ -17,13 +17,11 @@ export const SHOW_TOOL = {
       properties: {
         what: {
           type: "string",
-          enum: ["find", "gif", "last", "unknown", "person", "web"],
-          description: "find: a picture of anything that isn't someone you know: a thing, animal, place, landmark, food, famous person or character (give query); gif: an animated GIF (give query); last: the last picture you looked at or got from a tool; unknown: the face(s) " +
-            "you didn't recognize in your last look; person: the face of someone you know (give name); " +
-            "web: a picture at a web address (give url)",
+          enum: ["find", "gif", "last", "unknown", "web"],
+          description: "find: a picture of anything that isn't someone you know: a thing, animal, place, landmark, food, famous person or character (give query); gif: an animated GIF (give query); last: the picture you showed last, again; unknown: the face(s) " +
+            "you didn't recognize in your last look, only while asking who they are; web: a picture at a web address (give url)",
         },
         query: { type: "string", description: "For find or gif: what to show, in a few words (\"mallard duck\", \"Eiffel Tower\", \"happy dance\")" },
-        name: { type: "string", description: "For person: their name" },
         url: { type: "string", description: "For web: the picture's https address" },
       },
       required: ["what"],

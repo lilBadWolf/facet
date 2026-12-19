@@ -31,7 +31,7 @@ export class Brain extends EventTarget {
     this.eyeNames = [];                // the cameras by name, when there's a choice (Settings)
     this.identify = null;              // (picture data URL) => "Faces: Sam." from the tool server, set by app.js
     this.show = null;                  // ({what, name, url, caption}) => Promise<text>: a picture on the screen (app.js)
-    this.lastPicture = null;           // the last picture a look or a tool brought in (show_picture "last")
+    this.lastPicture = null;           // the last picture a look or a tool brought in
     this.others = [];                  // the other Facets on now ("Ada, in the Kitchen"), from the tool server
     this.speechCache = new SpeechCache();
   }

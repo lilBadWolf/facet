@@ -843,6 +843,7 @@ addEventListener("storage", (e) => {
 // gets their small mark in the corner, as their terms ask.
 let lastLook = null;                  // {url, faces, at}: the last picture sent to the face catalog
 let pictureTimer, pictureUrl = null;
+let lastShown = null;                 // {url, via}: the last picture the persona showed (what: "last"); never a face
 const PICTURE_MS = 12000;
 function showPicture(src, ms = PICTURE_MS, via = "") {
   const fig = $("picture"), img = fig.querySelector("img"), mark = fig.querySelector(".via");
@@ -869,9 +870,14 @@ function hidePicture() {
 }
 $("picture").onclick = (e) => { e.stopPropagation(); hidePicture(); };
 // The unknown faces of the last look (within a few minutes), cut out and side by side; null if none.
+// Someone it doesn't know, for sure: no name, a clear face, and not nearly anyone it knows. A face
+// just under the match line (SFace cosine 0.363) is mostly someone known at a bad angle or in
+// poor light; it counts neither as them nor as a stranger, and its picture is never shown.
+const STRANGER_BELOW = 0.25, STRANGER_MIN_PX = 60;
+const stranger = (f) => !f.name && !(f.score >= STRANGER_BELOW) && !(f.px < STRANGER_MIN_PX);
 async function unknownFaces(maxAge = 3 * 60000) {
   if (!lastLook || Date.now() - lastLook.at > maxAge) return null;
-  const strangers = lastLook.faces.filter((f) => !f.name && Array.isArray(f.box));
+  const strangers = lastLook.faces.filter((f) => stranger(f) && Array.isArray(f.box));
   if (!strangers.length) return null;
   const img = new Image();
   img.src = lastLook.url;
@@ -884,18 +890,6 @@ async function unknownFaces(maxAge = 3 * 60000) {
   });
   return { url: c.toDataURL("image/jpeg", 0.85), count: strangers.length };
 }
-// A known person's face, from the tool server's catalog.
-async function personFace(name) {
-  const base = toolOrigin();
-  if (!base) return null;
-  const r = await fetch(`${base}/faces`, { headers: toolHeaders(), signal: AbortSignal.timeout(5000) });
-  if (!r.ok) return null;
-  const want = (name || "").trim().toLowerCase();
-  const p = ((await r.json()).people || []).find((x) => x.name && x.name.toLowerCase() === want);
-  if (!p) return null;
-  const pic = await fetch(`${base}/faces/${p.id}.jpg`, { headers: toolHeaders(), signal: AbortSignal.timeout(5000) });
-  return pic.ok ? { url: URL.createObjectURL(await pic.blob()), name: p.name } : null;
-}
 brain.show = async ({ what, query, name, url, caption: text = "" } = {}) => {
   if (!powered) return "Your screen is off.";
   if (what === "gif") {
@@ -906,11 +900,13 @@ brain.show = async ({ what, query, name, url, caption: text = "" } = {}) => {
       { headers: toolHeaders(), signal: AbortSignal.timeout(10000) }).catch(() => null);
     const g = r?.ok ? await r.json() : null;
     if (!g?.url) return `Couldn't find a GIF of ${query || "that"}.`;
+    lastShown = { url: g.url, via: g.via || "GIPHY" };
     return await showPicture(g.url, PICTURE_MS, g.via || "GIPHY") ? `Showing a GIF: ${g.title}.` : "Couldn't show it.";
   }
   if (what === "find") {
     const f = await findPicture(query || text).catch(() => null);
     if (!f) return `Couldn't find a picture of ${query || "that"}.`;
+    lastShown = { url: f.url, via: "" };
     return await showPicture(f.url) ? `Showing a picture: ${f.title}.` : "Couldn't show it.";
   }
   if (what === "unknown") {
@@ -918,17 +914,13 @@ brain.show = async ({ what, query, name, url, caption: text = "" } = {}) => {
     if (!u) return "There's no face you don't know in your last look. Look first.";
     return await showPicture(u.url) ? `Showing ${u.count === 1 ? "their face" : `those ${u.count} faces`}.` : "Couldn't show it.";
   }
-  if (what === "person") {
-    const f = await personFace(name).catch(() => null);
-    if (!f) return `You don't have a picture of ${name || "them"}.`;
-    return await showPicture(f.url) ? `Showing ${f.name}'s face.` : "Couldn't show it.";
-  }
   if (what === "web") {
     if (!webPictureOk(url)) return "That's not a web address of a picture (it needs https).";
+    lastShown = { url, via: "" };
     return await showPicture(url) ? "Showing it." : "That address didn't give a picture.";
   }
-  if (!brain.lastPicture) return "You haven't looked at anything yet.";
-  return await showPicture(brain.lastPicture) ? "Showing it." : "Couldn't show it.";
+  if (!lastShown) return "You haven't shown a picture yet.";
+  return await showPicture(lastShown.url, PICTURE_MS, lastShown.via) ? "Showing it again." : "Couldn't show it.";
 };
 
 // ---- who comes and goes (presence.js) ---------------------------------------------------------
@@ -1007,7 +999,7 @@ async function identifyPicture(url) {
   const j = await r.json();
   const faces = j.faces || [];
   lastLook = { url, faces, at: Date.now() };
-  return { text: j.text || "", names: faces.filter((f) => f.name).map((f) => f.name), strangers: faces.filter((f) => !f.name).length };
+  return { text: j.text || "", names: faces.filter((f) => f.name).map((f) => f.name), strangers: faces.filter(stranger).length };
 }
 async function presenceGreet(e) {
   if (!e || e.type !== "arrive") return;
