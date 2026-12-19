@@ -1,12 +1,31 @@
-# Facet 0.1.4
+# Facet 0.1.5
 
-- **Updates over Wi-Fi**: when the app carries newer firmware, *Send to device* has an **Update over Wi-Fi** button. The board shows *UPDATING*, restarts into the new firmware and keeps everything. If the new one doesn't come up properly, it goes back to the old one.
-- **Device PIN**: set one in *Send to device* so nobody else on your network can change the board. Studio remembers it for each board. Forgot it? Hold BOOT and the side button together for 5 seconds.
-- **Fade between personas**: *Persona change* can be *Swipe* or *Fade*. Fade dims to dark and brings the new persona up, at the pace of the sleep breathing; power up and waking fade up too. It's in the app's Settings for the face on the computer, and in *Send to device* for the board.
-- **BOOT listens hands-free**: hold BOOT a moment and let go; the persona listens until you go quiet, however long you talk (up to about half a minute). Press BOOT again to cancel. Tapping it still goes to the next persona.
-- **Sleeping in the app**: asleep, the app shows the sleeping persona instead of the Power on screen. Tap the face, *Talk* or Space to wake it.
-- **Breathing light**: asleep, the board's screen dims further and its light rises and falls with each breath.
-- **Morning wake**: put to sleep by quiet hours, the persona wakes and greets you when they end.
-- **Faster bedtime**: in quiet hours the wait before it dozes off is halved.
+**Faster answers**
+- **Ready-made lines**: greetings, idle lines and lookup lines are recorded while the face is idle and play at once. Studio's *Ready-made lines* panel lets you hear each one and record it again. With a microSD card in the board, *Send to device* copies them over (*Send ready-made lines*).
+- Speech is asked for one sentence at a time, so the first sentence starts about 1.5 s sooner.
 
-**Flash the board by USB once** from the app's flasher to get this firmware there; after that it updates over Wi-Fi. From this version the flasher keeps the board's Wi-Fi, name and settings when *erase* is left unticked. (The notes for 0.1.2 and 0.1.3 said that too, but their flasher wrote one image over the settings, so a board flashed with them had to be set up again.)
+**Memory**
+- Before each reply, the persona is told the facts closest in meaning to what you just said. After the reply, new facts about you are saved on their own, and repeats are skipped. The board does this too.
+- Long chats keep their thread: when the conversation starts over, a short summary of it carries on.
+
+**Seeing**
+- **Look**: with a vision chat model, personas can look through this computer's webcam when you ask "what am I holding?". The house's cameras live on the tool server, so every Facet can use them, and the board passes their pictures to the model too.
+- **Always On**: the webcam notices people coming in, even while the face sleeps. It wakes and greets them by name, and goes back to sleep when the room has been empty for a while.
+- **Rooms**: give each Facet a room (Settings → Identity). Only the Facets in the room where someone arrives respond, and just one of them greets. Home Assistant motion sensors can mark a room as occupied too.
+- **Share Camera**: other Facets can look through this computer's camera.
+
+**People**
+- **People page** (Settings → Admin): the faces and voices the Facets know. Name them, check their pictures, and fix a wrong one. Add someone with *Take picture*, *Upload* or *Record voice*: it says "That's Sam" when it already knows them, and asks for a name when it doesn't.
+- **Who's speaking**: the Facets recognize voices. The persona knows who is talking to it, and what it learns is remembered about that person.
+- **Memories about each person**, listed and edited on the People page.
+
+**The house**
+- **Facets talk to each other**: "tell Ada dinner's ready" has the Facet in the kitchen say it. Messages wait for a sleeping Facet, and urgent ones wake it. Home Assistant can make them announce things (the doorbell, the washer). Reminders can be set for a room.
+- **Integrations page** (Settings → Admin): this computer's camera, the house's cameras, and Home Assistant's cameras and motion sensors.
+
+**Smaller things**
+- Settings now starts with *Admin* (Persona Studio, Integrations, People) and *Identity* (the Facet's name, room and home). The persona knows where it is.
+- Personas no longer read stage directions aloud ("HAPPY, UPBEAT: …").
+- Eyes-follow is gone: the camera isn't where the face is on screen, so the eyes looked off.
+
+Cameras, rooms, people, voices and memory need an MCP tool server that offers them; see [Tools](docs/tools.md) and [What we run locally](docs/stack.md). Without one, everything else works as before. The board updates over Wi-Fi from *Send to device*.
