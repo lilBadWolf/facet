@@ -673,17 +673,6 @@ $("s-mcp").onchange = $("s-mcp-key").onchange = () => {
   persist();
   if (powered) brain.tools();   // reconnect now, not at the next question
 };
-$("s-facet-name").value = settings.facetName || "";
-$("s-facet-name").placeholder = defaultFacetName;
-$("s-facet-room").value = settings.facetRoom || "";
-$("s-home").value = settings.home || "";
-$("s-home").onchange = () => { settings.home = $("s-home").value.replace(/["\n]/g, "").trim(); persist(); };
-$("s-facet-name").onchange = $("s-facet-room").onchange = () => {
-  settings.facetName = $("s-facet-name").value.replace(/["\n]/g, "").trim();
-  settings.facetRoom = $("s-facet-room").value.replace(/["\n]/g, "").trim();
-  persist();
-  checkedInAs = "";              // check in again under the new name or room
-};
 if (shared) {
   $("people-link").hidden = $("integrations-link").hidden = true;   // they change the tool server
   $("s-mcp").disabled = true;
@@ -829,8 +818,15 @@ addEventListener("message", (e) => {
 addEventListener("storage", (e) => {
   if (LOCAL[e.key]) { LOCAL[e.key](); return; }   // Sound & display, changed on the Devices page
   // The admin key, saved on the Integrations page: kept, so saving these settings doesn't drop it.
+  // This computer's name, room and home, set on the Devices page: check in again under them.
   if (e.key === "facet.settings") {
-    try { settings.adminKey = JSON.parse(e.newValue || "{}").adminKey || ""; } catch { /* left as it was */ }
+    try {
+      const saved = JSON.parse(e.newValue || "{}");
+      settings.adminKey = saved.adminKey || "";
+      const was = `${settings.facetName}|${settings.facetRoom}`;
+      for (const k of ["facetName", "facetRoom", "home"]) { settings[k] = saved[k] || ""; if (own) own[k] = settings[k]; }
+      if (`${settings.facetName}|${settings.facetRoom}` !== was) checkedInAs = "";
+    } catch { /* left as it was */ }
     return;
   }
   if (e.key !== "facet.camera") return;

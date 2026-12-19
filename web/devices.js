@@ -6,7 +6,7 @@
 //   networks and microSD card; and Send personas, with the ones to send ticked (kept per board).
 import "./keys.js";   // first: moves saved data from older key names
 import { hostOf, deviceSettings } from "./servers.js";
-import { loadPack, loadSettings } from "./store.js";
+import { loadPack, loadSettings, saveSettings } from "./store.js";
 import { sharedServers } from "./share.js";
 import { Brain } from "./brain.js";
 import { idleConfig } from "./idle.js";
@@ -29,7 +29,7 @@ const brain = new Brain(pack, settings);                    // its servers and r
 const canFind = !!window.__TAURI__?.core?.invoke && !shared;
 let local = false;                                          // This computer picked, not a board
 const picker = devicePicker({ addr: $("dev-addr"), list: $("dev-found"), scan: $("dev-scan"), say,
-  onPick: () => { local = false; $("this-pc").classList.remove("on"); $("sec-local").hidden = true; refresh(); }, canFind });
+  onPick: () => { local = false; $("this-pc").classList.remove("on"); $("sec-local").hidden = $("sec-local-id").hidden = true; refresh(); }, canFind });
 
 // Ask the picked Facet everything and show its settings; a Facet that doesn't answer shows none.
 async function refresh() {
@@ -295,11 +295,30 @@ function pickLocal() {
   $("this-pc").classList.add("on");
   for (const id of SECTIONS) $(id).hidden = true;
   showLocal();
-  $("sec-local").hidden = false;
+  $("sec-local").hidden = $("sec-local-id").hidden = false;
 }
 $("this-pc").onclick = pickLocal;
 const idleMine = () => JSON.parse(localStorage.getItem("facet.idle") || "{}");
+// Its name, room and home: in the saved settings (read fresh: a shared page's relays aren't this
+// computer's), which the face page takes at once.
+const defaultName = window.__TAURI__?.core?.invoke ? "Desktop" : shared ? "Shared screen" : "Browser";
+function showIdentity() {
+  const s = loadSettings(pack);
+  $("l-name").value = s.facetName || ""; $("l-name").placeholder = defaultName;
+  $("l-room").value = s.facetRoom || ""; $("l-home").value = s.home || "";
+  $("this-pc-name").textContent = s.facetName ? `${s.facetName} (this computer)` : "This computer";
+}
+const clean = (id) => $(id).value.replace(/["\n]/g, "").trim();
+for (const id of ["l-name", "l-room", "l-home"]) $(id).onchange = () => {
+  const s = loadSettings(pack);
+  Object.assign(s, { facetName: clean("l-name"), facetRoom: clean("l-room"), home: clean("l-home") });
+  saveSettings(s, pack);
+  showIdentity();
+  say(`Saved. ${s.facetName || defaultName} is ${s.facetRoom ? `in the ${s.facetRoom}` : "in no room"}.`);
+};
+showIdentity();
 function showLocal() {
+  showIdentity();
   const vol = Number(localStorage.getItem("facet.volume") ?? 1);
   $("l-volume").value = Math.round(vol * 100);
   $("l-volume-out").textContent = `${Math.round(vol * 100)}%`;

@@ -83,8 +83,8 @@
 <main>
   <section class="card wide" aria-labelledby="pick-title">
     <h2 id="pick-title">Your Facets</h2>
-    <div class="dev-item" id="this-pc-row"><button class="btn" id="this-pc" type="button">This computer
-      <small>this app's own face, sound and display</small></button></div>
+    <div class="dev-item" id="this-pc-row"><button class="btn" id="this-pc" type="button"><span id="this-pc-name">This computer</span>
+      <small>this app, on this computer</small></button></div>
     <div id="dev-found"></div>
     <div class="dev-row">
       <label class="f">Address on your Wi-Fi (type one to add a Facet)
@@ -93,6 +93,16 @@
     </div>
     <p class="hint">Pick one to change its settings or send it personas. Have a Waveshare ESP32-S3-Touch-AMOLED-2.16?
       <a href="flash.html">Flash it from the browser</a>.</p>
+  </section>
+
+  <section class="card" id="sec-local-id" hidden aria-labelledby="local-id-title">
+    <h2 id="local-id-title">Name, room and home</h2>
+    <label class="f" title="How the other Facets in the house know this one (for messages and reminders)">This Facet's name
+      <input id="l-name" maxlength="40" spellcheck="false" autocomplete="off"></label>
+    <label class="f" title="Where it is: personas pass messages and reminders to the Facet in a room">Room
+      <input id="l-room" maxlength="40" placeholder="e.g. Office" spellcheck="false" autocomplete="off"></label>
+    <label class="f" title="The town or area the house is in: for the weather and places nearby, without asking">Home
+      <input id="l-home" maxlength="60" placeholder="e.g. Springfield" spellcheck="false" autocomplete="off"></label>
   </section>
 
   <section class="card" id="sec-local" hidden aria-labelledby="local-title">
