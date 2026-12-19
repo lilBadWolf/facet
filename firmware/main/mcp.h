@@ -14,4 +14,6 @@ char *mcp_call(const char *name, const char *args_json);   // the result text (m
 char *mcp_call_seen(const char *name, const char *args_json, cJSON *pictures);
 char *mcp_memory(const char *persona_id, const char *query, const char *about, cJSON *facts);   // the people here's facts, then those closest to query, or NULL
 bool mcp_can_remember(void);                // the tool server has memory_remember
+uint16_t *mcp_picture(const char *find, const char *url, const char *data, int max_w, int max_h,
+                      int *w, int *h, char *title, size_t tl);   // RGB565 for the screen (/picture), or NULL
 char *mcp_voice(const int16_t *pcm, size_t samples, int rate, const char *present);   // who said it, by voice (malloc'd), or NULL; any task

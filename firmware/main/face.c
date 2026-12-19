@@ -89,6 +89,19 @@ static const expr_t *s_expr = &EXPRS[0];
 static const char *volatile s_expr_pending;
 static char s_caption_pending[160];
 static volatile bool s_caption_dirty;
+
+// A picture over the face (face_show_picture): RGB565 pixels from the tool server's /picture,
+// handed over from the brain task and put up by the LVGL timer; a tap or its time closes it.
+static lv_obj_t *s_pic, *s_pic_img, *s_pic_label;
+static lv_image_dsc_t s_pic_dsc;
+static uint16_t *s_pic_px;                        // shown (owned here)
+static portMUX_TYPE s_pic_mux = portMUX_INITIALIZER_UNLOCKED;
+static uint16_t *s_pic_new;                       // waiting to be shown
+static int s_pic_w, s_pic_h, s_pic_ms;
+static char s_pic_title[96];
+static volatile bool s_pic_hide;
+static int64_t s_pic_until;                       // when it closes by itself (us)
+static void picture_update(void);
 static float s_t, s_expr_until, s_next_blink = 1.5f, s_blink = -1, s_next_saccade = 1, s_wink_until;
 static float breath(void) { return sinf(s_t * 6.2832f / BREATH_S); }   // -1 out .. 1 in
 static float drift_x(void) { return s_asleep ? 26.f * sinf(s_t * .031f) : 0; }
@@ -615,6 +628,7 @@ static void tick(lv_timer_t *t)
         if (!strcmp(e, "surprised")) P[SCALE].v += .6f;
     }
     if (s_caption_dirty) { s_caption_dirty = false; lv_label_set_text(s_caption, s_caption_pending); }
+    picture_update();
 
     // Asleep shows the sleeping face, not a banner; NO SIGNAL waits until it wakes.
     const char *banner = !awake ? NULL
@@ -624,6 +638,49 @@ static void tick(lv_timer_t *t)
     for (int i = 0; i < NP; i++) spring_step(&P[i], dt);
     if (!covered) render();
 }
+
+// Puts up a picture that came in, or takes it down (tapped, its time up, or asleep). LVGL timer.
+static void picture_update(void)
+{
+    taskENTER_CRITICAL(&s_pic_mux);
+    uint16_t *px = s_pic_new;
+    int w = s_pic_w, h = s_pic_h, ms = s_pic_ms;
+    char title[sizeof(s_pic_title)];
+    strlcpy(title, s_pic_title, sizeof(title));
+    s_pic_new = NULL;
+    taskEXIT_CRITICAL(&s_pic_mux);
+    if (px) {
+        lv_image_cache_drop(&s_pic_dsc);
+        memset(&s_pic_dsc, 0, sizeof(s_pic_dsc));
+        s_pic_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
+        s_pic_dsc.header.cf = LV_COLOR_FORMAT_RGB565;
+        s_pic_dsc.header.w = w;
+        s_pic_dsc.header.h = h;
+        s_pic_dsc.header.stride = w * 2;
+        s_pic_dsc.data = (const uint8_t *)px;
+        s_pic_dsc.data_size = (uint32_t)w * h * 2;
+        lv_image_set_src(s_pic_img, &s_pic_dsc);
+        free(s_pic_px);                           // the one before, no longer drawn
+        s_pic_px = px;
+        lv_label_set_text(s_pic_label, title);
+        lv_obj_set_hidden(s_pic_label, !title[0]);
+        lv_obj_set_hidden(s_pic, false);
+        lv_obj_move_foreground(s_pic);
+        s_pic_until = esp_timer_get_time() + (int64_t)ms * 1000;
+        s_pic_hide = false;
+    }
+    bool up = !lv_obj_has_flag(s_pic, LV_OBJ_FLAG_HIDDEN);
+    if (up && (s_pic_hide || s_asleep || esp_timer_get_time() > s_pic_until)) {
+        lv_obj_set_hidden(s_pic, true);
+        lv_image_set_src(s_pic_img, NULL);
+        lv_image_cache_drop(&s_pic_dsc);
+        free(s_pic_px);
+        s_pic_px = NULL;
+    }
+    s_pic_hide = false;
+}
+
+static void on_pic_tap(lv_event_t *e) { (void)e; s_pic_hide = true; }
 
 // A touch is a hold (talk) only once the finger has stayed put for HOLD_MS: a swipe moves
 // before that, so swiping between personas never starts listening or cuts off speech.
@@ -791,6 +848,31 @@ esp_err_t face_init(void)
     lv_label_set_text(s_caption, "");
     lv_obj_align(s_caption, LV_ALIGN_BOTTOM_MID, 0, -40);
 
+    // The picture: over everything, black around it, its title under it; a tap closes it.
+    s_pic = lv_obj_create(scr);
+    lv_obj_remove_style_all(s_pic);
+    lv_obj_set_size(s_pic, W, H);
+    lv_obj_set_style_bg_color(s_pic, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(s_pic, LV_OPA_COVER, 0);
+    lv_obj_set_scrollable(s_pic, false);
+    lv_obj_set_clickable(s_pic, true);
+    lv_obj_add_event_cb(s_pic, on_pic_tap, LV_EVENT_CLICKED, NULL);
+    s_pic_img = lv_image_create(s_pic);
+    lv_obj_center(s_pic_img);
+    lv_obj_set_clickable(s_pic_img, false);
+    s_pic_label = lv_label_create(s_pic);
+    lv_obj_set_width(s_pic_label, 400);
+    lv_obj_set_style_text_color(s_pic_label, lv_color_white(), 0);
+    lv_obj_set_style_text_font(s_pic_label, &lv_font_montserrat_22, 0);
+    lv_obj_set_style_text_align(s_pic_label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_bg_color(s_pic_label, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(s_pic_label, LV_OPA_60, 0);
+    lv_obj_set_style_pad_all(s_pic_label, 6, 0);
+    lv_obj_set_style_radius(s_pic_label, 8, 0);
+    lv_label_set_long_mode(s_pic_label, LV_LABEL_LONG_DOT);
+    lv_obj_align(s_pic_label, LV_ALIGN_BOTTOM_MID, 0, -28);
+    lv_obj_set_hidden(s_pic, true);
+
     s_rig = rig_for("facet");
     lv_timer_create(tick, 16, NULL);
     bsp_display_unlock();
@@ -810,3 +892,17 @@ void face_caption(const char *text)
     strlcpy(s_caption_pending, text, sizeof(s_caption_pending));
     s_caption_dirty = true;
 }
+
+// Shows a picture over the face for ms (a tap closes it sooner). Takes px: w x h RGB565, malloc'd
+// (PSRAM is fine). Any task.
+void face_show_picture(uint16_t *px, int w, int h, const char *title, int ms)
+{
+    taskENTER_CRITICAL(&s_pic_mux);
+    uint16_t *old = s_pic_new;
+    s_pic_new = px;
+    s_pic_w = w; s_pic_h = h; s_pic_ms = ms;
+    strlcpy(s_pic_title, title ? title : "", sizeof(s_pic_title));
+    taskEXIT_CRITICAL(&s_pic_mux);
+    free(old);                                    // one that never got shown
+}
+void face_hide_picture(void) { s_pic_hide = true; }

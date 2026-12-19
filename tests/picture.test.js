@@ -26,20 +26,24 @@ test("only real web pictures are shown", () => {
   assert.deepEqual(SHOW_TOOL.function.parameters.properties.what.enum, ["find", "last", "unknown", "person", "web"]);
 });
 
-test("find: the best-matching article's picture, skipping drawings when there's a photo", async () => {
-  let asked = "";
-  const fake = async (url) => {
-    asked = url;
-    return { ok: true, json: async () => ({ query: { pages: {
-      "2": { index: 2, title: "Mallard", thumbnail: { source: "https://upload.wikimedia.org/mallard.jpg" } },
-      "1": { index: 1, title: "Duck", thumbnail: { source: "https://upload.wikimedia.org/duck.svg.png" } },
-      "3": { index: 3, title: "Duck (food)" },
-    } } }) };
-  };
-  assert.deepEqual(await findPicture("ducks", fake), { title: "Mallard", url: "https://upload.wikimedia.org/mallard.jpg" });
-  assert.match(asked, /gsrsearch=ducks/);
-  assert.match(asked, /origin=\*/);
-  assert.equal(await findPicture("  ", fake), null);
-  const none = async () => ({ ok: true, json: async () => ({}) });
-  assert.equal(await findPicture("zzzz", none), null);
+test("find: the best article's lead photo; its own photo when the lead is a logo; never a stray picture", async () => {
+  const answers = (search, images = {}) => async (url) => ({ ok: true, json: async () => (/generator=images/.test(url) ? { query: { pages: images } } : { query: { pages: search } }) });
+  // A photo up front: that one.
+  const duck = answers({ "1": { index: 1, title: "Duck", thumbnail: { source: "https://u/duck.jpg" } } });
+  assert.deepEqual(await findPicture("ducks", duck), { url: "https://u/duck.jpg", title: "Duck" });
+  // The lead is a logo: a photo from the same article, the one named like it.
+  const tower = answers(
+    { "1": { index: 1, title: "Eiffel Tower", thumbnail: { source: "https://u/Eiffel_Tower_logo.svg/500px-x.svg.png" } },
+      "2": { index: 2, title: "Gustave Eiffel", thumbnail: { source: "https://u/gustave.jpg" } } },
+    { "-1": { title: "File:Paris skyline.jpg", imageinfo: [{ mime: "image/jpeg", thumburl: "https://u/skyline.jpg" }] },
+      "-2": { title: "File:Tour Eiffel at night.jpg", imageinfo: [{ mime: "image/jpeg", thumburl: "https://u/tower.jpg" }] } });
+  assert.deepEqual(await findPicture("Eiffel Tower", tower), { url: "https://u/tower.jpg", title: "Eiffel Tower" });
+  // Nothing in the article named like it: the next article's photo, not a stray one.
+  const stray = answers(
+    { "1": { index: 1, title: "Dora the Explorer", thumbnail: { source: "https://u/logo.svg.png" } },
+      "2": { index: 2, title: "Dora (Dora the Explorer)", thumbnail: { source: "https://u/dora.webp" } } },
+    { "-1": { title: "File:Blue iPod Nano.jpg", imageinfo: [{ mime: "image/jpeg", thumburl: "https://u/ipod.jpg" }] } });
+  assert.deepEqual(await findPicture("Dora the Explorer", stray), { url: "https://u/dora.webp", title: "Dora (Dora the Explorer)" });
+  assert.equal(await findPicture("  ", duck), null);
+  assert.equal(await findPicture("zzzz", answers({})), null);
 });

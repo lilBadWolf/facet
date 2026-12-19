@@ -8,7 +8,8 @@ export const SHOW_TOOL = {
     name: "show_picture",
     description: "Show a picture on your screen for a few seconds, for the people in the room to see. " +
       "Use it when asking who someone is (show their face first: what=\"unknown\"), when someone asks " +
-      "to see what you saw or someone's face, or on your own when a picture would help: talking about " +
+      "to see what you saw, someone's face, or what something looks like (\"what does Dora the Explorer " +
+      "look like?\", the Eiffel Tower, a platypus), or on your own when a picture would help: talking about " +
       "ducks, show a duck (what=\"find\"). Now and then, not every turn. Say what you're showing.",
     parameters: {
       type: "object",
@@ -16,7 +17,7 @@ export const SHOW_TOOL = {
         what: {
           type: "string",
           enum: ["find", "last", "unknown", "person", "web"],
-          description: "find: a picture of a thing, animal, place or famous person (give query); last: the last picture you looked at or got from a tool; unknown: the face(s) " +
+          description: "find: a picture of anything that isn't someone you know: a thing, animal, place, landmark, food, famous person or character (give query); last: the last picture you looked at or got from a tool; unknown: the face(s) " +
             "you didn't recognize in your last look; person: the face of someone you know (give name); " +
             "web: a picture at a web address (give url)",
         },
@@ -49,18 +50,37 @@ export function webPictureOk(url) {
   } catch { return false; }
 }
 
-// A picture of something, from Wikipedia (free, no key, and it lets a page fetch from it): the
-// lead picture of the best-matching article. Resolves to { url, title } or null.
+// A picture of something, from Wikipedia (free, no key, and it lets a page fetch from it), like
+// the tool server's /picture: the best-matching article's lead picture, or, when that's a drawing
+// (often a logo: the Eiffel Tower's is), a photo from that article whose file name matches; failing
+// that, the next articles' lead photos, then the drawing. Resolves to { url, title } or null.
 export async function findPicture(query, fetchFn = fetch, lang = "en") {
   const q = (query || "").trim().slice(0, 100);
   if (!q) return null;
-  const params = new URLSearchParams({
-    action: "query", format: "json", origin: "*", generator: "search", gsrsearch: q, gsrlimit: "5",
-    prop: "pageimages", piprop: "thumbnail", pithumbsize: "800", pilicense: "any",
-  });
-  const r = await fetchFn(`https://${lang}.wikipedia.org/w/api.php?${params}`, { signal: AbortSignal.timeout(6000) });
-  if (!r.ok) return null;
-  const pages = Object.values((await r.json())?.query?.pages || {}).sort((a, b) => (a.index ?? 99) - (b.index ?? 99));
-  const hit = pages.find((p) => p.thumbnail?.source && !/\.svg/i.test(p.thumbnail.source)) || pages.find((p) => p.thumbnail?.source);
-  return hit ? { url: hit.thumbnail.source, title: hit.title } : null;
+  const api = async (params) => {
+    const r = await fetchFn(`https://${lang}.wikipedia.org/w/api.php?${new URLSearchParams({ action: "query", format: "json", origin: "*", ...params })}`,
+      { signal: AbortSignal.timeout(6000) });
+    return r.ok ? r.json() : null;
+  };
+  const pages = (j) => Object.values(j?.query?.pages || {}).sort((a, b) => (a.index ?? 99) - (b.index ?? 99));
+  const drawing = (u) => /\.svg/i.test(u);
+  const found = pages(await api({ generator: "search", gsrsearch: q, gsrlimit: "5", prop: "pageimages",
+    piprop: "thumbnail", pithumbsize: "800", pilicense: "any" }));
+  if (!found.length) return null;
+  const top = found[0], lead = top.thumbnail?.source;
+  if (lead && !drawing(lead)) return { url: lead, title: top.title };
+  const words = top.title.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, " ").split(/\s+/).filter((w) => w.length > 2);
+  let best = null, bestScore = 0;
+  for (const p of pages(await api({ generator: "images", gimlimit: "50", prop: "imageinfo", iiprop: "url|mime",
+    iiurlwidth: "800", titles: top.title }))) {
+    const info = p.imageinfo?.[0];
+    if (info?.mime !== "image/jpeg") continue;
+    const name = (p.title || "").toLowerCase();
+    const score = words.filter((w) => name.includes(w)).length;
+    if (score > bestScore) { bestScore = score; best = { url: info.thumburl || info.url, title: top.title }; }
+  }
+  if (best) return best;
+  const next = found.find((p) => p.thumbnail?.source && !drawing(p.thumbnail.source));
+  if (next) return { url: next.thumbnail.source, title: next.title };
+  return lead ? { url: lead, title: top.title } : null;
 }

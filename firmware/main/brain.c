@@ -37,6 +37,52 @@ static QueueHandle_t s_jobs, s_says;
 static const persona_t *s_persona;
 static cJSON *s_history;                 // [{role, content}...] for the current persona
 static volatile bool s_forget;           // drop the conversation before the next job (brain_forget)
+static char *s_last_pic;                 // the last picture a tool brought in (a data: URL), for show_picture "last"
+
+// show_picture, like web/picture.js SHOW_TOOL (no faces here: the board has no camera of its own,
+// and the catalog's pictures need the admin key).
+static const char SHOW_TOOL[] =
+    "{\"type\":\"function\",\"function\":{\"name\":\"show_picture\",\"description\":\"Show a picture on your "
+    "screen for a few seconds, for the people in the room to see. Use it when someone asks to see something, "
+    "or what something looks like (a place, an animal, a famous person or a character), or on your own when a picture would help: talking about ducks, show a duck (what=find). Now and then, "
+    "not every turn. Say what you're showing.\",\"parameters\":{\"type\":\"object\",\"properties\":{"
+    "\"what\":{\"type\":\"string\",\"enum\":[\"find\",\"last\",\"web\"],\"description\":\"find: a picture of a "
+    "thing, animal, place, landmark, food, famous person or character (give query); last: the last picture a camera showed you; web: a "
+    "picture at a web address (give url)\"},\"query\":{\"type\":\"string\",\"description\":\"For find: what to "
+    "show, in a few words\"},\"url\":{\"type\":\"string\",\"description\":\"For web: the picture's https "
+    "address\"},\"caption\":{\"type\":\"string\",\"description\":\"A few words under the picture (optional)\"}},"
+    "\"required\":[\"what\"]}}}";
+#define PIC_MAX 460                      // inside the screen's rounded corners
+
+// show_picture: get it from the tool server, put it up for 12 s. Answers what happened (malloc'd).
+static char *show_picture(const char *args)
+{
+    cJSON *a = cJSON_Parse(args ? args : "{}");
+    const char *what = cJSON_GetStringValue(cJSON_GetObjectItem(a, "what")) ?: "find";
+    const char *query = cJSON_GetStringValue(cJSON_GetObjectItem(a, "query"));
+    const char *url = cJSON_GetStringValue(cJSON_GetObjectItem(a, "url"));
+    const char *caption = cJSON_GetStringValue(cJSON_GetObjectItem(a, "caption"));
+    char title[96], said[160];
+    int w = 0, h = 0;
+    uint16_t *px = NULL;
+    if (!strcmp(what, "last")) {
+        if (!s_last_pic) { cJSON_Delete(a); return strdup("You haven't seen a picture from a camera yet."); }
+        px = mcp_picture(NULL, NULL, s_last_pic, PIC_MAX, PIC_MAX, &w, &h, title, sizeof(title));
+    } else if (!strcmp(what, "web")) {
+        if (!url || strncmp(url, "https://", 8)) { cJSON_Delete(a); return strdup("That's not a web address of a picture (it needs https)."); }
+        px = mcp_picture(NULL, url, NULL, PIC_MAX, PIC_MAX, &w, &h, title, sizeof(title));
+    } else {
+        if (!query || !*query) query = caption;
+        px = mcp_picture(query ? query : "", NULL, NULL, PIC_MAX, PIC_MAX, &w, &h, title, sizeof(title));
+    }
+    if (!px) snprintf(said, sizeof(said), "Couldn't show it: %s", title[0] ? title : "no picture.");
+    else {
+        face_show_picture(px, w, h, caption && *caption ? caption : title, 12000);
+        snprintf(said, sizeof(said), title[0] ? "Showing a picture: %s." : "Showing it.", title);
+    }
+    cJSON_Delete(a);
+    return strdup(said);
+}
 static volatile uint32_t s_gen;          // bumped on abort: stale work checks and bails
 static bool s_relaying;                  // a relayed message: said as is, no tools (it isn't a request)
 
@@ -824,6 +870,7 @@ static char *chat(const char *user_text, uint32_t gen)
         const char *nm = cJSON_GetStringValue(cJSON_GetObjectItem(cJSON_GetObjectItem(t, "function"), "name"));
         if (nm && !told_already(nm)) cJSON_AddItemToArray(tools, cJSON_Duplicate(t, true));
     }
+    if (s_persona->tools && !s_relaying && mcp_tools()) cJSON_AddItemToArray(tools, cJSON_Parse(SHOW_TOOL));
     bool use_tools = cJSON_GetArraySize(tools) > 0;
     const cJSON *mr = cJSON_GetObjectItem(tcfg, "max_rounds");
     int rounds = cJSON_IsNumber(mr) ? mr->valueint : 3;
@@ -955,9 +1002,12 @@ static char *chat(const char *user_text, uint32_t gen)
         cJSON *seen = NULL;                      // pictures: a user message after the tool results
         for (int k = 0; k < n; k++) {
             cJSON *pics = see ? cJSON_CreateArray() : NULL;
-            char *out = calls[k].name[0] && gen == s_gen ? mcp_call_seen(calls[k].name, calls[k].args, pics) : strdup("Tool error: no tool named");
+            char *out = !calls[k].name[0] || gen != s_gen ? strdup("Tool error: no tool named")
+                      : !strcmp(calls[k].name, "show_picture") ? show_picture(calls[k].args)
+                      : mcp_call_seen(calls[k].name, calls[k].args, pics);
             const cJSON *pic;
             cJSON_ArrayForEach(pic, pics) {      // e.g. camera_look: the model sees it next
+                if (cJSON_IsString(pic)) { free(s_last_pic); s_last_pic = strdup(pic->valuestring); }
                 if (!seen) { seen = cJSON_CreateObject(); cJSON_AddStringToObject(seen, "role", "user"); cJSON_AddArrayToObject(seen, "content"); }
                 char said[96];
                 snprintf(said, sizeof(said), "(The picture from %s.)", calls[k].name);

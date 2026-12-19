@@ -13,6 +13,7 @@
 #include "esp_crt_bundle.h"   // https:// servers: certificates checked against the public CAs
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
+#include "mbedtls/base64.h"
 #include "facet.h"
 #include "mcp.h"
 
@@ -432,4 +433,92 @@ char *mcp_memory(const char *persona_id, const char *query, const char *about, c
     if (text) { strcpy(text, head); strcat(text, out); }
     free(out);
     return text;
+}
+
+// "%C3%A9" back to bytes, in place.
+static void unpercent(char *s)
+{
+    char *o = s;
+    for (; *s; s++) {
+        if (s[0] == '%' && s[1] && s[2]) {
+            char hx[3] = { s[1], s[2], 0 };
+            *o++ = (char)strtol(hx, NULL, 16);
+            s += 2;
+        } else *o++ = *s;
+    }
+    *o = 0;
+}
+
+// A picture for the screen from the tool server's /picture, fitted inside max_w x max_h:
+//   find  a picture of something (Wikipedia), e.g. "mallard duck"
+//   url   a picture on the web
+//   data  a picture already here (a data: URL from camera_look)
+// Answers RGB565 pixels (malloc'd, *w x *h) and its title, or NULL with why in title.
+uint16_t *mcp_picture(const char *find, const char *url, const char *data, int max_w, int max_h,
+                      int *w, int *h, char *title, size_t tl)
+{
+    title[0] = 0;
+    if (!s_url[0]) { strlcpy(title, "There's no tool server to get pictures from.", tl); return NULL; }
+    const char *scheme = strstr(s_url, "://");
+    const char *path = scheme ? strchr(scheme + 3, '/') : NULL;
+    size_t origin = path ? (size_t)(path - s_url) : strlen(s_url);
+    uint8_t *body = NULL;
+    size_t body_len = 0;
+    char q[640];
+    if (data) {                                   // data:image/jpeg;base64,...
+        const char *b64 = strstr(data, "base64,");
+        if (!b64) { strlcpy(title, "That picture can't be shown.", tl); return NULL; }
+        b64 += 7;
+        size_t n = strlen(b64);
+        body = malloc(n * 3 / 4 + 4);
+        if (!body || mbedtls_base64_decode(body, n * 3 / 4 + 4, &body_len, (const unsigned char *)b64, n)) {
+            free(body); strlcpy(title, "That picture can't be shown.", tl); return NULL;
+        }
+        q[0] = 0;
+    } else {
+        char v[512];
+        query_value(v, sizeof(v), find ? find : url ? url : "");
+        if (!v[0]) { free(body); strlcpy(title, "Say what to show.", tl); return NULL; }
+        snprintf(q, sizeof(q), "&%s=%s", find ? "find" : "url", v);
+    }
+    char u[800];
+    snprintf(u, sizeof(u), "%.*s/picture?w=%d&h=%d%s", (int)origin, s_url, max_w, max_h, q);
+    esp_http_client_config_t cfg = { .crt_bundle_attach = esp_crt_bundle_attach, .url = u,
+                                     .method = body ? HTTP_METHOD_POST : HTTP_METHOD_GET, .timeout_ms = 15000, .buffer_size = 2048 };
+    esp_http_client_handle_t hc = esp_http_client_init(&cfg);
+    if (!hc) { free(body); return NULL; }
+    if (body) esp_http_client_set_header(hc, "Content-Type", "image/jpeg");
+    http_auth(hc, s_key);
+    uint16_t *px = NULL;
+    if (esp_http_client_open(hc, body ? (int)body_len : 0) == ESP_OK) {
+        for (size_t off = 0; body && off < body_len; ) {
+            int n = esp_http_client_write(hc, (const char *)body + off, body_len - off > 8192 ? 8192 : body_len - off);
+            if (n <= 0) break;
+            off += n;
+        }
+        esp_http_client_fetch_headers(hc);
+        int status = esp_http_client_get_status_code(hc);
+        char *hw = NULL, *hh = NULL, *ht = NULL;
+        esp_http_client_get_header(hc, "X-Width", &hw);
+        esp_http_client_get_header(hc, "X-Height", &hh);
+        esp_http_client_get_header(hc, "X-Title", &ht);
+        int pw = hw ? atoi(hw) : 0, ph = hh ? atoi(hh) : 0;
+        if (ht) { strlcpy(title, ht, tl); unpercent(title); }
+        if (status == 200 && pw > 0 && ph > 0 && pw <= max_w && ph <= max_h) {
+            size_t want = (size_t)pw * ph * 2, got = 0;
+            px = heap_caps_malloc(want, MALLOC_CAP_SPIRAM);
+            while (px && got < want) {
+                int n = esp_http_client_read(hc, (char *)px + got, want - got);
+                if (n <= 0) break;
+                got += n;
+            }
+            if (px && got < want) { free(px); px = NULL; strlcpy(title, "The picture didn't come through.", tl); }
+            if (px) { *w = pw; *h = ph; }
+        } else if (!title[0]) {
+            strlcpy(title, status == 404 ? "Couldn't find a picture of that." : "Couldn't get the picture.", tl);
+        }
+    } else strlcpy(title, "The tool server didn't answer.", tl);
+    esp_http_client_cleanup(hc);
+    free(body);
+    return px;
 }
