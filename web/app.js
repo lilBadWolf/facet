@@ -14,6 +14,7 @@ import { endsWithQuestion } from "./text.js";
 import { IdleTimer, idleConfig, pickLine, inQuietHours } from "./idle.js";
 import { Camera, Tracker, cleanCameras, DEFAULT_CAMERAS } from "./camera.js";
 import { Presence, arrivalText } from "./presence.js";
+import { faceCrop, webPictureOk, findPicture } from "./picture.js";
 
 const $ = (id) => document.getElementById(id);
 const pack = onlyAvailable(await loadPack());   // built-in + Studio personas, minus hidden ones
@@ -117,6 +118,7 @@ brain.addEventListener("tools", (e) => {
 });
 brain.addEventListener("tool", (e) => {
   if (e.detail.name === "look") return lookupStatus("Looking…");
+  if (e.detail.name === "show_picture") return;
   lookupStatus(`Looking it up: ${toolLabel(e.detail.name)}…`);
   face.setExpression("thinking", 3);
 });
@@ -395,6 +397,7 @@ function sleep(bedtime = false) {
   clearTimeout(reminderWait); reminderWait = null;
   endLookup();
   $("caption").classList.remove("show");
+  hidePicture();
   face.setState("asleep");
   $("sleep").hidden = true;
   showReplay();
@@ -858,6 +861,88 @@ addEventListener("storage", (e) => {
   checkedInAs = "";              // tell the tool server about the camera now
 });
 
+// ---- pictures on the face (picture.js) ------------------------------------------------------------
+// The persona's show_picture, and the face of someone it doesn't know when it asks who they are.
+let lastLook = null;                  // {url, faces, at}: the last picture sent to the face catalog
+let pictureTimer, pictureUrl = null;
+const PICTURE_MS = 12000;
+function showPicture(src, text = "", ms = PICTURE_MS) {
+  const fig = $("picture"), img = fig.querySelector("img");
+  return new Promise((resolve) => {
+    img.onload = () => {
+      fig.querySelector("figcaption").textContent = text;
+      fig.hidden = false;
+      requestAnimationFrame(() => fig.classList.add("show"));
+      clearTimeout(pictureTimer);
+      pictureTimer = setTimeout(hidePicture, ms);
+      resolve(true);
+    };
+    img.onerror = () => resolve(false);
+    if (pictureUrl) URL.revokeObjectURL(pictureUrl);
+    pictureUrl = src.startsWith("blob:") ? src : null;
+    img.src = src;
+  });
+}
+function hidePicture() {
+  const fig = $("picture");
+  clearTimeout(pictureTimer);
+  fig.classList.remove("show");
+  setTimeout(() => { if (!fig.classList.contains("show")) fig.hidden = true; }, 400);
+}
+$("picture").onclick = (e) => { e.stopPropagation(); hidePicture(); };
+// The unknown faces of the last look (within a few minutes), cut out and side by side; null if none.
+async function unknownFaces(maxAge = 3 * 60000) {
+  if (!lastLook || Date.now() - lastLook.at > maxAge) return null;
+  const strangers = lastLook.faces.filter((f) => !f.name && Array.isArray(f.box));
+  if (!strangers.length) return null;
+  const img = new Image();
+  img.src = lastLook.url;
+  await img.decode();
+  const S = 320, c = Object.assign(document.createElement("canvas"), { width: S * strangers.length, height: S });
+  const g = c.getContext("2d");
+  strangers.forEach((f, i) => {
+    const { x, y, side } = faceCrop(f.box, img.naturalWidth, img.naturalHeight);
+    g.drawImage(img, x, y, side, side, i * S, 0, S, S);
+  });
+  return { url: c.toDataURL("image/jpeg", 0.85), count: strangers.length };
+}
+// A known person's face, from the tool server's catalog.
+async function personFace(name) {
+  const base = toolOrigin();
+  if (!base) return null;
+  const r = await fetch(`${base}/faces`, { headers: toolHeaders(), signal: AbortSignal.timeout(5000) });
+  if (!r.ok) return null;
+  const want = (name || "").trim().toLowerCase();
+  const p = ((await r.json()).people || []).find((x) => x.name && x.name.toLowerCase() === want);
+  if (!p) return null;
+  const pic = await fetch(`${base}/faces/${p.id}.jpg`, { headers: toolHeaders(), signal: AbortSignal.timeout(5000) });
+  return pic.ok ? { url: URL.createObjectURL(await pic.blob()), name: p.name } : null;
+}
+brain.show = async ({ what, query, name, url, caption: text = "" } = {}) => {
+  if (!powered) return "Your screen is off.";
+  if (what === "find") {
+    const f = await findPicture(query || text).catch(() => null);
+    if (!f) return `Couldn't find a picture of ${query || "that"}.`;
+    return await showPicture(f.url, text || f.title) ? `Showing a picture: ${f.title}.` : "Couldn't show it.";
+  }
+  if (what === "unknown") {
+    const u = await unknownFaces();
+    if (!u) return "There's no face you don't know in your last look. Look first.";
+    return await showPicture(u.url, text) ? `Showing ${u.count === 1 ? "their face" : `those ${u.count} faces`}.` : "Couldn't show it.";
+  }
+  if (what === "person") {
+    const f = await personFace(name).catch(() => null);
+    if (!f) return `You don't have a picture of ${name || "them"}.`;
+    return await showPicture(f.url, text || f.name) ? `Showing ${f.name}'s face.` : "Couldn't show it.";
+  }
+  if (what === "web") {
+    if (!webPictureOk(url)) return "That's not a web address of a picture (it needs https).";
+    return await showPicture(url, text) ? "Showing it." : "That address didn't give a picture.";
+  }
+  if (!brain.lastPicture) return "You haven't looked at anything yet.";
+  return await showPicture(brain.lastPicture, text) ? "Showing it." : "Couldn't show it.";
+};
+
 // ---- who comes and goes (presence.js) ---------------------------------------------------------
 // Movement from every frame; a look (one picture to the tool server's face catalog) when someone
 // comes in and every 90 s while someone's here. Greets people by name (not the same one twice in
@@ -933,6 +1018,7 @@ async function identifyPicture(url) {
   if (!r.ok) return null;
   const j = await r.json();
   const faces = j.faces || [];
+  lastLook = { url, faces, at: Date.now() };
   return { text: j.text || "", names: faces.filter((f) => f.name).map((f) => f.name), strangers: faces.filter((f) => !f.name).length };
 }
 async function presenceGreet(e) {
@@ -961,6 +1047,8 @@ function sayArrival() {
   if (face.state !== "idle" || audio.playing) { setTimeout(sayArrival, 1000); return; }
   const e = pendingArrival;
   pendingArrival = null;
+  // Someone it doesn't know: their face on the screen while it asks who they are.
+  if (e.strangers) unknownFaces(60000).then((u) => u && showPicture(u.url, "Who's this?")).catch(() => {});
   brain.notice(arrivalText(e));
 }
 // The room's been empty a while: sleep (it wakes when someone comes in).

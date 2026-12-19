@@ -8,6 +8,7 @@ import { nowLine, dateLine, timeLine } from "./clock.js";
 import { speechBody, modelFor } from "./voices.js";
 import { ModelServers } from "./servers.js";
 import { LOOK_TOOL, lookTool, seenText, VISION_RULES } from "./camera.js";
+import { SHOW_TOOL } from "./picture.js";
 import { SpeechCache, readyLines } from "./speechcache.js";
 import { EXTRACT_PROMPT, AUTO_SAVE_NOTE, worthChecking, extractMessages, parseFacts, recalledFacts,
   cutPoint, summaryMessages, summaryNote } from "./memory.js";
@@ -29,6 +30,8 @@ export class Brain extends EventTarget {
     this.eyes = null;                  // (camera name?) => Promise<JPEG data URL>, when the camera may look
     this.eyeNames = [];                // the cameras by name, when there's a choice (Settings)
     this.identify = null;              // (picture data URL) => "Faces: Sam." from the tool server, set by app.js
+    this.show = null;                  // ({what, name, url, caption}) => Promise<text>: a picture on the screen (app.js)
+    this.lastPicture = null;           // the last picture a look or a tool brought in (show_picture "last")
     this.others = [];                  // the other Facets on now ("Ada, in the Kitchen"), from the tool server
     this.speechCache = new SpeechCache();
   }
@@ -104,6 +107,7 @@ export class Brain extends EventTarget {
   async runTools(calls, signal) {
     const images = [];
     const outputs = await Promise.all(calls.map(async (c) => {
+      if (c.function?.name === SHOW_TOOL.function.name && this.show) return this.runShow(c);
       if (c.function?.name !== LOOK_TOOL.function.name || !this.eyes) return this.runTool(c, signal, images);
       let args = {};
       try { args = JSON.parse(c.function.arguments || "{}") || {}; } catch { /* no choice made */ }
@@ -123,7 +127,16 @@ export class Brain extends EventTarget {
         if (!signal.aborted) this.emit("state", "thinking");
       }
     }));
+    if (images.length) this.lastPicture = images[images.length - 1].url;
     return { outputs, images };
+  }
+
+  // show_picture: the app puts it on the screen and says what happened.
+  async runShow(call) {
+    let args = {};
+    try { args = JSON.parse(call.function.arguments || "{}") || {}; } catch { /* nothing chosen */ }
+    this.emit("tool", { name: call.function.name, args });
+    try { return await this.show(args); } catch (e) { return `Couldn't show it (${e.message}).`; }
   }
 
   // A tool on the tool server. Pictures it answers with (camera_look) go into images, to follow
@@ -366,6 +379,7 @@ export class Brain extends EventTarget {
     tools = tools.filter((t) => !TOLD_ALREADY.has(t.function.name));
     const see = p.tools !== false && !relayed && this.canSee();
     if (see) tools = [...tools, lookTool(this.eyeNames)];
+    if (p.tools !== false && !relayed && this.show) tools = [...tools, SHOW_TOOL];
     const history = (this.histories[p.id] ||= []);
     history.push({ role: "user", content: text });
     // The system prompt stays the same turn after turn (the date changes once a day), so the
