@@ -164,8 +164,8 @@ npm run desktop:build                        # app + installer (~3 min the first
    **More networks.** The board remembers up to 8 and joins the strongest one in range. If
    that fails it tries the next, and it moves to a known network that's at least 10 dB
    stronger when its own drops below −75 dBm (only while idle, so a reply is never cut
-   off). Each network set up over USB is added to the list. Studio's **Send to device →
-   Wi-Fi networks** shows the list (names only: passwords never come back), adds one, forgets
+   off). Each network set up over USB is added to the list. The **Devices** page's
+   **Wi-Fi networks** (pick the board) shows the list (names only: passwords never come back), adds one, forgets
    one, or loads a file of them:
    ```json
    { "networks": [ { "ssid": "Home", "password": "…" }, { "ssid": "Cafe", "password": "" } ] }
@@ -238,33 +238,37 @@ screen's edges glow while it listens; it stops after you go quiet). Now and then
 **idle line** ([personas](personas.md#idle-lines)). Both follow the desktop app's Settings once
 you Send to device.
 
-The screen shows **NO SIGNAL** when it's offline. **Volume** and **brightness** are sliders in
-Studio's *Send to device* dialog; the board keeps them (volume starts at `CONFIG_FACET_VOLUME`
+The screen shows **NO SIGNAL** when it's offline. **Volume** and **brightness** are sliders on
+the **Devices** page (⚙ Settings → Admin → Devices, then pick the board), under *Sound & display*;
+the board keeps them (volume starts at `CONFIG_FACET_VOLUME`
 in menuconfig, default 100, i.e. 0 dB; the firmware adds up to 2× gain on top, with a
 limiter). **Persona change** picks how a switch looks on the board: *Swipe* slides the new
 face across, *Fade* dims the screen to dark and brings the new one up (power up and waking fade
-up too). The app's own Settings → *Persona change* does the same for the face on the computer.
+up too). **GIFs the personas may show** sets the board's GIPHY rating (G, PG, PG-13, R) or
+turns GIFs off. *This computer* in the same list has the app's own sound and display: volume,
+captions, idle lines, persona change, GIF rating, the device frame and round mask.
 
-The same dialog shows the board's firmware version and says when the app carries a newer one.
+The same page shows the board's firmware version and says when the app carries a newer one.
 From 0.1.4 on, **Update over Wi-Fi** sends it: the screen shows UPDATING, the board restarts
 into it and keeps everything (Wi-Fi, name, settings, personas). If the new firmware doesn't
 come up properly, the board goes back to the one it had. A board on 0.1.3 or older has to be
 flashed by USB once. The app's flasher keeps the board's settings when *erase* is left
 unticked (from 0.1.4: it writes the pieces at their own places, not one image over the lot).
 
-**PIN.** Set one in the same dialog so nobody else on your network can change the board
+**PIN.** Set one on the same page so nobody else on your network can change the board
 (send personas, rename it, change its Wi-Fi, update it). Studio remembers it for that board;
 another computer asks for it once. Forgot it? Hold BOOT and the side button together for 5 seconds.
 
-**Send to device.** In the desktop app, open the Studio and click **Send to device**. **Find**
-scans the network for Facets (or type the board's IP), then **Send** puts every persona you
-show in the app on the board: faces, cloned voices and personalities. Hidden personas stay
-behind. It also sends the app's model servers, the captions setting, the persona showing now
+**Send to device.** In the desktop app, open **Devices** (or the Studio's **Send to device**
+button, which goes there). **Find** scans the network for Facets (or type the board's IP); pick
+the board, tick the personas it should have under **Send personas** (at first the ones you show
+in the app; **All** and **Shown ones** tick them in one go; the choice is kept per board), then
+**Send** puts them on it: faces, cloned voices and personalities. It also sends the app's model servers, the captions setting, the persona showing now
 and the computer's time zone, then the board restarts with them. Send again after changing a
 persona. **Find** needs the desktop app; elsewhere, type the IP. While a send runs, the board's
 screen shows **RECEIVING** with a progress bar.
 
-**Several boards.** Give each one a name in the same dialog (**This Facet's name**, then
+**Several boards.** Give each one a name on the Devices page (**This Facet's name**, then
 **Rename**): Studio lists the boards by name and remembers every one you've used, Home
 Assistant shows the name, and the board shows it under its boot bar. On the network a board
 named *Kitchen* answers at `kitchen-facet.local`; an unnamed one is *Facet* at `facet.local`,

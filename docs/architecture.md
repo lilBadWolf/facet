@@ -354,8 +354,9 @@ everyone for a minute (`429`). Holding BOOT and the side button together for 5 s
 PIN per device in this computer's storage (`facet.devpins`), never in a pack or an export.
 The Wyoming port for Home Assistant (10700) is not behind it.
 
-Studio's **Send to device** (`web/device.js`) sends only the personas shown in the app (hidden
-ones would just take flash). For each persona it draws the face with the app's own engine
+The Devices page's **Send personas** (`web/devices.js`, `web/device.js`) sends the personas
+ticked for that board (kept per board in `facet.sendPicks`; at first the ones shown in the app,
+since hidden ones would just take flash). Studio's Send to device button opens that page. For each persona it draws the face with the app's own engine
 (`web/render.js`: a 480×480 base picture plus small eye and mouth frames per expression, as
 QOI) and sends it with the voice clip (`voices/<id>.wav`). The pack goes last, with the app's
 model servers, captions choice, current persona and time zone, so a send that fails halfway

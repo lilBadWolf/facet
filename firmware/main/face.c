@@ -101,7 +101,7 @@ static volatile bool s_caption_dirty;
 
 // A picture over the face (face_show_picture), just the picture: RGB565 pixels from the tool server's /picture,
 // handed over from the brain task and put up by the LVGL timer; a tap or its time closes it.
-static lv_obj_t *s_pic, *s_pic_img, *s_pic_gif;
+static lv_obj_t *s_pic, *s_pic_img, *s_pic_gif, *s_pic_via;   // s_pic_via: "via GIPHY" on a GIF (their terms)
 static char s_pic_gif_new[64], s_pic_gif_path[64];   // a GIF to show (face_show_gif), and the one showing
 static lv_image_dsc_t s_pic_dsc;
 static uint16_t *s_pic_px;                        // shown (owned here)
@@ -731,6 +731,8 @@ static void picture_update(void)
             s_pic_px = NULL;
             lv_obj_set_hidden(s_pic_img, true);
             lv_obj_set_hidden(s_pic_gif, false);
+            lv_obj_set_hidden(s_pic_via, false);
+            lv_obj_move_foreground(s_pic_via);
             lv_obj_set_hidden(s_pic, false);
             lv_obj_move_foreground(s_pic);
             s_pic_until = esp_timer_get_time() + (int64_t)ms * 1000;
@@ -739,6 +741,7 @@ static void picture_update(void)
     }
     if (px) {
         lv_obj_set_hidden(s_pic_gif, true);
+        lv_obj_set_hidden(s_pic_via, true);
         lv_obj_set_hidden(s_pic_img, false);
         lv_image_cache_drop(&s_pic_dsc);
         memset(&s_pic_dsc, 0, sizeof(s_pic_dsc));
@@ -957,6 +960,18 @@ esp_err_t face_init(void)
     lv_gif_set_color_format(s_pic_gif, LV_COLOR_FORMAT_RGB565);
     lv_obj_set_hidden(s_pic_gif, true);
     lv_obj_set_clickable(s_pic_gif, false);
+    s_pic_via = lv_label_create(s_pic);
+    lv_obj_set_style_text_font(s_pic_via, &lv_font_montserrat_16, 0);
+    lv_obj_set_style_text_color(s_pic_via, lv_color_white(), 0);
+    lv_obj_set_style_text_opa(s_pic_via, LV_OPA_70, 0);
+    lv_obj_set_style_bg_color(s_pic_via, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(s_pic_via, LV_OPA_50, 0);
+    lv_obj_set_style_pad_hor(s_pic_via, 6, 0);
+    lv_obj_set_style_radius(s_pic_via, 4, 0);
+    lv_label_set_text(s_pic_via, "via GIPHY");
+    lv_obj_align(s_pic_via, LV_ALIGN_BOTTOM_MID, 0, -28);
+    lv_obj_set_clickable(s_pic_via, false);
+    lv_obj_set_hidden(s_pic_via, true);
     lv_obj_set_hidden(s_pic, true);
 
     s_rig = rig_for("facet");

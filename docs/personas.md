@@ -82,7 +82,7 @@ brains; `web/idle.js`, `firmware/main/brain.c`):
 - not part of the conversation, not kept for replay, and a line ending in "?" doesn't start
   listening
 
-⚙ Settings → Sound & display turns them off and sets how often and the quiet hours (the
+Devices → This computer → Sound & display turns them off and sets how often and the quiet hours (the
 defaults are `idle:` in `_settings.yaml`). Send to device passes those choices on. Write them
 short and in character: they're heard out of nowhere.
 

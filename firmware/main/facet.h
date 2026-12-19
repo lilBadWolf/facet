@@ -156,6 +156,8 @@ bool dev_fade(void);                  // persona changes (and waking) fade throu
 esp_err_t dev_set(int volume, int brightness, int fade);   // -1 leaves one as it is
 const char *dev_room(void);           // the room it's in, "" when none is set
 esp_err_t dev_set_room(const char *room);
+const char *dev_gifs(void);           // GIFs it may show: "g", "pg", "pg-13", "r" (GIPHY's ratings) or "off"
+esp_err_t dev_set_gifs(const char *rating);
 #define DEV_PIN_MIN 4
 #define DEV_PIN_MAX 8
 const char *dev_pin(void);            // "" when there's none

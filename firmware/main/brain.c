@@ -66,6 +66,10 @@ static char *show_picture(const char *args)
     char title[96], said[160];
     int w = 0, h = 0;
     uint16_t *px = NULL;
+    if (!strcmp(what, "gif") && !strcmp(dev_gifs(), "off")) {
+        cJSON_Delete(a);
+        return strdup("GIFs are turned off on this Facet: show a picture instead (what: find).");
+    }
     if (!strcmp(what, "gif")) {
         // Two files in turn: the next GIF never overwrites the one on screen.
         static int turn;

@@ -706,49 +706,28 @@ for (const d of document.querySelectorAll("#drawer details.d-sec")) {
 $("srv-check").addEventListener("click", (e) => e.preventDefault());
 
 // ---- sound & display ----
-const showVolume = () => { $("s-volume-out").textContent = `${Math.round(audio.volume * 100)}%`; };
-$("s-volume").value = Math.round(audio.volume * 100);
-showVolume();
-$("s-volume").oninput = (e) => { audio.setVolume(e.target.value / 100); showVolume(); };
-$("s-captions").checked = showCaptions;
-$("s-captions").onchange = (e) => {
-  showCaptions = e.target.checked;
-  localStorage.setItem("facet.captions", showCaptions ? "1" : "0");
-  if (!showCaptions) $("caption").classList.remove("show");
-};
-// How a persona change looks: swipe across, or fade to dark and back.
+// Set on the Devices page (This computer) and kept in localStorage; applied here at start and
+// again whenever that page saves one (the storage event, below).
+const GIF_RATINGS = ["g", "pg", "pg-13", "r", "off"];
+const gifRating = () => GIF_RATINGS.includes(localStorage.getItem("facet.gifs")) ? localStorage.getItem("facet.gifs") : "g";
 face.switchFx = localStorage.getItem("facet.switch") === "fade" ? "fade" : "swipe";
-$("s-switch").value = face.switchFx;
 face.reveal();             // the first sight of it fades up too
-$("s-switch").onchange = (e) => { face.switchFx = e.target.value; localStorage.setItem("facet.switch", face.switchFx); };
-// Idle lines: on/off, how often, and quiet hours. Saved over the pack's defaults.
-function showIdle() {
-  $("s-idle").checked = idleCfg.enabled;
-  $("s-idle-min").value = idleCfg.min_minutes; $("s-idle-max").value = idleCfg.max_minutes;
-  $("s-quiet").checked = idleCfg.quiet_hours.enabled;
-  $("s-quiet-start").value = idleCfg.quiet_hours.start; $("s-quiet-end").value = idleCfg.quiet_hours.end;
-  $("s-idle-more").hidden = !idleCfg.enabled;
-  $("s-quiet-times").hidden = !idleCfg.quiet_hours.enabled;
-}
-function saveIdle() {
-  const lo = Math.max(1, Number($("s-idle-min").value) || 5), hi = Math.max(lo, Number($("s-idle-max").value) || lo);
-  const mine = {
-    enabled: $("s-idle").checked, min_minutes: lo, max_minutes: hi,
-    quiet_hours: { enabled: $("s-quiet").checked, start: $("s-quiet-start").value || "22:00", end: $("s-quiet-end").value || "08:00" },
-  };
-  localStorage.setItem("facet.idle", JSON.stringify(mine));
-  Object.assign(idleCfg, idleConfig(pack.settings.idle, mine));
-  idleTimer.line();                 // the new gap starts now
-  showIdle();
-}
-showIdle();
-for (const id of ["s-idle", "s-idle-min", "s-idle-max", "s-quiet", "s-quiet-start", "s-quiet-end"]) $(id).onchange = saveIdle;
-$("s-followup").checked = autoListen;
-$("s-followup").onchange = (e) => {
-  autoListen = e.target.checked;
-  localStorage.setItem("facet.followup", autoListen ? "1" : "0");
-  if (!autoListen && audio.vad) { audio.cancelListen(); face.setState("idle"); }
+const LOCAL = {
+  "facet.volume": () => audio.setVolume(Number(localStorage.getItem("facet.volume") ?? 1)),
+  "facet.captions": () => {
+    showCaptions = localStorage.getItem("facet.captions") !== "0";
+    if (!showCaptions) $("caption").classList.remove("show");
+  },
+  "facet.switch": () => { face.switchFx = localStorage.getItem("facet.switch") === "fade" ? "fade" : "swipe"; },
+  "facet.idle": () => { Object.assign(idleCfg, idleConfig(pack.settings.idle, idleMine())); idleTimer.line(); },
+  "facet.followup": () => {
+    autoListen = localStorage.getItem("facet.followup") !== "0";
+    if (!autoListen && audio.vad) { audio.cancelListen(); face.setState("idle"); }
+  },
+  "facet.framed": () => document.body.classList.toggle("framed", localStorage.getItem("facet.framed") === "1"),
+  "facet.round": () => { const on = localStorage.getItem("facet.round") === "1"; $("bezel").classList.toggle("round", on); face.round = on; },
 };
+LOCAL["facet.framed"](); LOCAL["facet.round"]();
 // ---- cameras: looking, and eyes that follow you ------------------------------------------
 // Both off until turned on here. This computer's webcams are kept here: the look tool uses the
 // one the persona picks (the first, facing you, unless asked about another); with following
@@ -836,7 +815,7 @@ function closePanel() {
   $("panel-frame").src = "about:blank";
   if (localStorage.getItem("facet.custom-personas") !== panelPersonas) location.reload();
 }
-for (const id of ["studio-link", "people-link", "integrations-link"]) {
+for (const id of ["studio-link", "people-link", "integrations-link", "devices-link"]) {
   $(id).addEventListener("click", (e) => {
     if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;   // a new tab or window: as asked
     e.preventDefault();
@@ -848,6 +827,7 @@ addEventListener("message", (e) => {
 });
 
 addEventListener("storage", (e) => {
+  if (LOCAL[e.key]) { LOCAL[e.key](); return; }   // Sound & display, changed on the Devices page
   // The admin key, saved on the Integrations page: kept, so saving these settings doesn't drop it.
   if (e.key === "facet.settings") {
     try { settings.adminKey = JSON.parse(e.newValue || "{}").adminKey || ""; } catch { /* left as it was */ }
@@ -863,14 +843,16 @@ addEventListener("storage", (e) => {
 
 // ---- pictures on the face (picture.js) ------------------------------------------------------------
 // The persona's show_picture, and the face of someone it doesn't know when it asks who they are.
-// Just the picture: no title under it (the persona says what it is).
+// Just the picture: no title under it (the persona says what it is). A GIF from GIPHY
+// gets their small mark in the corner, as their terms ask.
 let lastLook = null;                  // {url, faces, at}: the last picture sent to the face catalog
 let pictureTimer, pictureUrl = null;
 const PICTURE_MS = 12000;
-function showPicture(src, ms = PICTURE_MS) {
-  const fig = $("picture"), img = fig.querySelector("img");
+function showPicture(src, ms = PICTURE_MS, via = "") {
+  const fig = $("picture"), img = fig.querySelector("img"), mark = fig.querySelector(".via");
   return new Promise((resolve) => {
     img.onload = () => {
+      mark.textContent = via ? `via ${via}` : "";
       fig.hidden = false;
       requestAnimationFrame(() => fig.classList.add("show"));
       clearTimeout(pictureTimer);
@@ -923,11 +905,12 @@ brain.show = async ({ what, query, name, url, caption: text = "" } = {}) => {
   if (what === "gif") {
     const base = toolOrigin();
     if (!base) return "GIFs need the tool server, and there isn't one.";
-    const r = await fetch(`${base}/picture/gif/find?q=${encodeURIComponent(query || text || "")}`,
+    if (gifRating() === "off") return "GIFs are turned off here: show a picture instead (what: find).";
+    const r = await fetch(`${base}/picture/gif/find?rating=${gifRating()}&q=${encodeURIComponent(query || text || "")}`,
       { headers: toolHeaders(), signal: AbortSignal.timeout(10000) }).catch(() => null);
     const g = r?.ok ? await r.json() : null;
     if (!g?.url) return `Couldn't find a GIF of ${query || "that"}.`;
-    return await showPicture(g.url) ? `Showing a GIF: ${g.title}.` : "Couldn't show it.";
+    return await showPicture(g.url, PICTURE_MS, g.via || "GIPHY") ? `Showing a GIF: ${g.title}.` : "Couldn't show it.";
   }
   if (what === "find") {
     const f = await findPicture(query || text).catch(() => null);
@@ -1184,15 +1167,6 @@ if (invoke) {
   shareRefresh = () => { if ($("s-share").value !== "off") invoke("share_set", { cfg: cfg($("s-share").value) }).then(show); };
   invoke("share_status").then(show);
 }
-// Display toggles, applied immediately and remembered. Default is the full window.
-function displayToggle(id, key, apply) {
-  const on = localStorage.getItem(key) === "1";
-  $(id).checked = on;
-  apply(on);
-  $(id).onchange = (e) => { apply(e.target.checked); localStorage.setItem(key, e.target.checked ? "1" : "0"); };
-}
-displayToggle("s-frame", "facet.framed", (on) => document.body.classList.toggle("framed", on));
-displayToggle("s-round", "facet.round", (on) => { $("bezel").classList.toggle("round", on); face.round = on; });
 
 // ---- kiosk / fullscreen: the face takes over the whole screen ------------------------
 let wakeLock = null, cursorTimer;

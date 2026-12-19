@@ -546,7 +546,7 @@ bool mcp_gif(const char *find, int max, const char *path, char *title, size_t tl
     char v[256], u[512];
     query_value(v, sizeof(v), find ? find : "");
     if (!v[0]) { strlcpy(title, "Say what GIF to show.", tl); return false; }
-    snprintf(u, sizeof(u), "%.*s/picture/gif?max=%d&find=%s", (int)origin, s_url, max, v);
+    snprintf(u, sizeof(u), "%.*s/picture/gif?max=%d&rating=%s&find=%s", (int)origin, s_url, max, dev_gifs(), v);
     pic_head_t ph = {0};
     esp_http_client_config_t cfg = { .crt_bundle_attach = esp_crt_bundle_attach, .url = u, .method = HTTP_METHOD_GET,
                                      .timeout_ms = 30000, .buffer_size = 2048, .event_handler = on_pic_header, .user_data = &ph };

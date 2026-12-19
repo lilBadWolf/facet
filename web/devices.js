@@ -1,0 +1,420 @@
+// The Devices page: every Facet and its own settings.
+// - This computer: this app's sound and display (localStorage; the face page applies a change at
+//   once through the storage event).
+// - A board: its settings kept on the board (its /api endpoints, device.js): name and room, volume,
+//   brightness, how a persona change looks, which GIFs it may show, its PIN, firmware, Wi-Fi
+//   networks and microSD card; and Send personas, with the ones to send ticked (kept per board).
+import "./keys.js";   // first: moves saved data from older key names
+import { hostOf, deviceSettings } from "./servers.js";
+import { loadPack, loadSettings } from "./store.js";
+import { sharedServers } from "./share.js";
+import { Brain } from "./brain.js";
+import { idleConfig } from "./idle.js";
+import { sendToDevice, knownDevices, setDeviceAddress, wifiList, wifiAdd, wifiForget, parseWifiFile, deviceCheck, deviceInfo, deviceFormatCard, rememberDevice,
+  deviceRename, deviceLevels, compareVersions, bundledFirmware, pinFor, devicePin, unlockDevice, deviceUpdate,
+  bundledFirmwareImage, validPin } from "./device.js";
+import { devicePicker } from "./devicepick.js";
+
+const $ = (id) => document.getElementById(id);
+const addr = () => $("dev-addr").value.trim();
+function say(text, err = false) { $("dev-msg").textContent = text; $("dev-msg").classList.toggle("err", err); }
+const SECTIONS = ["sec-send", "sec-name", "sec-levels", "sec-pin", "sec-fw", "sec-wifi", "sec-sd"];
+
+const pack = await loadPack();
+const settings = loadSettings(pack);                         // the same settings as the face page
+const shared = await sharedServers();                       // opened via the desktop app's "Share on network"
+if (shared) Object.assign(settings, shared, { routes: {} });
+const brain = new Brain(pack, settings);                    // its servers and recorded lines, for sending
+
+const canFind = !!window.__TAURI__?.core?.invoke && !shared;
+let local = false;                                          // This computer picked, not a board
+const picker = devicePicker({ addr: $("dev-addr"), list: $("dev-found"), scan: $("dev-scan"), say,
+  onPick: () => { local = false; $("this-pc").classList.remove("on"); $("sec-local").hidden = true; refresh(); }, canFind });
+
+// Ask the picked Facet everything and show its settings; a Facet that doesn't answer shows none.
+async function refresh() {
+  const a = addr();
+  for (const id of SECTIONS) $(id).hidden = true;
+  if (local) return;
+  $("dev-pin").value = "";
+  $("check-out").textContent = "";
+  if (!a) return;
+  try {
+    const info = await deviceInfo(a);
+    if (info.device !== "facet" || addr() !== a) return;
+    rememberDevice(a, info.name || "");
+    picker.show();
+    showSend(a, info);
+    $("dev-name").value = info.name && info.name !== "Facet" ? info.name : "";
+    $("dev-room-row").hidden = info.room === undefined;   // firmware from before rooms
+    $("dev-room").value = info.room || "";
+    $("sec-name").hidden = false;
+    if (typeof info.volume === "number") {             // firmware from before these: no sliders
+      $("dev-vol").value = info.volume; $("dev-bright").value = info.brightness;
+      $("dev-switch-row").hidden = !info.transition;   // 0.1.4 on
+      if (info.transition) $("dev-switch").value = info.transition;
+      $("dev-gifs-row").hidden = !info.gifs;           // 0.1.5 on
+      if (info.gifs) $("dev-gifs").value = info.gifs;
+      $("sec-levels").hidden = false;
+    }
+    await showPin(a, info);
+    await showFirmware(info);
+    showCard(info);
+    $("sec-wifi").hidden = false;
+    refreshWifi();
+  } catch (e) {
+    if (addr() === a) say(`Couldn't reach the Facet at ${a}: ${e.message || e}`, true);
+  }
+}
+
+// ---- name and room ----
+$("dev-rename").onclick = async () => {
+  const a = addr(), name = $("dev-name").value.trim();
+  if (!/^[A-Za-z0-9 ._'-]{0,24}$/.test(name)) { say("A name is up to 24 letters, digits, spaces and . _ ' -", true); return; }
+  $("dev-rename").disabled = true;
+  try {
+    const r = await deviceRename(a, name);
+    rememberDevice(r.address, r.name, a);
+    picker.renamed(a, r);
+    say(name ? `Named it ${r.name}. On the network it's now ${r.host}.local.` : `Name cleared: it's Facet again, at ${r.host}.local.`);
+  } catch (e) {
+    say(e.needsPin ? "Unlock this Facet with its PIN first." : `Couldn't rename it: ${e.message || e}`, true);
+  } finally { $("dev-rename").disabled = false; }
+};
+$("dev-name").addEventListener("keydown", (e) => { if (e.key === "Enter") $("dev-rename").click(); });
+$("dev-room-set").onclick = async () => {
+  const room = $("dev-room").value.trim();
+  $("dev-room-set").disabled = true;
+  try {
+    const r = await deviceLevels(addr(), { room });
+    $("dev-room").value = r.room ?? room;
+    say(room ? `This Facet is in the ${room} now.` : "Room cleared.");
+  } catch (e) {
+    say(e.needsPin ? "Unlock this Facet with its PIN first." : `Couldn't set the room: ${e.message || e}`, true);
+  } finally { $("dev-room-set").disabled = false; }
+};
+$("dev-room").addEventListener("keydown", (e) => { if (e.key === "Enter") $("dev-room-set").click(); });
+
+// ---- screen and sound ----
+// Sliders: sent a moment after you stop moving them, so the device writes its flash once.
+const levelTimers = {};
+for (const [id, key] of [["dev-vol", "volume"], ["dev-bright", "brightness"]]) {
+  $(id).addEventListener("input", () => {
+    clearTimeout(levelTimers[key]);
+    const a = addr(), value = Number($(id).value);
+    levelTimers[key] = setTimeout(() => deviceLevels(a, { [key]: value })
+      .catch((e) => say(e.needsPin ? "Unlock this Facet with its PIN first." : `Couldn't change the ${key}: ${e.message || e}`, true)), 250);
+  });
+}
+$("dev-switch").addEventListener("change", () => {
+  deviceLevels(addr(), { transition: $("dev-switch").value })
+    .catch((e) => say(e.needsPin ? "Unlock this Facet with its PIN first." : `Couldn't change how personas change: ${e.message || e}`, true));
+});
+$("dev-gifs").addEventListener("change", () => {
+  const v = $("dev-gifs").value;
+  deviceLevels(addr(), { gifs: v })
+    .then(() => say(v === "off" ? "This Facet won't show GIFs." : `This Facet shows GIFs rated ${v.toUpperCase()} and milder.`))
+    .catch((e) => say(e.needsPin ? "Unlock this Facet with its PIN first." : `Couldn't change the GIFs: ${e.message || e}`, true));
+});
+
+// ---- PIN ----
+// None yet (set one), set and known here (change or remove), or set and not known here (unlock).
+// Firmware from before 0.1.4 has no PIN: no section.
+let pinState = "none";                  // none | known | locked
+async function showPin(a, info) {
+  if (typeof info.pin !== "boolean") return;
+  pinState = !info.pin ? "none" : "locked";
+  if (info.pin && pinFor(a)) {
+    try { await unlockDevice(a, pinFor(a)); pinState = "known"; } catch { /* stale: ask again */ }
+  }
+  $("dev-pin-label").textContent = { none: "PIN (none: anyone on your Wi-Fi can change this Facet)",
+    known: "PIN (set; type a new one to change it)", locked: "This Facet has a PIN: enter it to change anything" }[pinState];
+  $("dev-pin-set").textContent = pinState === "locked" ? "Unlock" : pinState === "known" ? "Change" : "Set PIN";
+  $("dev-pin-off").hidden = pinState !== "known";
+  $("sec-pin").hidden = false;
+}
+$("dev-pin-set").onclick = async () => {
+  const pin = $("dev-pin").value.trim();
+  if (!pin || !validPin(pin)) { say("A PIN is 4 to 8 digits.", true); return; }
+  try {
+    if (pinState === "locked") { await unlockDevice(addr(), pin); say("Unlocked: this app remembers the PIN for this Facet."); }
+    else { await devicePin(addr(), pin); say("PIN set. This app remembers it; other apps will ask for it."); }
+    refresh();
+  } catch (e) { say(`Couldn't: ${e.message || e}`, true); }
+};
+$("dev-pin-off").onclick = async () => {
+  try { await devicePin(addr(), ""); say("PIN removed."); refresh(); }
+  catch (e) { say(`Couldn't remove it: ${e.message || e}`, true); }
+};
+
+// ---- firmware and servers ----
+async function showFirmware(info) {
+  const el = $("dev-fw");
+  el.classList.remove("old");
+  $("dev-update").hidden = true;
+  const have = info.firmware, latest = await bundledFirmware();
+  $("sec-fw").hidden = false;
+  if (!have) {
+    el.textContent = `This Facet's firmware is older than 0.1.3${latest ? `; flash ${latest} from the flasher` : ""} for names, volume and brightness.`;
+    el.classList.add("old");
+    return;
+  }
+  const cmp = compareVersions(have, latest), ota = compareVersions(have, "0.1.4") !== -1;
+  el.textContent = cmp !== -1 ? `Firmware ${have}.`
+    : ota ? `Firmware ${have}: ${latest} is out.`
+    : `Firmware ${have}: ${latest} is out. Flash it once by USB from the flasher; after that it updates over Wi-Fi.`;
+  el.classList.toggle("old", cmp === -1);
+  $("dev-update").hidden = !(cmp === -1 && ota);
+}
+$("dev-update").onclick = async () => {
+  const b = $("dev-update");
+  const bytes = await bundledFirmwareImage();
+  if (!bytes) { say("This app doesn't carry a firmware image to send.", true); return; }
+  b.disabled = true;
+  try {
+    const r = await deviceUpdate(addr(), bytes, (step) => say(step === "sending"
+      ? "Sending the firmware… (half a minute; its screen shows UPDATING)" : "It's restarting with the new firmware…"));
+    say(`Updated to ${r.info?.firmware || r.version}. Everything on it stays as it was.`);
+    refresh();
+  } catch (e) {
+    say(e.status === 404 ? "This Facet's firmware can't update over Wi-Fi yet: flash it once by USB from the flasher."
+      : `The update didn't go: ${e.message || e}`, true);
+  } finally { b.disabled = false; }
+};
+const JOB = { chat: "chat", stt: "speech-to-text", tts: "voice" };
+$("dev-check").onclick = async () => {
+  const out = $("check-out");
+  const show = (t, err = false) => { out.textContent = t; out.classList.toggle("err", err); };
+  $("dev-check").disabled = true;
+  show("Asking the Facet to reach its servers…");
+  try {
+    const r = await deviceCheck(addr());
+    const lines = (r.servers || []).map((s) => {
+      const what = (s.jobs || []).map((j) => JOB[j] || j).join(", ");
+      return s.error ? `✗ ${what} (${hostOf(s.url)}): ${s.error}` : `✓ ${what} (${hostOf(s.url)}), ${s.ms} ms`;
+    });
+    show(lines.join("\n") || "The Facet has no model servers set.", (r.servers || []).some((s) => s.error));
+  } catch (e) {
+    show(/^404/.test(e.message) ? "This Facet's firmware is too old to check its servers: update it from the flasher first."
+      : `Couldn't reach the Facet: ${e.message || e}`, true);
+  } finally { $("dev-check").disabled = false; }
+};
+
+// ---- Wi-Fi networks ----
+function wifiSay(text, err = false) { $("wifi-msg").textContent = text; $("wifi-msg").classList.toggle("err", err); }
+function showWifi(w) {
+  $("wifi-list").replaceChildren(...(w.networks || []).map((ssid) => {
+    const row = document.createElement("div");
+    row.className = "wifi-net";
+    const name = document.createElement("span");
+    name.textContent = ssid;
+    if (ssid === w.current) {
+      const now = document.createElement("small");
+      now.textContent = ` connected, ${w.rssi} dBm`;
+      name.append(now);
+    }
+    const forget = document.createElement("button");
+    forget.type = "button"; forget.className = "btn"; forget.textContent = "Forget";
+    forget.onclick = async () => {
+      if (ssid === w.current && !confirm(`Forget ${ssid}? The Facet stays on it until the connection drops, then joins another known network.`)) return;
+      try { showWifi(await wifiForget(addr(), ssid)); wifiSay(`Forgot ${ssid}.`); }
+      catch (e) { wifiSay(`Couldn't forget it: ${e.message || e}`, true); }
+    };
+    row.append(name, forget);
+    return row;
+  }));
+  if (!w.networks?.length) wifiSay("No networks saved yet.");
+}
+async function refreshWifi() {
+  $("wifi-list").replaceChildren();
+  wifiSay("Asking the Facet…");
+  try { const w = await wifiList(addr()); wifiSay(""); showWifi(w); }
+  catch (e) {
+    wifiSay(e.needsPin ? "Unlock this Facet with its PIN (above) to see its networks."
+      : /^404/.test(e.message) ? "This Facet's firmware is too old to keep several networks: update it from the flasher first."
+      : `Couldn't ask: ${e.message || e}`, true);
+  }
+}
+async function addWifi(networks) {
+  try {
+    const w = await wifiAdd(addr(), networks);
+    showWifi(w);
+    const bad = w.errors?.length ? ` Not added: ${w.errors.join(", ")}.` : "";
+    const n = networks.length - (w.errors?.length || 0);
+    wifiSay(`Added ${n} network${n === 1 ? "" : "s"}.${bad}`, !!bad);
+  } catch (e) { wifiSay(`Couldn't add: ${e.message || e}`, true); }
+}
+$("wifi-add").onclick = async () => {
+  try {
+    const [n] = parseWifiFile(JSON.stringify([{ ssid: $("wifi-ssid").value, password: $("wifi-pass").value }]));
+    await addWifi([n]);
+    $("wifi-ssid").value = $("wifi-pass").value = "";
+  } catch (e) { wifiSay(e.message, true); }
+};
+$("wifi-load").onclick = () => $("wifi-file").click();
+$("wifi-file").onchange = async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  try { await addWifi(parseWifiFile(await file.text())); }
+  catch (err) { wifiSay(err.message, true); }
+};
+
+// ---- microSD card ----
+function showCard(info) {
+  const sd = info.sd;
+  $("sec-sd").hidden = false;
+  $("dev-sd-format").hidden = !sd?.card && !sd?.unreadable;
+  $("sd-note").textContent = !sd ? "This Facet's firmware doesn't use a card yet: update it first."
+    : sd.unreadable ? "There's a card, but it isn't FAT32 (most cards over 32 GB come as exFAT). Format it to use it."
+    : !sd.card ? "No microSD card in this Facet. With one (FAT32), Send to device can put ready-made lines on it."
+    : `A card with ${(sd.free / 1e9).toFixed(1)} GB free, for ready-made lines.`;
+}
+$("dev-sd-format").onclick = async () => {
+  const a = addr(), btn = $("dev-sd-format");
+  const name = $("dev-name").value || a;
+  if (!confirm(`Erase everything on the microSD card in ${name} and make it FAT32?\n\n`
+    + "Whatever is on the card now (photos, files) is gone for good. Facet only keeps ready-made lines there.")) return;
+  btn.disabled = true;
+  say("Formatting the card… (up to half a minute)");
+  try {
+    await deviceFormatCard(a);
+    say("The card is ready for ready-made lines.");
+  } catch (e) {
+    say(e.needsPin ? "Unlock this Facet with its PIN first." : `Couldn't format the card: ${e.message || e}`, true);
+  } finally {
+    btn.disabled = false;
+    refresh();
+  }
+};
+
+// ---- This computer: sound & display ----
+function pickLocal() {
+  local = true;
+  picker.clear();
+  $("this-pc").classList.add("on");
+  for (const id of SECTIONS) $(id).hidden = true;
+  showLocal();
+  $("sec-local").hidden = false;
+}
+$("this-pc").onclick = pickLocal;
+const idleMine = () => JSON.parse(localStorage.getItem("facet.idle") || "{}");
+function showLocal() {
+  const vol = Number(localStorage.getItem("facet.volume") ?? 1);
+  $("l-volume").value = Math.round(vol * 100);
+  $("l-volume-out").textContent = `${Math.round(vol * 100)}%`;
+  $("l-captions").checked = localStorage.getItem("facet.captions") !== "0";
+  $("l-followup").checked = (localStorage.getItem("facet.followup") ?? (pack.settings.listen?.follow_up === false ? "0" : "1")) !== "0";
+  const idle = idleConfig(pack.settings.idle, idleMine());
+  $("l-idle").checked = idle.enabled;
+  $("l-idle-min").value = idle.min_minutes; $("l-idle-max").value = idle.max_minutes;
+  $("l-quiet").checked = idle.quiet_hours.enabled;
+  $("l-quiet-start").value = idle.quiet_hours.start; $("l-quiet-end").value = idle.quiet_hours.end;
+  $("l-idle-more").hidden = !idle.enabled;
+  $("l-quiet-times").hidden = !idle.quiet_hours.enabled;
+  $("l-switch").value = localStorage.getItem("facet.switch") === "fade" ? "fade" : "swipe";
+  $("l-gifs").value = ["g", "pg", "pg-13", "r", "off"].includes(localStorage.getItem("facet.gifs")) ? localStorage.getItem("facet.gifs") : "g";
+  $("l-frame").checked = localStorage.getItem("facet.framed") === "1";
+  $("l-round").checked = localStorage.getItem("facet.round") === "1";
+}
+$("l-volume").oninput = () => {
+  localStorage.setItem("facet.volume", String($("l-volume").value / 100));
+  $("l-volume-out").textContent = `${$("l-volume").value}%`;
+};
+const flag = (id, key) => { $(id).onchange = () => localStorage.setItem(key, $(id).checked ? "1" : "0"); };
+flag("l-captions", "facet.captions"); flag("l-followup", "facet.followup");
+flag("l-frame", "facet.framed"); flag("l-round", "facet.round");
+$("l-switch").onchange = () => localStorage.setItem("facet.switch", $("l-switch").value);
+$("l-gifs").onchange = () => localStorage.setItem("facet.gifs", $("l-gifs").value);
+function saveIdle() {
+  const lo = Math.max(1, Number($("l-idle-min").value) || 5), hi = Math.max(lo, Number($("l-idle-max").value) || lo);
+  localStorage.setItem("facet.idle", JSON.stringify({
+    enabled: $("l-idle").checked, min_minutes: lo, max_minutes: hi,
+    quiet_hours: { enabled: $("l-quiet").checked, start: $("l-quiet-start").value || "22:00", end: $("l-quiet-end").value || "08:00" },
+  }));
+  showLocal();
+}
+for (const id of ["l-idle", "l-idle-min", "l-idle-max", "l-quiet", "l-quiet-start", "l-quiet-end"]) $(id).onchange = saveIdle;
+
+// ---- send personas ----
+// Which to send, kept per board ({address: [ids]}); at first, the ones shown (not hidden in Studio).
+const PICKS = "facet.sendPicks";
+const shownIds = () => pack.personas.filter((p) => p.available !== false).map((p) => p.id);
+const picksFor = (a) => JSON.parse(localStorage.getItem(PICKS) || "{}")[a] || shownIds();
+function savePicks() {
+  const all = JSON.parse(localStorage.getItem(PICKS) || "{}");
+  all[addr()] = [...$("send-list").querySelectorAll("input:checked")].map((c) => c.value);
+  localStorage.setItem(PICKS, JSON.stringify(all));
+}
+function sendSay(text, err = false) { $("send-msg").textContent = text; $("send-msg").classList.toggle("err", err); }
+function showSend(a, info) {
+  const on = new Set(picksFor(a));
+  $("send-list").replaceChildren(...pack.personas.map((p) => {
+    const l = document.createElement("label"), c = document.createElement("input");
+    c.type = "checkbox"; c.value = p.id; c.checked = on.has(p.id); c.onchange = savePicks;
+    l.append(c, p.name || p.id);
+    if (p.available === false) { const h = document.createElement("small"); h.textContent = "hidden"; l.append(h); }
+    return l;
+  }));
+  showReady(info);
+  sendSay("");
+  $("sec-send").hidden = false;
+  if (location.hash === "#send") $("sec-send").scrollIntoView({ block: "nearest" });
+}
+const tickAll = (ids) => { for (const c of $("send-list").querySelectorAll("input")) c.checked = !ids || ids.includes(c.value); savePicks(); };
+$("send-all").onclick = () => tickAll(null);
+$("send-shown").onclick = () => tickAll(shownIds());
+// "Send ready-made lines": a choice kept here, offered only when the Facet has a microSD card.
+const READY_NOTE = $("dev-ready-note").textContent;
+$("dev-ready").onchange = () => localStorage.setItem("facet.sendReady", $("dev-ready").checked ? "1" : "0");
+function showReady(info) {
+  const sd = info?.sd, box = $("dev-ready");
+  box.disabled = !sd?.card;
+  box.checked = !box.disabled && localStorage.getItem("facet.sendReady") !== "0";
+  $("dev-ready-note").textContent = !sd ? "This Facet's firmware can't take them yet: update it first."
+    : sd.unreadable ? "This Facet has a card, but it isn't FAT32 (most cards over 32 GB come as exFAT). Format it below."
+    : !sd.card ? "No microSD card found in this Facet. It needs one, formatted FAT32 (most cards over 32 GB come as exFAT)."
+    : `${READY_NOTE.replace(/ Needs a microSD card.*$/s, "")} Its card has ${(sd.free / 1e9).toFixed(1)} GB free.`;
+}
+async function readyTake(p, text) {
+  try { return await brain.speechCache.get(brain.speechReq(p, text)); } catch { return null; }
+}
+$("dev-send").onclick = async () => {
+  const a = addr(), bar = $("dev-prog");
+  const ids = [...$("send-list").querySelectorAll("input:checked")].map((c) => c.value);
+  if (!ids.length) { sendSay("Tick at least one persona.", true); return; }
+  setDeviceAddress(a);
+  $("dev-send").disabled = true;
+  bar.hidden = false; bar.value = 0;
+  try {
+    if (!brain.servers.checked) await brain.servers.refresh();
+    const { builtinIds, ...rest } = pack;
+    // The device gets this app's model picks and servers (a shared page's relays mean nothing to it).
+    const s = shared ? rest.settings : deviceSettings(rest.settings, settings, brain.servers);
+    // Whether the chat model takes pictures: the board then passes camera_look's pictures on
+    // (the cameras themselves live on the tool server; this computer's webcams stay here).
+    delete s.cameras;
+    s.vision = { ...(s.vision || {}), pictures: brain.servers.vision(s.llm.model) !== false };
+    // Just the ticked ones, hidden or not, in the Studio's order.
+    const chosen = { ...pack, personas: pack.personas.filter((p) => ids.includes(p.id)).map((p) => ({ ...p, available: true })) };
+    const withReady = $("dev-ready").checked && !$("dev-ready").disabled;
+    const r = await sendToDevice(a, chosen, s, (text, f) => { sendSay(text); bar.value = f; }, withReady ? readyTake : null);
+    const lines = !withReady || !r.card ? ""
+      : `, with ${r.ready} ready-made line${r.ready === 1 ? "" : "s"}`
+        + (r.missing ? ` (${r.missing} not recorded yet: record them under Ready-made lines in Persona Studio, then send again)` : "");
+    sendSay(`Sent ${ids.length} persona${ids.length === 1 ? "" : "s"}, ${(r.bytes / 1e6).toFixed(1)} MB${lines}. The device restarts with them in a few seconds.`);
+    rememberDevice(a, knownDevices().find((d) => d.address === a)?.name || "");
+  } catch (e) {
+    sendSay(`Couldn't send: ${e.message || e}`, true);
+  } finally {
+    $("dev-send").disabled = false;
+    setTimeout(() => { bar.hidden = true; }, 1500);
+  }
+};
+addEventListener("storage", (e) => { if (local && e.key?.startsWith("facet.")) showLocal(); });
+
+// Start: from Studio's Send to device (#send), on a board (Find picks one); else on This computer,
+// with Find listing the boards around it.
+picker.show();
+if (location.hash === "#send") { if (canFind) picker.find(); else refresh(); }
+else { pickLocal(); if (canFind) picker.find(false).then(() => local && picker.clear()); }

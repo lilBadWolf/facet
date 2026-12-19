@@ -104,6 +104,7 @@ static esp_err_t on_info(httpd_req_t *req)
     cJSON_AddNumberToObject(o, "volume", dev_volume());
     cJSON_AddNumberToObject(o, "brightness", dev_brightness());
     cJSON_AddStringToObject(o, "transition", dev_fade() ? "fade" : "swipe");
+    cJSON_AddStringToObject(o, "gifs", dev_gifs());
     cJSON_AddBoolToObject(o, "pin", *dev_pin() != 0);
     // Why it last started (a surprise restart shows here: "panic", "brownout", "watchdog").
     static const char *const why[] = { [ESP_RST_POWERON] = "power on", [ESP_RST_SW] = "restart", [ESP_RST_PANIC] = "panic",
@@ -476,24 +477,27 @@ static esp_err_t on_name(httpd_req_t *req)
 }
 
 // Volume, brightness, persona change: {"volume": 0..100, "brightness": 10..100,
-// "transition": "swipe" | "fade"}, any of them. Applied at once.
+// "transition": "swipe" | "fade", "room": "Kitchen", "gifs": "g" | "pg" | "pg-13" | "r" | "off"}, any of
+// them. Applied at once.
 static esp_err_t on_device(httpd_req_t *req)
 {
     cJSON *j = read_json(req);
     const cJSON *v = cJSON_GetObjectItem(j, "volume"), *b = cJSON_GetObjectItem(j, "brightness"),
-                *t = cJSON_GetObjectItem(j, "transition"), *rm = cJSON_GetObjectItem(j, "room");
+                *t = cJSON_GetObjectItem(j, "transition"), *rm = cJSON_GetObjectItem(j, "room"),
+                *gf = cJSON_GetObjectItem(j, "gifs");
     int fade = !t ? -1 : !cJSON_IsString(t) ? 2 : !strcmp(t->valuestring, "fade") ? 1 : !strcmp(t->valuestring, "swipe") ? 0 : 2;
-    esp_err_t err = !j || (!cJSON_IsNumber(v) && !cJSON_IsNumber(b) && !t && !rm) ? ESP_ERR_INVALID_ARG
+    esp_err_t err = !j || (!cJSON_IsNumber(v) && !cJSON_IsNumber(b) && !t && !rm && !gf) ? ESP_ERR_INVALID_ARG
         : (cJSON_IsNumber(v) || cJSON_IsNumber(b) || t) ? dev_set(cJSON_IsNumber(v) ? v->valueint : -1, cJSON_IsNumber(b) ? b->valueint : -1, fade)
         : ESP_OK;
     if (err == ESP_OK && rm) err = cJSON_IsString(rm) ? dev_set_room(rm->valuestring) : ESP_ERR_INVALID_ARG;
+    if (err == ESP_OK && gf) err = cJSON_IsString(gf) ? dev_set_gifs(gf->valuestring) : ESP_ERR_INVALID_ARG;
     cJSON_Delete(j);
     if (err == ESP_ERR_INVALID_ARG)
-        return reply(req, "400 Bad Request", "{\"error\":\"volume is 0..100, brightness 10..100, transition swipe or fade, room up to 24 letters, digits, spaces and . _ ' -\"}");
+        return reply(req, "400 Bad Request", "{\"error\":\"volume is 0..100, brightness 10..100, transition swipe or fade, room up to 24 letters, digits, spaces and . _ ' -, gifs g, pg, pg-13, r or off\"}");
     if (err != ESP_OK) return reply(req, "500 Internal Server Error", "{\"error\":\"couldn't save it\"}");
-    char out[160];
-    snprintf(out, sizeof(out), "{\"volume\":%d,\"brightness\":%d,\"transition\":\"%s\",\"room\":\"%s\"}",
-             dev_volume(), dev_brightness(), dev_fade() ? "fade" : "swipe", dev_room());
+    char out[192];
+    snprintf(out, sizeof(out), "{\"volume\":%d,\"brightness\":%d,\"transition\":\"%s\",\"room\":\"%s\",\"gifs\":\"%s\"}",
+             dev_volume(), dev_brightness(), dev_fade() ? "fade" : "swipe", dev_room(), dev_gifs());
     return reply(req, "200 OK", out);
 }
 

@@ -97,6 +97,34 @@ esp_err_t dev_set_room(const char *room)
     return ESP_OK;
 }
 
+// The GIFs a persona may show (GIPHY's rating, mildest first) or "off" for none. G until set.
+static const char *const GIF_RATINGS[] = { "g", "pg", "pg-13", "r", "off" };
+static int s_gifs = -1;
+
+const char *dev_gifs(void)
+{
+    if (s_gifs < 0) s_gifs = load("gifs", 0, 0, sizeof(GIF_RATINGS) / sizeof(*GIF_RATINGS) - 1);
+    return GIF_RATINGS[s_gifs];
+}
+
+esp_err_t dev_set_gifs(const char *rating)
+{
+    int i = 0, n = sizeof(GIF_RATINGS) / sizeof(*GIF_RATINGS);
+    while (i < n && strcmp(rating, GIF_RATINGS[i])) i++;
+    if (i == n) return ESP_ERR_INVALID_ARG;
+    if (!strcmp(rating, dev_gifs())) return ESP_OK;
+    nvs_handle_t h;
+    esp_err_t err = nvs_open("dev", NVS_READWRITE, &h);
+    if (err != ESP_OK) return err;
+    err = nvs_set_u8(h, "gifs", i);
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    if (err != ESP_OK) return err;
+    s_gifs = i;
+    ESP_LOGI(TAG, "GIFs: %s", rating);
+    return ESP_OK;
+}
+
 // The PIN: 4 to 8 digits, or none. With one set, everything that changes the device over the
 // network asks for it (server.c). Holding BOOT and Key3 together for PIN_CLEAR_MS clears it
 // (main.c): whoever has the board in hand can always get back in.

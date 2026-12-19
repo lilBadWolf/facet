@@ -13,7 +13,7 @@
   <div id="bezel">
     <canvas id="face" width="960" height="960" aria-label="Animated persona face"></canvas>
     <div id="caption" aria-live="polite"></div>
-    <figure id="picture" hidden><img alt=""></figure>
+    <figure id="picture" hidden><img alt=""><small class="via"></small></figure>
     <button id="replay" hidden title="Say that again (R)" aria-label="Replay the last thing said">
       <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M4 12a8 8 0 1 0 2.6-5.9M4 4v5h5"/></svg>
     </button>
@@ -38,7 +38,7 @@
   <p id="status"></p>
 </main>
 
-<!-- Persona Studio, People and Integrations open over the face, so it keeps running (camera, listening). -->
+<!-- Persona Studio, People, Integrations and Devices open over the face, so it keeps running (camera, listening). -->
 <div id="panel" hidden><iframe id="panel-frame" title="Admin" allow="camera; microphone; autoplay; clipboard-write"></iframe></div>
 
 <aside id="drawer" hidden>
@@ -50,6 +50,7 @@
       <a class="admin-btn" id="studio-link" href="studio.html">Persona Studio</a>
       <a class="admin-btn" id="people-link" href="people.html">People</a>
       <a class="admin-btn" id="integrations-link" href="integrations.html">Integrations</a>
+      <a class="admin-btn" id="devices-link" href="devices.html">Devices</a>
     </div>
     <p class="hint" id="s-cam-note"></p>
   </details>
@@ -59,27 +60,6 @@
     <label title="How the other Facets in the house know this one (for messages and reminders)">This Facet's name <input id="s-facet-name" maxlength="40" spellcheck="false"></label>
     <label title="Where it is: personas pass messages and reminders to the Facet in a room">Room <input id="s-facet-room" maxlength="40" placeholder="e.g. Office" spellcheck="false"></label>
     <label title="The town or area the house is in: for the weather and places nearby, without asking">Home <input id="s-home" maxlength="60" placeholder="e.g. Springfield" spellcheck="false"></label>
-  </details>
-
-  <details class="d-sec" id="d-display" open>
-    <summary><h2 id="h-display">Sound &amp; display</h2></summary>
-    <label class="range">Volume <output id="s-volume-out">100%</output>
-      <input type="range" id="s-volume" min="0" max="100" step="1" value="100"></label>
-    <label class="check"><input type="checkbox" id="s-captions" checked> Show captions (what the persona says)</label>
-    <label class="check"><input type="checkbox" id="s-followup" checked> Listen for my answer when the persona asks a question</label>
-    <label class="check"><input type="checkbox" id="s-idle" checked> Idle lines (the persona talks to itself now and then)</label>
-    <div id="s-idle-more" class="idle-more">
-      <label class="inline">Every <input type="number" id="s-idle-min" min="1" max="240" step="1"> to
-        <input type="number" id="s-idle-max" min="1" max="240" step="1"> minutes</label>
-      <label class="check" title="No idle lines then: when one would be due, it goes to sleep instead. Woken, it answers as usual."><input type="checkbox" id="s-quiet" checked> Quiet hours (it dozes off instead)</label>
-      <label class="inline" id="s-quiet-times">From <input type="time" id="s-quiet-start"> to <input type="time" id="s-quiet-end"></label>
-    </div>
-    <label>Persona change <select id="s-switch">
-      <option value="swipe">Swipe (slides across)</option>
-      <option value="fade">Fade (dims to dark and back)</option>
-    </select></label>
-    <label class="check"><input type="checkbox" id="s-frame"> Device frame (preview the 2.16" screen)</label>
-    <label class="check"><input type="checkbox" id="s-round"> Round display mask</label>
   </details>
 
   <details class="d-sec" id="d-servers" open>
@@ -130,10 +110,6 @@
     <div class="row" id="s-share-enable-row" hidden><button id="s-share-enable">Enable Tailscale Serve…</button></div>
   </details>
 
-  <details class="d-sec" id="d-device" open>
-    <summary><h2>Device</h2></summary>
-    <p class="hint">Have a Waveshare ESP32-S3-Touch-AMOLED-2.16? <a href="flash.html">Flash it from the browser</a>.</p>
-  </details>
 </aside>
 <button id="gear" title="Settings" aria-controls="drawer">⚙</button>
 <button id="kiosk" title="Fullscreen face (F)">⛶</button>

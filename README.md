@@ -93,8 +93,9 @@ your network or tailnet (⚙ Settings → Share on network), with a QR code to o
 The board runs the same personas on its own over Wi-Fi: hold the screen to talk, swipe to
 change persona, tap the side button to replay, hold it to sleep. It looks things up with
 the same MCP tools, and Home Assistant can add it as an Assist satellite to play
-announcements. **Studio → Send to device** puts your personas on it (faces, cloned voices
-and personalities) with no reflashing.
+announcements. **Devices → Send personas** puts the personas you pick on it (faces, cloned
+voices and personalities) with no reflashing; the Devices page also holds each board's own
+settings, and this computer's.
 
 **Flash it from the desktop app** (Windows, or Chrome/Edge on the web face): ⚙ Settings →
 Device → flasher, plug the board in over USB-C and click Install. When it's done, the flasher

@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Devices · Facet</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:,">
+<style>
+  body { overflow: auto; height: auto; min-height: 100%; }
+  .bar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+    padding: 10px max(16px, calc((100vw - 1100px) / 2 + 20px)); background: rgba(0,0,0,.86);
+    backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+  .bar h1 { font-size: 17px; margin: 0; color: var(--accent); letter-spacing: .04em; }
+  .bar .back { color: var(--muted); text-decoration: none; font-size: 14px; }
+  .bar .back:hover { color: var(--ink); }
+  #dev-msg { margin: 0; font-size: 13px; color: var(--muted); white-space: pre-line; flex: 1 1 260px; }
+  #dev-msg.err { color: #ff8a80; }
+  main { max-width: 1100px; margin: 0 auto; padding: 18px 16px 48px; display: grid; gap: 18px; }
+  @media (min-width: 960px) { main { grid-template-columns: 1fr 1fr; align-items: start; } }
+  .card { padding: 12px 16px 16px; border-radius: 12px; background: rgba(255,255,255,.04); border: 1px solid var(--line); }
+  .card h2 { font-size: 16px; margin: 0 0 4px; color: var(--accent); }
+  .wide { grid-column: 1 / -1; }
+  .hint { color: var(--muted); font-size: 13px; margin: 6px 0 0; }
+  .hint.old { color: #ffcc80; }
+  .btn { padding: 7px 12px; border-radius: 9px; border: 1px solid var(--line); background: var(--panel); color: var(--ink);
+    cursor: pointer; white-space: nowrap; font: inherit; }
+  .btn:hover:not(:disabled) { border-color: #2f3f2f; }
+  .btn:disabled { opacity: .45; cursor: default; }
+  .btn.primary { border-color: var(--accent); color: var(--accent); }
+  .btn.danger { color: #ff8a80; }
+  label.f { display: block; margin: 12px 0 0; font-size: 13px; color: var(--muted); }
+  label.f input:not([type=range]), label.f select { display: block; width: 100%; margin-top: 4px; padding: 8px 10px;
+    border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); font: inherit; }
+  label.f input:focus, label.f select:focus { outline: none; border-color: var(--accent); }
+  label.f input[type=range] { width: 100%; accent-color: var(--accent); }
+  .dev-row { display: flex; gap: 8px; align-items: end; }
+  .dev-row label { flex: 1; }
+  .buttons { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  #dev-found { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+  #dev-found:empty { display: none; }
+  #dev-found .dev-item { display: flex; gap: 6px; }
+  #dev-found .dev-item > button:first-child { flex: 1; text-align: left; }
+  #dev-found button.on { border-color: var(--accent); }
+  #dev-found small { color: var(--muted); margin-left: 6px; }
+  #dev-pin { max-width: 12em; }
+  #this-pc-row { display: flex; margin-top: 10px; }
+  #this-pc { flex: 1; text-align: left; }
+  #this-pc.on { border-color: var(--accent); }
+  #this-pc small { color: var(--muted); margin-left: 6px; }
+  .card label.check { display: flex; gap: 8px; align-items: flex-start; margin-top: 10px; font-size: 14px; }
+  .card label.check small { display: block; color: var(--muted); font-size: 12px; }
+  .card label.inline { display: block; margin-top: 10px; font-size: 13px; color: var(--muted); }
+  .card label.inline input { width: 5.5em; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--line);
+    background: var(--panel); color: var(--ink); font: inherit; }
+  .card label.inline input[type=time] { width: auto; }
+  #l-idle-more { margin-left: 26px; }
+  #send-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 4px 12px; margin-top: 10px; }
+  #send-list label { display: flex; gap: 6px; align-items: center; font-size: 14px; }
+  #send-list small { color: var(--muted); }
+  #dev-prog { width: 100%; margin-top: 10px; accent-color: var(--accent); }
+  #send-msg { white-space: pre-line; }
+  #send-msg:empty { display: none; }
+  #send-msg.err { color: #ff8a80; }
+  .hint a { color: var(--accent); }
+  #wifi-list { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
+  #wifi-list:empty { display: none; }
+  .wifi-net { display: flex; align-items: center; gap: 8px; }
+  .wifi-net span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .wifi-net small { color: var(--accent); }
+  #wifi-msg:empty, #check-out:empty { display: none; }
+  #wifi-msg.err, #check-out.err { color: #ff8a80; }
+  #check-out { white-space: pre-line; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="bar">
+  <a class="back" href="index.html">‹ Face</a>
+  <h1>Devices</h1>
+  <p id="dev-msg" role="status"></p>
+</div>
+<main>
+  <section class="card wide" aria-labelledby="pick-title">
+    <h2 id="pick-title">Your Facets</h2>
+    <div class="dev-item" id="this-pc-row"><button class="btn" id="this-pc" type="button">This computer
+      <small>this app's own face, sound and display</small></button></div>
+    <div id="dev-found"></div>
+    <div class="dev-row">
+      <label class="f">Address on your Wi-Fi (type one to add a Facet)
+        <input id="dev-addr" placeholder="192.168.1.60" spellcheck="false" autocomplete="off"></label>
+      <button class="btn" id="dev-scan" type="button" hidden title="Look for Facets on your Wi-Fi">Find</button>
+    </div>
+    <p class="hint">Pick one to change its settings or send it personas. Have a Waveshare ESP32-S3-Touch-AMOLED-2.16?
+      <a href="flash.html">Flash it from the browser</a>.</p>
+  </section>
+
+  <section class="card" id="sec-local" hidden aria-labelledby="local-title">
+    <h2 id="local-title">Sound &amp; display</h2>
+    <label class="f">Volume <output id="l-volume-out">100%</output>
+      <input type="range" id="l-volume" min="0" max="100" step="1" value="100"></label>
+    <label class="check"><input type="checkbox" id="l-captions"> Show captions (what the persona says)</label>
+    <label class="check"><input type="checkbox" id="l-followup"> Listen for my answer when the persona asks a question</label>
+    <label class="check"><input type="checkbox" id="l-idle"> Idle lines (the persona talks to itself now and then)</label>
+    <div id="l-idle-more">
+      <label class="inline">Every <input type="number" id="l-idle-min" min="1" max="240" step="1"> to
+        <input type="number" id="l-idle-max" min="1" max="240" step="1"> minutes</label>
+      <label class="check" title="No idle lines then: when one would be due, it goes to sleep instead. Woken, it answers as usual."><input type="checkbox" id="l-quiet"> Quiet hours (it dozes off instead)</label>
+      <label class="inline" id="l-quiet-times">From <input type="time" id="l-quiet-start"> to <input type="time" id="l-quiet-end"></label>
+    </div>
+    <label class="f">Persona change <select id="l-switch">
+      <option value="swipe">Swipe (slides across)</option>
+      <option value="fade">Fade (dims to dark and back)</option>
+    </select></label>
+    <label class="f" title="GIPHY's ratings: the personas show GIFs this rating and milder">GIFs the personas may show <select id="l-gifs">
+      <option value="g">G: fine for everyone</option>
+      <option value="pg">PG</option>
+      <option value="pg-13">PG-13</option>
+      <option value="r">R</option>
+      <option value="off">None (no GIFs)</option>
+    </select></label>
+    <label class="check"><input type="checkbox" id="l-frame"> Device frame (preview the 2.16" screen)</label>
+    <label class="check"><input type="checkbox" id="l-round"> Round display mask</label>
+  </section>
+
+  <section class="card" id="sec-send" hidden aria-labelledby="send-title">
+    <h2 id="send-title">Send personas</h2>
+    <p class="hint">Puts the personas you tick on this Facet over Wi-Fi: faces, cloned voices, personalities, and your captions
+      setting. It starts on the persona showing in the face page (if sent), then restarts with them. Whatever was on it is replaced.</p>
+    <div id="send-list"></div>
+    <div class="buttons">
+      <button class="btn" id="send-all" type="button">All</button>
+      <button class="btn" id="send-shown" type="button" title="The ones not hidden in Persona Studio">Shown ones</button>
+    </div>
+    <label class="check"><input type="checkbox" id="dev-ready">
+      <span>Send ready-made lines
+        <small id="dev-ready-note">Greetings and idle lines as you recorded them under Ready-made lines, so they play
+          at once. Needs a microSD card in the board (FAT32).</small></span></label>
+    <progress id="dev-prog" max="1" value="0" hidden></progress>
+    <p class="hint" id="send-msg"></p>
+    <div class="buttons"><button class="btn primary" id="dev-send" type="button">Send</button></div>
+  </section>
+
+  <section class="card" id="sec-name" hidden aria-labelledby="name-title">
+    <h2 id="name-title">Name and room</h2>
+    <div class="dev-row">
+      <label class="f">This Facet's name
+        <input id="dev-name" placeholder="Facet" maxlength="24" spellcheck="false" autocomplete="off"
+          title="Letters, digits, spaces and . _ ' - (up to 24). Home Assistant and the Facet's own screen show it too."></label>
+      <button class="btn" id="dev-rename" type="button" title="Name this Facet; with several, name each one">Rename</button>
+    </div>
+    <div class="dev-row" id="dev-room-row" hidden>
+      <label class="f">Room
+        <input id="dev-room" placeholder="Kitchen" maxlength="24" spellcheck="false" autocomplete="off"
+          title="Where this Facet is. Other Facets' personas see it, so one persona can know another is in the kitchen."></label>
+      <button class="btn" id="dev-room-set" type="button">Set room</button>
+    </div>
+  </section>
+
+  <section class="card" id="sec-levels" hidden aria-labelledby="levels-title">
+    <h2 id="levels-title">Sound &amp; display</h2>
+    <label class="f">Volume <input type="range" id="dev-vol" min="0" max="100" step="5"></label>
+    <label class="f">Brightness <input type="range" id="dev-bright" min="10" max="100" step="5"
+      title="Asleep, the screen dims to a third of this"></label>
+    <label class="f" id="dev-switch-row" hidden>Persona change <select id="dev-switch">
+      <option value="swipe">Swipe (slides across)</option>
+      <option value="fade">Fade (dims to dark and back)</option>
+    </select></label>
+    <label class="f" id="dev-gifs-row" hidden>GIFs the personas may show <select id="dev-gifs">
+      <option value="g">G: fine for everyone</option>
+      <option value="pg">PG</option>
+      <option value="pg-13">PG-13</option>
+      <option value="r">R</option>
+      <option value="off">None (no GIFs)</option>
+    </select></label>
+  </section>
+
+  <section class="card" id="sec-pin" hidden aria-labelledby="pin-title">
+    <h2 id="pin-title">PIN</h2>
+    <div class="dev-row">
+      <label class="f"><span id="dev-pin-label">PIN</span>
+        <input id="dev-pin" type="password" inputmode="numeric" maxlength="8" placeholder="4 to 8 digits" autocomplete="off"
+          title="With a PIN, nobody else on your Wi-Fi can change this Facet. Forgot it? Hold BOOT and the side button on the board together for 5 seconds."></label>
+      <button class="btn" id="dev-pin-set" type="button">Set PIN</button>
+      <button class="btn" id="dev-pin-off" type="button" hidden title="Anyone on your Wi-Fi can change it again">Remove</button>
+    </div>
+  </section>
+
+  <section class="card" id="sec-fw" hidden aria-labelledby="fw-title">
+    <h2 id="fw-title">Firmware and servers</h2>
+    <p class="hint" id="dev-fw"></p>
+    <div class="buttons">
+      <button class="btn" id="dev-update" type="button" hidden
+        title="Sends the firmware this app carries; the Facet checks it, restarts into it and keeps everything">Update over Wi-Fi</button>
+      <button class="btn" id="dev-check" type="button"
+        title="Ask the Facet whether it can reach its model servers (and trusts their certificates, over https)">Check servers</button>
+    </div>
+    <p class="hint" id="check-out"></p>
+  </section>
+
+  <section class="card" id="sec-wifi" hidden aria-labelledby="wifi-title">
+    <h2 id="wifi-title">Wi-Fi networks</h2>
+    <p class="hint">The networks this Facet knows (up to 8). It joins the strongest one in range, and moves to a
+      clearly stronger one when its signal gets weak. Passwords go to the board and never come back.</p>
+    <div id="wifi-list"></div>
+    <div class="dev-row">
+      <label class="f">Network <input id="wifi-ssid" spellcheck="false" autocomplete="off" maxlength="32"></label>
+      <label class="f">Password <input id="wifi-pass" type="password" autocomplete="new-password" maxlength="64" placeholder="(none: open)"></label>
+      <button class="btn" id="wifi-add" type="button">Add</button>
+    </div>
+    <div class="buttons">
+      <button class="btn" id="wifi-load" type="button" title='A JSON file: {"networks": [{"ssid": "…", "password": "…"}]}'>Load from a file…</button>
+      <input type="file" id="wifi-file" accept=".json,application/json" hidden>
+    </div>
+    <p class="hint" id="wifi-msg"></p>
+  </section>
+
+  <section class="card" id="sec-sd" hidden aria-labelledby="sd-title">
+    <h2 id="sd-title">microSD card</h2>
+    <p class="hint" id="sd-note"></p>
+    <div class="buttons">
+      <button class="btn danger" id="dev-sd-format" type="button" hidden
+        title="Erases the card in this Facet and makes it FAT32, so it can hold ready-made lines">Format the card…</button>
+    </div>
+  </section>
+</main>
+<script type="module" src="panel.js"></script>
+<script type="module" src="devices.js"></script>
+</body>
+</html>
