@@ -10,21 +10,21 @@ export const SHOW_TOOL = {
       "Use it when asking who someone is (show their face first: what=\"unknown\"), when someone asks " +
       "to see what you saw, someone's face, or what something looks like (\"what does Dora the Explorer " +
       "look like?\", the Eiffel Tower, a platypus), or on your own when a picture would help: talking about " +
-      "ducks, show a duck (what=\"find\"). Now and then, not every turn. Say what you're showing.",
+      "ducks, show a duck (what=\"find\"). For fun or a reaction, an animated GIF (what=\"gif\": a happy " +
+      "dance, a thumbs up, a dancing cat). Now and then, not every turn. Say what you're showing.",
     parameters: {
       type: "object",
       properties: {
         what: {
           type: "string",
-          enum: ["find", "last", "unknown", "person", "web"],
-          description: "find: a picture of anything that isn't someone you know: a thing, animal, place, landmark, food, famous person or character (give query); last: the last picture you looked at or got from a tool; unknown: the face(s) " +
+          enum: ["find", "gif", "last", "unknown", "person", "web"],
+          description: "find: a picture of anything that isn't someone you know: a thing, animal, place, landmark, food, famous person or character (give query); gif: an animated GIF (give query); last: the last picture you looked at or got from a tool; unknown: the face(s) " +
             "you didn't recognize in your last look; person: the face of someone you know (give name); " +
             "web: a picture at a web address (give url)",
         },
-        query: { type: "string", description: "For find: what to show, in a few words (\"mallard duck\", \"Eiffel Tower\")" },
+        query: { type: "string", description: "For find or gif: what to show, in a few words (\"mallard duck\", \"Eiffel Tower\", \"happy dance\")" },
         name: { type: "string", description: "For person: their name" },
         url: { type: "string", description: "For web: the picture's https address" },
-        caption: { type: "string", description: "A few words under the picture (optional)" },
       },
       required: ["what"],
     },

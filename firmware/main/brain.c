@@ -44,13 +44,14 @@ static char *s_last_pic;                 // the last picture a tool brought in (
 static const char SHOW_TOOL[] =
     "{\"type\":\"function\",\"function\":{\"name\":\"show_picture\",\"description\":\"Show a picture on your "
     "screen for a few seconds, for the people in the room to see. Use it when someone asks to see something, "
-    "or what something looks like (a place, an animal, a famous person or a character), or on your own when a picture would help: talking about ducks, show a duck (what=find). Now and then, "
+    "or what something looks like (a place, an animal, a famous person or a character), or on your own when a picture would help: talking about ducks, show a duck (what=find). For fun or a "
+    "reaction, an animated GIF (what=gif: a happy dance, a thumbs up, a dancing cat). Now and then, "
     "not every turn. Say what you're showing.\",\"parameters\":{\"type\":\"object\",\"properties\":{"
-    "\"what\":{\"type\":\"string\",\"enum\":[\"find\",\"last\",\"web\"],\"description\":\"find: a picture of a "
-    "thing, animal, place, landmark, food, famous person or character (give query); last: the last picture a camera showed you; web: a "
+    "\"what\":{\"type\":\"string\",\"enum\":[\"find\",\"gif\",\"last\",\"web\"],\"description\":\"find: a picture of a "
+    "thing, animal, place, landmark, food, famous person or character (give query); gif: an animated GIF (give query); last: the last picture a camera showed you; web: a "
     "picture at a web address (give url)\"},\"query\":{\"type\":\"string\",\"description\":\"For find: what to "
     "show, in a few words\"},\"url\":{\"type\":\"string\",\"description\":\"For web: the picture's https "
-    "address\"},\"caption\":{\"type\":\"string\",\"description\":\"A few words under the picture (optional)\"}},"
+    "address\"}},"
     "\"required\":[\"what\"]}}}";
 #define PIC_MAX 460                      // inside the screen's rounded corners
 
@@ -65,6 +66,22 @@ static char *show_picture(const char *args)
     char title[96], said[160];
     int w = 0, h = 0;
     uint16_t *px = NULL;
+    if (!strcmp(what, "gif")) {
+        // Two files in turn: the next GIF never overwrites the one on screen.
+        static int turn;
+        char file[48], lv[56];
+        turn ^= 1;
+        snprintf(file, sizeof(file), STORAGE "/pic%d.gif", turn);
+        if (!query || !*query) query = caption;
+        bool ok = mcp_gif(query ? query : "", 240, file, title, sizeof(title));
+        if (ok) {
+            snprintf(lv, sizeof(lv), "A:%s", file);
+            face_show_gif(lv, 12000);
+            snprintf(said, sizeof(said), "Showing a GIF: %s.", title);
+        } else snprintf(said, sizeof(said), "Couldn't show it: %s", title[0] ? title : "no GIF.");
+        cJSON_Delete(a);
+        return strdup(said);
+    }
     if (!strcmp(what, "last")) {
         if (!s_last_pic) { cJSON_Delete(a); return strdup("You haven't seen a picture from a camera yet."); }
         px = mcp_picture(NULL, NULL, s_last_pic, PIC_MAX, PIC_MAX, &w, &h, title, sizeof(title));
@@ -77,7 +94,7 @@ static char *show_picture(const char *args)
     }
     if (!px) snprintf(said, sizeof(said), "Couldn't show it: %s", title[0] ? title : "no picture.");
     else {
-        face_show_picture(px, w, h, caption && *caption ? caption : title, 12000);
+        face_show_picture(px, w, h, 12000);
         snprintf(said, sizeof(said), title[0] ? "Showing a picture: %s." : "Showing it.", title);
     }
     cJSON_Delete(a);

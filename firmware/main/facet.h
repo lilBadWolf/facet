@@ -142,8 +142,9 @@ void face_set_state(face_state_t s);
 face_state_t face_get_state(void);        // the state most recently set
 void face_set_expression(const char *expr);
 void face_caption(const char *text);
-void face_show_picture(uint16_t *px, int w, int h, const char *title, int ms);   // takes px (RGB565); a tap closes it
+void face_show_picture(uint16_t *px, int w, int h, int ms);   // takes px (RGB565); a tap closes it
 void face_hide_picture(void);
+void face_show_gif(const char *path, int ms);   // an animated GIF over the face ("A:/storage/...")
 void face_set_awake(bool awake);       // asleep: NO SIGNAL, dimmed
 void face_boot(int pct, int upto);     // boot progress: shows pct, creeps toward upto while waiting; -1 ends it
 void face_brightness_changed(void);  // dev_brightness() changed: the screen follows

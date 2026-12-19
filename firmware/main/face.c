@@ -99,15 +99,15 @@ static const char *volatile s_expr_pending;
 static char s_caption_pending[160];
 static volatile bool s_caption_dirty;
 
-// A picture over the face (face_show_picture): RGB565 pixels from the tool server's /picture,
+// A picture over the face (face_show_picture), just the picture: RGB565 pixels from the tool server's /picture,
 // handed over from the brain task and put up by the LVGL timer; a tap or its time closes it.
-static lv_obj_t *s_pic, *s_pic_img, *s_pic_label;
+static lv_obj_t *s_pic, *s_pic_img, *s_pic_gif;
+static char s_pic_gif_new[64], s_pic_gif_path[64];   // a GIF to show (face_show_gif), and the one showing
 static lv_image_dsc_t s_pic_dsc;
 static uint16_t *s_pic_px;                        // shown (owned here)
 static portMUX_TYPE s_pic_mux = portMUX_INITIALIZER_UNLOCKED;
 static uint16_t *s_pic_new;                       // waiting to be shown
 static int s_pic_w, s_pic_h, s_pic_ms;
-static char s_pic_title[96];
 static volatile bool s_pic_hide;
 static int64_t s_pic_until;                       // when it closes by itself (us)
 static void picture_update(void);
@@ -712,11 +712,34 @@ static void picture_update(void)
     taskENTER_CRITICAL(&s_pic_mux);
     uint16_t *px = s_pic_new;
     int w = s_pic_w, h = s_pic_h, ms = s_pic_ms;
-    char title[sizeof(s_pic_title)];
-    strlcpy(title, s_pic_title, sizeof(title));
+    char gif[sizeof(s_pic_gif_new)];
+    strlcpy(gif, s_pic_gif_new, sizeof(gif));
     s_pic_new = NULL;
+    s_pic_gif_new[0] = 0;
     taskEXIT_CRITICAL(&s_pic_mux);
+    if (gif[0]) {
+        strlcpy(s_pic_gif_path, gif, sizeof(s_pic_gif_path));
+        lv_gif_set_src(s_pic_gif, s_pic_gif_path);
+        if (lv_gif_is_loaded(s_pic_gif)) {
+            int gw = lv_image_get_src_width(s_pic_gif), gh = lv_image_get_src_height(s_pic_gif);
+            if (gw > 0 && gh > 0) lv_image_set_scale(s_pic_gif, (uint32_t)(fminf(460.f / gw, 460.f / gh) * 256));
+            lv_obj_center(s_pic_gif);
+            lv_gif_resume(s_pic_gif);
+            lv_image_set_src(s_pic_img, NULL);
+            lv_image_cache_drop(&s_pic_dsc);
+            free(s_pic_px);
+            s_pic_px = NULL;
+            lv_obj_set_hidden(s_pic_img, true);
+            lv_obj_set_hidden(s_pic_gif, false);
+            lv_obj_set_hidden(s_pic, false);
+            lv_obj_move_foreground(s_pic);
+            s_pic_until = esp_timer_get_time() + (int64_t)ms * 1000;
+            s_pic_hide = false;
+        } else ESP_LOGW(TAG, "couldn't open the GIF %s", s_pic_gif_path);
+    }
     if (px) {
+        lv_obj_set_hidden(s_pic_gif, true);
+        lv_obj_set_hidden(s_pic_img, false);
         lv_image_cache_drop(&s_pic_dsc);
         memset(&s_pic_dsc, 0, sizeof(s_pic_dsc));
         s_pic_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
@@ -729,8 +752,6 @@ static void picture_update(void)
         lv_image_set_src(s_pic_img, &s_pic_dsc);
         free(s_pic_px);                           // the one before, no longer drawn
         s_pic_px = px;
-        lv_label_set_text(s_pic_label, title);
-        lv_obj_set_hidden(s_pic_label, !title[0]);
         lv_obj_set_hidden(s_pic, false);
         lv_obj_move_foreground(s_pic);
         s_pic_until = esp_timer_get_time() + (int64_t)ms * 1000;
@@ -739,6 +760,7 @@ static void picture_update(void)
     bool up = !lv_obj_has_flag(s_pic, LV_OBJ_FLAG_HIDDEN);
     if (up && (s_pic_hide || s_asleep || esp_timer_get_time() > s_pic_until)) {
         lv_obj_set_hidden(s_pic, true);
+        if (lv_gif_is_loaded(s_pic_gif)) lv_gif_pause(s_pic_gif);
         lv_image_set_src(s_pic_img, NULL);
         lv_image_cache_drop(&s_pic_dsc);
         free(s_pic_px);
@@ -919,7 +941,7 @@ esp_err_t face_init(void)
     lv_label_set_text(s_caption, "");
     lv_obj_align(s_caption, LV_ALIGN_BOTTOM_MID, 0, -40);
 
-    // The picture: over everything, black around it, its title under it; a tap closes it.
+    // The picture: over everything, black around it; a tap closes it.
     s_pic = lv_obj_create(scr);
     lv_obj_remove_style_all(s_pic);
     lv_obj_set_size(s_pic, W, H);
@@ -931,17 +953,10 @@ esp_err_t face_init(void)
     s_pic_img = lv_image_create(s_pic);
     lv_obj_center(s_pic_img);
     lv_obj_set_clickable(s_pic_img, false);
-    s_pic_label = lv_label_create(s_pic);
-    lv_obj_set_width(s_pic_label, 400);
-    lv_obj_set_style_text_color(s_pic_label, lv_color_white(), 0);
-    lv_obj_set_style_text_font(s_pic_label, &lv_font_montserrat_22, 0);
-    lv_obj_set_style_text_align(s_pic_label, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_bg_color(s_pic_label, lv_color_black(), 0);
-    lv_obj_set_style_bg_opa(s_pic_label, LV_OPA_60, 0);
-    lv_obj_set_style_pad_all(s_pic_label, 6, 0);
-    lv_obj_set_style_radius(s_pic_label, 8, 0);
-    lv_label_set_long_mode(s_pic_label, LV_LABEL_LONG_DOT);
-    lv_obj_align(s_pic_label, LV_ALIGN_BOTTOM_MID, 0, -28);
+    s_pic_gif = lv_gif_create(s_pic);
+    lv_gif_set_color_format(s_pic_gif, LV_COLOR_FORMAT_RGB565);
+    lv_obj_set_hidden(s_pic_gif, true);
+    lv_obj_set_clickable(s_pic_gif, false);
     lv_obj_set_hidden(s_pic, true);
 
     s_rig = rig_for("facet");
@@ -966,14 +981,22 @@ void face_caption(const char *text)
 
 // Shows a picture over the face for ms (a tap closes it sooner). Takes px: w x h RGB565, malloc'd
 // (PSRAM is fine). Any task.
-void face_show_picture(uint16_t *px, int w, int h, const char *title, int ms)
+void face_show_picture(uint16_t *px, int w, int h, int ms)
 {
     taskENTER_CRITICAL(&s_pic_mux);
     uint16_t *old = s_pic_new;
     s_pic_new = px;
     s_pic_w = w; s_pic_h = h; s_pic_ms = ms;
-    strlcpy(s_pic_title, title ? title : "", sizeof(s_pic_title));
     taskEXIT_CRITICAL(&s_pic_mux);
     free(old);                                    // one that never got shown
 }
 void face_hide_picture(void) { s_pic_hide = true; }
+
+// Shows an animated GIF over the face for ms: path as LVGL opens it ("A:/storage/…"). Any task.
+void face_show_gif(const char *path, int ms)
+{
+    taskENTER_CRITICAL(&s_pic_mux);
+    strlcpy(s_pic_gif_new, path, sizeof(s_pic_gif_new));
+    s_pic_ms = ms;
+    taskEXIT_CRITICAL(&s_pic_mux);
+}

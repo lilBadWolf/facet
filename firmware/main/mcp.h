@@ -16,4 +16,5 @@ char *mcp_memory(const char *persona_id, const char *query, const char *about, c
 bool mcp_can_remember(void);                // the tool server has memory_remember
 uint16_t *mcp_picture(const char *find, const char *url, const char *data, int max_w, int max_h,
                       int *w, int *h, char *title, size_t tl);   // RGB565 for the screen (/picture), or NULL
+bool mcp_gif(const char *find, int max, const char *path, char *title, size_t tl);   // a GIF (/picture/gif) saved to path
 char *mcp_voice(const int16_t *pcm, size_t samples, int rate, const char *present);   // who said it, by voice (malloc'd), or NULL; any task

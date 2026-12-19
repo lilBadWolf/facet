@@ -533,3 +533,47 @@ uint16_t *mcp_picture(const char *find, const char *url, const char *data, int m
     free(body);
     return px;
 }
+
+// An animated GIF for the screen (the tool server's GET /picture/gif, from GIPHY, made small),
+// saved to path. Answers true, with its title; false with why in title.
+bool mcp_gif(const char *find, int max, const char *path, char *title, size_t tl)
+{
+    title[0] = 0;
+    if (!s_url[0]) { strlcpy(title, "There's no tool server to get GIFs from.", tl); return false; }
+    const char *scheme = strstr(s_url, "://");
+    const char *pth = scheme ? strchr(scheme + 3, '/') : NULL;
+    size_t origin = pth ? (size_t)(pth - s_url) : strlen(s_url);
+    char v[256], u[512];
+    query_value(v, sizeof(v), find ? find : "");
+    if (!v[0]) { strlcpy(title, "Say what GIF to show.", tl); return false; }
+    snprintf(u, sizeof(u), "%.*s/picture/gif?max=%d&find=%s", (int)origin, s_url, max, v);
+    pic_head_t ph = {0};
+    esp_http_client_config_t cfg = { .crt_bundle_attach = esp_crt_bundle_attach, .url = u, .method = HTTP_METHOD_GET,
+                                     .timeout_ms = 30000, .buffer_size = 2048, .event_handler = on_pic_header, .user_data = &ph };
+    esp_http_client_handle_t hc = esp_http_client_init(&cfg);
+    if (!hc) return false;
+    http_auth(hc, s_key);
+    bool ok = false;
+    if (esp_http_client_open(hc, 0) == ESP_OK) {
+        int64_t len = esp_http_client_fetch_headers(hc);
+        int status = esp_http_client_get_status_code(hc);
+        if (ph.title[0]) { strlcpy(title, ph.title, tl); unpercent(title); }
+        if (status == 200 && len < 3 * 1024 * 1024) {
+            FILE *f = fopen(path, "wb");
+            char *buf = malloc(8192);
+            int64_t got = 0;
+            int n = 0;
+            while (f && buf && (n = esp_http_client_read(hc, buf, 8192)) > 0) {
+                if (fwrite(buf, 1, n, f) != (size_t)n) { n = -1; break; }
+                got += n;
+            }
+            free(buf);
+            if (f) fclose(f);
+            ok = f && n == 0 && got > 6 && (len <= 0 || got == len);
+            if (!ok) { remove(path); strlcpy(title, "The GIF didn't come through.", tl); }
+        } else if (!title[0]) strlcpy(title, status == 404 ? "Couldn't find a GIF of that." : "Couldn't get the GIF.", tl);
+    } else strlcpy(title, "The tool server didn't answer.", tl);
+    esp_http_client_cleanup(hc);
+    ESP_LOGI(TAG, "gif %s: %s \"%s\"", find, ok ? "saved" : "failed", title);
+    return ok;
+}

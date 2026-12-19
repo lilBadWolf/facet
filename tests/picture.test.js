@@ -23,7 +23,7 @@ test("only real web pictures are shown", () => {
   assert.ok(!webPictureOk("javascript:alert(1)"));
   assert.ok(!webPictureOk("file:///c:/x.jpg"));
   assert.ok(!webPictureOk("not a url"));
-  assert.deepEqual(SHOW_TOOL.function.parameters.properties.what.enum, ["find", "last", "unknown", "person", "web"]);
+  assert.deepEqual(SHOW_TOOL.function.parameters.properties.what.enum, ["find", "gif", "last", "unknown", "person", "web"]);
 });
 
 test("find: the best article's lead photo; its own photo when the lead is a logo; never a stray picture", async () => {

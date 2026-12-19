@@ -863,14 +863,14 @@ addEventListener("storage", (e) => {
 
 // ---- pictures on the face (picture.js) ------------------------------------------------------------
 // The persona's show_picture, and the face of someone it doesn't know when it asks who they are.
+// Just the picture: no title under it (the persona says what it is).
 let lastLook = null;                  // {url, faces, at}: the last picture sent to the face catalog
 let pictureTimer, pictureUrl = null;
 const PICTURE_MS = 12000;
-function showPicture(src, text = "", ms = PICTURE_MS) {
+function showPicture(src, ms = PICTURE_MS) {
   const fig = $("picture"), img = fig.querySelector("img");
   return new Promise((resolve) => {
     img.onload = () => {
-      fig.querySelector("figcaption").textContent = text;
       fig.hidden = false;
       requestAnimationFrame(() => fig.classList.add("show"));
       clearTimeout(pictureTimer);
@@ -920,27 +920,36 @@ async function personFace(name) {
 }
 brain.show = async ({ what, query, name, url, caption: text = "" } = {}) => {
   if (!powered) return "Your screen is off.";
+  if (what === "gif") {
+    const base = toolOrigin();
+    if (!base) return "GIFs need the tool server, and there isn't one.";
+    const r = await fetch(`${base}/picture/gif/find?q=${encodeURIComponent(query || text || "")}`,
+      { headers: toolHeaders(), signal: AbortSignal.timeout(10000) }).catch(() => null);
+    const g = r?.ok ? await r.json() : null;
+    if (!g?.url) return `Couldn't find a GIF of ${query || "that"}.`;
+    return await showPicture(g.url) ? `Showing a GIF: ${g.title}.` : "Couldn't show it.";
+  }
   if (what === "find") {
     const f = await findPicture(query || text).catch(() => null);
     if (!f) return `Couldn't find a picture of ${query || "that"}.`;
-    return await showPicture(f.url, text || f.title) ? `Showing a picture: ${f.title}.` : "Couldn't show it.";
+    return await showPicture(f.url) ? `Showing a picture: ${f.title}.` : "Couldn't show it.";
   }
   if (what === "unknown") {
     const u = await unknownFaces();
     if (!u) return "There's no face you don't know in your last look. Look first.";
-    return await showPicture(u.url, text) ? `Showing ${u.count === 1 ? "their face" : `those ${u.count} faces`}.` : "Couldn't show it.";
+    return await showPicture(u.url) ? `Showing ${u.count === 1 ? "their face" : `those ${u.count} faces`}.` : "Couldn't show it.";
   }
   if (what === "person") {
     const f = await personFace(name).catch(() => null);
     if (!f) return `You don't have a picture of ${name || "them"}.`;
-    return await showPicture(f.url, text || f.name) ? `Showing ${f.name}'s face.` : "Couldn't show it.";
+    return await showPicture(f.url) ? `Showing ${f.name}'s face.` : "Couldn't show it.";
   }
   if (what === "web") {
     if (!webPictureOk(url)) return "That's not a web address of a picture (it needs https).";
-    return await showPicture(url, text) ? "Showing it." : "That address didn't give a picture.";
+    return await showPicture(url) ? "Showing it." : "That address didn't give a picture.";
   }
   if (!brain.lastPicture) return "You haven't looked at anything yet.";
-  return await showPicture(brain.lastPicture, text) ? "Showing it." : "Couldn't show it.";
+  return await showPicture(brain.lastPicture) ? "Showing it." : "Couldn't show it.";
 };
 
 // ---- who comes and goes (presence.js) ---------------------------------------------------------
@@ -1048,7 +1057,7 @@ function sayArrival() {
   const e = pendingArrival;
   pendingArrival = null;
   // Someone it doesn't know: their face on the screen while it asks who they are.
-  if (e.strangers) unknownFaces(60000).then((u) => u && showPicture(u.url, "Who's this?")).catch(() => {});
+  if (e.strangers) unknownFaces(60000).then((u) => u && showPicture(u.url)).catch(() => {});
   brain.notice(arrivalText(e));
 }
 // The room's been empty a while: sleep (it wakes when someone comes in).
