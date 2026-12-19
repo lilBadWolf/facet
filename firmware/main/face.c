@@ -18,6 +18,9 @@
 #include "bsp/touch.h"
 #include "facet.h"
 #include "sprites.h"
+#include "storage.h"
+
+static const char *TAG = "face";
 
 void ui_ptt(bool down);          // main.c
 void ui_next_persona(int dir);   // main.c
@@ -73,6 +76,12 @@ static float s_mouth_x = W / 2, s_mouth_y = 340;          // the mouth on screen
 #define BREATH_S 5.5f
 static bool s_asleep;
 static bool s_sprite;
+// GIF face (a persona's face.rig "gif"): one GIF at a time from /storage/gifs, by slot, like
+// web/gifs.js gifSlot. Studio sends them at most 240 px; shown scaled up to fill the face.
+static lv_obj_t *s_gif;
+static bool s_gifmode;
+static const char *s_gif_slot;
+static char s_gif_path[96];
 static char s_rest[16];                                    // the persona's resting mood
 static const char *s_sprite_expr;                          // expression the sprites show
 static int s_eye_frame = -1, s_mouth_frame = -1;
@@ -144,6 +153,62 @@ static void set_sprite_mode(bool on)
     lv_obj_set_size(s_img_mouth, m.w, m.h);
 }
 
+// GIF mode on (the persona's face is GIFs) or off. The drawn face and sprites hide under it.
+static void set_gif_mode(bool on)
+{
+    s_gifmode = on;
+    s_gif_slot = NULL;
+    if (on) {
+        set_sprite_mode(false);
+        for (int i = 0; i < 2; i++) { lv_obj_set_hidden(s_eye[i], true); lv_obj_set_hidden(s_brow[i], true); }
+        lv_obj_set_hidden(s_mouth_line, true);
+        lv_obj_set_hidden(s_mouth_open, true);
+    } else if (lv_gif_is_loaded(s_gif)) lv_gif_pause(s_gif);
+    lv_obj_set_hidden(s_gif, !on);
+}
+
+static bool gif_has(const cJSON *gifs, const char *slot) { return cJSON_GetArraySize(cJSON_GetObjectItem(gifs, slot)) > 0; }
+
+// Which GIF slot for what the face is doing: asleep, listening, thinking come first; then a mood
+// that has GIFs; then speaking; else default.
+static const char *gif_slot(const cJSON *gifs)
+{
+    const char *e = s_expr->name;
+    bool mood = strcmp(e, "neutral") != 0;
+    const char *want = s_asleep ? "asleep" : s_state == ST_LISTENING ? "listening" : s_state == ST_THINKING ? "thinking"
+                     : mood && gif_has(gifs, e) ? e : s_state == ST_SPEAKING ? "speaking" : mood ? e : "default";
+    return gif_has(gifs, want) ? want : "default";
+}
+
+static void render_gif(float sx)
+{
+    const cJSON *gifs = cJSON_GetObjectItem(s_cur->face, "gifs");
+    const char *slot = gif_slot(gifs);
+    if (!s_gif_slot || strcmp(slot, s_gif_slot)) {
+        s_gif_slot = slot;
+        const cJSON *list = cJSON_GetObjectItem(gifs, slot);
+        int n = cJSON_GetArraySize(list);
+        const char *id = n ? cJSON_GetStringValue(cJSON_GetArrayItem(list, (int)(esp_random() % n))) : NULL;
+        if (id) {
+            snprintf(s_gif_path, sizeof(s_gif_path), "A:" STORAGE "/gifs/%s.gif", id);
+            lv_gif_set_src(s_gif, s_gif_path);
+            if (!lv_gif_is_loaded(s_gif)) ESP_LOGW(TAG, "GIF face: couldn't open %s", s_gif_path);
+            else {
+                int w = lv_image_get_src_width(s_gif), h = lv_image_get_src_height(s_gif);
+                if (w > 0 && h > 0) {
+                    float k = fminf(440.f / w, 440.f / h);
+                    lv_image_set_scale(s_gif, (uint32_t)(k * 256));
+                }
+                lv_gif_resume(s_gif);
+            }
+        }
+    }
+    int w = lv_obj_get_width(s_gif), h = lv_obj_get_height(s_gif);
+    int dx = (int)lroundf(sx + drift_x()), dy = s_asleep ? (int)lroundf(P[BOB].x * .6f + drift_y()) : 0;
+    lv_obj_set_pos(s_gif, W / 2 - w / 2 + dx, H / 2 - h / 2 + dy);
+    s_mouth_x = W / 2 + dx; s_mouth_y = 330 + dy;   // where sleep's z's start
+}
+
 // Sprite frames from the springs: which expression, how open the eyes and the mouth are.
 static void render_sprites(float sx)
 {
@@ -192,6 +257,7 @@ static void apply_persona(const persona_t *p, bool slide)
     strlcpy(s_rest, cJSON_IsString(rest) ? rest->valuestring : "neutral", sizeof(s_rest));
     set_sprite_mode(sprites_load(p->id));
     const cJSON *rig = cJSON_GetObjectItem(p->face, "rig");
+    set_gif_mode(cJSON_IsString(rig) && !strcmp(rig->valuestring, "gif") && gif_has(cJSON_GetObjectItem(p->face, "gifs"), "default"));
     s_rig = rig_for(cJSON_IsString(rig) ? rig->valuestring : "facet");
     const cJSON *pal = cJSON_GetObjectItem(p->face, "palette");
     s_primary = parse_color(pal, "primary", 0x7FE07A);
@@ -279,6 +345,7 @@ static void render_decorations(void);
 static void render(void)
 {
     float sc = P[SCALE].x, bob = P[BOB].x + drift_y(), sx = P[SLIDE].x;
+    if (s_gifmode) { render_gif(sx); render_decorations(); return; }
     if (s_sprite) { render_sprites(sx); render_decorations(); return; }
     sx += drift_x();
     for (int i = 0; i < 2; i++) {
@@ -790,6 +857,10 @@ esp_err_t face_init(void)
         lv_obj_set_hidden(*o, true);
         lv_obj_set_clickable(*o, false);
     }
+    s_gif = lv_gif_create(scr);
+    lv_gif_set_color_format(s_gif, LV_COLOR_FORMAT_RGB565);   // half the memory of the default ARGB8888
+    lv_obj_set_hidden(s_gif, true);
+    lv_obj_set_clickable(s_gif, false);
 
     for (int i = 0; i < 2; i++) {
         s_eye[i] = lv_obj_create(scr);

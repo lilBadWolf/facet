@@ -84,3 +84,10 @@ CONFIG_FATFS_ALLOC_PREFER_EXTRAM=y
 # Updates over Wi-Fi (server.c /api/ota): a new firmware boots on probation and the bootloader
 # goes back to the old one unless it marks itself good (main.c, once it's up).
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+# GIF faces (a persona's face.rig "gif"): LVGL's GIF player, reading the GIFs Studio sent
+# (/storage/gifs/<id>.gif) through LVGL's file system, as A:/storage/...
+CONFIG_LV_USE_GIF=y
+CONFIG_LV_USE_FS_POSIX=y
+CONFIG_LV_FS_POSIX_LETTER=65
+CONFIG_LV_FS_POSIX_PATH=""
+CONFIG_LV_FS_POSIX_CACHE_SIZE=4096

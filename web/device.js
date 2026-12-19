@@ -4,6 +4,7 @@
 // Only the personas shown in the app go: hidden ones would just take up the device's flash.
 
 import { renderFaceKit } from "./render.js";
+import { gifIds, getGif } from "./gifs.js";
 import { onlyAvailable } from "./store.js";
 import { posixTZ } from "./clock.js";
 import { idleConfig } from "./idle.js";
@@ -163,6 +164,21 @@ export function readyFile(personaId, text) {
 // (the persona's own, else the pack's) it says while a tool lookup runs.
 export const deviceReadyLines = (p, packLookupLines = []) => readyLines(p, packLookupLines);
 
+// A GIF face's GIF made small for the board (at most 240 px, 15 frames a second, 12 seconds) by the
+// tool server (POST /picture/gif, with ffmpeg). toolsUrl: the pack's tools.url.
+export const BOARD_GIF_PX = 240;
+async function boardGif(toolsUrl, id) {
+  const blob = await getGif(id);
+  if (!blob) throw new Error("a GIF of this face isn't in this browser (import the persona here again)");
+  let origin = "";
+  try { origin = new URL(toolsUrl).origin; } catch { /* none */ }
+  if (!origin) throw new Error("GIF faces need the tool server to make the GIFs small for the board: set it in Settings");
+  const r = await fetch(`${origin}/picture/gif?max=${BOARD_GIF_PX}`, { method: "POST", headers: { "Content-Type": "image/gif" },
+    body: blob, signal: AbortSignal.timeout(90000) });
+  if (!r.ok) throw new Error(`the tool server couldn't shrink a GIF (${r.status})`);
+  return new Uint8Array(await r.arrayBuffer());
+}
+
 // onStatus(text, fraction): progress for the UI. Returns the number of bytes sent.
 // ready(persona, text): the approved recording of a line (Int16Array, 24 kHz) or null; given,
 // those go to the device's microSD card, which then plays them instead of making them again.
@@ -185,12 +201,28 @@ export async function sendToDevice(address, fullPack, settings, onStatus = () =>
     await call(`${url}/api/wipe`, { method: "POST" });
 
     let sent = 0;
+    const sentGifs = new Set();
     const list = pack.personas;
     for (const [i, p] of list.entries()) {
       const share = (k) => (i + k) / (list.length + 1);
-      onStatus(`Drawing ${p.name}'s face…`, share(0));
-      await tell(share(0), share(0.2));
-      const { files } = await renderFaceKit(p);
+      if (p.face?.rig === "gif") {
+        // A GIF face: its GIFs, made small, in gifs/ (shared by every persona that uses one).
+        const ids = gifIds(p.face).filter((id) => !sentGifs.has(id));
+        for (const [j, id] of ids.entries()) {
+          onStatus(`Sending ${p.name}'s GIFs (${j + 1} of ${ids.length})…`, share(0.8 * (j / ids.length)));
+          await tell(share(0.8 * (j / ids.length)), share(0.8 * ((j + 1) / ids.length)));
+          const gif = await boardGif(settings.tools?.url, id);
+          await put(`gifs/${id}.gif`, gif);
+          sentGifs.add(id);
+          sent += gif.length;
+        }
+      }
+      let files = {};
+      if (p.face?.rig !== "gif") {
+        onStatus(`Drawing ${p.name}'s face…`, share(0));
+        await tell(share(0), share(0.2));
+        ({ files } = await renderFaceKit(p));
+      }
       const names = Object.keys(files);
       for (const [j, name] of names.entries()) {
         onStatus(`Sending ${p.name}'s face…`, share(0.2 + 0.6 * (j / names.length)));
