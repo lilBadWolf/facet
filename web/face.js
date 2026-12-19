@@ -8,6 +8,7 @@
 
 import { drawPuppet } from "./puppet.js";
 import { CHARACTERS, drawToon } from "./toon.js";
+import { GifFace } from "./gifs.js";
 
 const TAU = Math.PI * 2;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -69,6 +70,8 @@ export const RIGS = {
   image:     { kind: "image", bloom: 0.15 },
   // Full-color cartoon characters (face.character picks one). Geometry lives in toon.js.
   toon:      { kind: "toon", bloom: 0.1 },
+  // Animated GIFs, one per state and emotion (face.gifs). Playing lives in gifs.js.
+  gif:       { kind: "gif", bloom: 0.08 },
   grinner:   { eyeX: 85, eyeY: 200, eyeW: 64, eyeH: 64, eyeShape: 2, pupil: false, browW: 0, browThick: 0, browGap: 0,
                mouthY: 330, mouthW: 230, lips: false, teeth: true },
 };
@@ -309,6 +312,19 @@ export class Face {
 
     if (rig.kind === "toon") {
       drawToon(lctx, this, look.face.character);
+      lctx.restore();
+      this.drawStateFx(lctx, pal);
+      this.composite(look, pal, P);
+      return;
+    }
+
+    if (rig.kind === "gif") {
+      const pic = (this.gifFace ||= new GifFace()).picture(look.face, this.state, this.expression);
+      if (pic) {
+        const w = pic.displayWidth || pic.naturalWidth || pic.width, h = pic.displayHeight || pic.naturalHeight || pic.height;
+        const k = Math.min(440 / w, 440 / h);
+        lctx.drawImage(pic, 240 - (w * k) / 2, 240 - (h * k) / 2, w * k, h * k);
+      }
       lctx.restore();
       this.drawStateFx(lctx, pal);
       this.composite(look, pal, P);

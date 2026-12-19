@@ -125,7 +125,14 @@
   .takes li.busy { opacity: 0.6; }
 
   /* face */
-  #image-tools[hidden], #toon-tools[hidden] { display: none; }
+  #image-tools[hidden], #toon-tools[hidden], #gif-tools[hidden] { display: none; }
+  .gif-slot { display: grid; grid-template-columns: 7.5em 1fr; gap: 8px; align-items: center; margin: 6px 0; }
+  .gif-slot .gif-list { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .gif-thumb { position: relative; width: 56px; height: 56px; border-radius: 8px; overflow: hidden; background: #000;
+    border: 1px solid #ffffff22; padding: 0; cursor: pointer; }
+  .gif-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .gif-thumb span { position: absolute; top: 1px; right: 3px; font-size: 13px; color: #fff; text-shadow: 0 0 3px #000; }
+  .gif-add { font-size: 13px; padding: 6px 10px; }
   .anchors { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0 0; }
   .anchors button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
 
@@ -338,10 +345,16 @@
           <option value="grinner">Grinner: dot eyes, toothy smile</option>
           <option value="toon">Cartoon character</option>
           <option value="image">My picture: animate an uploaded image</option>
+          <option value="gif">GIF face: animated GIFs for each state and mood</option>
         </select></label>
       <div class="row2">
         <label class="f" id="toon-tools">Character <select id="character"></select></label>
         <label class="f">Resting mood <select id="rest"></select></label>
+      </div>
+      <div id="gif-tools" hidden>
+        <h3>GIFs</h3>
+        <p class="muted">The <b>Default</b> GIF shows whenever there isn't one for what the persona is doing. Add more for listening, thinking, speaking, asleep and each mood; with several in a slot, one is picked at random. Click a GIF to remove it.</p>
+        <div id="gif-slots"></div>
       </div>
       <div id="image-tools" hidden>
         <h3>Picture</h3>

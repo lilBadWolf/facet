@@ -2,6 +2,7 @@
 
 import "./keys.js";   // first: moves saved data from older key names
 import { Face, EXPRESSIONS, RIGS } from "./face.js";
+import { GIF_STATES, putGif, getGif, gifIds, gifData, storeGifData } from "./gifs.js";
 import { screenLook } from "./puppet.js";
 import { CHARACTERS } from "./toon.js";
 import { Brain } from "./brain.js";
@@ -159,6 +160,8 @@ function sync(animate = false) {
   f.brightness = Number($("bright").value);
   f.anchors = { ...(f.anchors || {}), eyeW: Number($("eyeW").value), mouthW: Number($("mouthW").value) };
   $("image-tools").hidden = f.rig !== "image";
+  $("gif-tools").hidden = f.rig !== "gif";
+  if (f.rig === "gif") drawGifSlots();
   document.documentElement.style.setProperty("--accent", f.palette.primary);
   face.setPersona(draft, animate);
   takesSoon();
@@ -224,6 +227,68 @@ $("ref-clear").onclick = () => {
   sync(false);
   msg("Clip removed. Save to keep the change.");
 };
+
+// ---- GIF face: a list of GIFs per slot (gifs.js) ------------------------------------
+const GIF_SLOTS = ["default", ...GIF_STATES, ...Object.keys(EXPRESSIONS).filter((e) => e !== "neutral" && !GIF_STATES.includes(e))];
+const gifUrls = new Map();             // id -> object URL, for the thumbnails
+async function gifThumb(id) {
+  if (!gifUrls.has(id)) {
+    const blob = await getGif(id).catch(() => null);
+    gifUrls.set(id, blob ? URL.createObjectURL(blob) : "");
+  }
+  return gifUrls.get(id);
+}
+let gifSlotsFor = "";
+async function drawGifSlots() {
+  const gifs = (draft.face.gifs ||= {});
+  const key = JSON.stringify(gifs);
+  if (key === gifSlotsFor && $("gif-slots").childElementCount) return;
+  gifSlotsFor = key;
+  const rows = [];
+  for (const slot of GIF_SLOTS) {
+    const list = gifs[slot] || [];
+    const row = document.createElement("div");
+    row.className = "gif-slot";
+    const name = document.createElement("span");
+    name.textContent = slot[0].toUpperCase() + slot.slice(1) + (slot === "default" ? " *" : "");
+    const box = document.createElement("div");
+    box.className = "gif-list";
+    for (const id of list) {
+      const b = document.createElement("button");
+      b.className = "gif-thumb"; b.title = "Remove this GIF";
+      const img = document.createElement("img");
+      img.alt = slot;
+      img.src = await gifThumb(id);
+      const x = document.createElement("span"); x.textContent = "✕";
+      b.append(img, x);
+      b.onclick = () => {
+        gifs[slot] = list.filter((g) => g !== id);
+        if (!gifs[slot].length) delete gifs[slot];
+        sync(false);
+      };
+      box.append(b);
+    }
+    const add = document.createElement("label");
+    add.className = "btn gif-add";
+    add.textContent = "+ GIF";
+    const input = Object.assign(document.createElement("input"), { type: "file", accept: "image/gif", multiple: true, hidden: true });
+    input.onchange = async () => {
+      try {
+        for (const f of input.files) {
+          const id = await putGif(f);
+          gifs[slot] = [...new Set([...(gifs[slot] || []), id])];
+        }
+        msg("GIF added. Save to keep it.");
+      } catch (e) { msg(e.message, true); }
+      sync(false);
+    };
+    add.append(input);
+    box.append(add);
+    row.append(name, box);
+    rows.push(row);
+  }
+  $("gif-slots").replaceChildren(...rows);
+}
 
 // ---- picture upload + anchors ----------------------------------------------------
 $("image").onchange = async (e) => {
@@ -425,6 +490,7 @@ function validate() {
   if (!draft.name) return "Give the persona a name.";
   if (!draft.system_prompt.trim()) return "Describe their personality.";
   if (draft.face.rig === "image" && !draft.face.image) return "Upload a picture, or pick another face style.";
+  if (draft.face.rig === "gif" && !draft.face.gifs?.default?.length) return "Add a Default GIF, or pick another face style.";
   if (draft.qwen?.ref_audio && !draft.qwen.ref_text) return "Type the exact words spoken in the Qwen3-TTS reference clip.";
   return null;
 }
@@ -459,10 +525,11 @@ async function saveExport(name, data, what) {
     if (where) msg(typeof where === "string" ? `Exported ${what} to ${where}` : `Exported ${what}.`);
   } catch (e) { msg(`Export failed: ${e.message || e}`, true); }
 }
-$("export-one").onclick = () => {
+$("export-one").onclick = async () => {
   readForm();
-  const { custom, ...p } = draft;
-  const parts = [p.face?.image && "picture", p.qwen?.ref_audio && "voice clip"].filter(Boolean);
+  const { custom, ...p } = structuredClone(draft);
+  if (p.face?.rig === "gif" && gifIds(p.face).length) p.face.gifData = await gifData(p.face);
+  const parts = [p.face?.image && "picture", p.face?.gifData && "GIFs", p.qwen?.ref_audio && "voice clip"].filter(Boolean);
   const what = (p.name || "the persona") + (parts.length ? ` (${parts.join(" and ")} included)` : "");
   saveExport(`${p.id || slugify(p.name || "persona")}.persona.json`, p, what);
 };
@@ -486,6 +553,7 @@ $("import-file").onchange = async (e) => {
       if (!p.name || !p.system_prompt) throw new Error("not a persona file");
       p.id ||= slugify(p.name);
       if (!(p.face?.rig in RIGS)) p.face = { ...structuredClone(BLANK.face), ...(p.face || {}), rig: "facet" };
+      await storeGifData(p.face);
       upsertCustom(p);
     }
     pack = await loadPack();
