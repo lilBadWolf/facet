@@ -48,8 +48,8 @@ up, and with ours they also get memory, reminders, the house's cameras, rooms, a
 they know by face and voice. [What we run locally](stack.md) lists its parts.
 
 - Put its address in **⚙ Settings → Tools → MCP server** (and a key, if it wants one).
-- Give each Facet a name and a room in **⚙ Settings → Identity** (the board's room is set in
-  Studio's *Send to device*), so rooms and arrivals know where each one is.
+- Give each Facet a name and a room on the **Devices** page (⚙ Settings → Admin → Devices: This
+  computer, and each board), so rooms and arrivals know where each one is.
 - **Integrations** and **People** (⚙ Settings → Admin) need the server's admin key: paste it into
   Integrations once. There, *This computer's camera* turns on Look, Always On and sharing, and
   *Home Assistant* takes its address and a long-lived token (made under your Home Assistant

@@ -68,7 +68,7 @@ needs a speech-to-text model loaded in omlx (Parakeet) ([setup](docs/setup.md#om
   plus a **volume** slider and display toggles:
   captions, a **Device frame** that shows the face as the square 2.16" screen, and a round mask.
   Keys 1–8 still trigger expressions; the gallery and the Studio preview them too.
-- **⚙ Settings → Identity** names this Facet and says which room it's in, and where home is.
+- **Devices → This computer** names this Facet and says which room it's in, and where home is.
 - **⚙ Settings → Admin** opens three pages:
   - **Persona Studio**, where you create personas (below).
   - **Integrations**: this computer's camera (*Enable Look*, so a vision chat model such as

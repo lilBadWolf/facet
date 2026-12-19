@@ -315,7 +315,7 @@ them, so any persona can use:
   to a sleeping Facet and wakes it.
 - **Checking in.** Every Facet POSTs `<tool server origin>/facets/claim?client=<its name>` every
   20 seconds and at once when it comes on, wakes or changes persona. The app and browsers add
-  `persona`, `pname`, `room` and `asleep` (Settings → Identity: *Facet name* and *Room*), and
+  `persona`, `pname`, `room` and `asleep` (Devices → This computer: *Facet name* and *Room*), and
   so count as Facets for 90 seconds after each; a board is known from its announcement. The
   answer: `{messages: [{from, message, urgent}], others: ["Ada, in the Kitchen", …]}`. The
   server hears each `_facet._tcp` announcement too, and checks every 15 seconds while messages
