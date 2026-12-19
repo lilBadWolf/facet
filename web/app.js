@@ -807,7 +807,40 @@ async function moveOldCams() {
   } catch { /* next time */ }
 }
 // The Integrations page changed the camera settings (in another tab or window): use them now.
+// ---- the admin pages, over the face ---------------------------------------------------------------
+// Persona Studio, People and Integrations open in a panel over the face instead of in its place,
+// so the face keeps running underneath (Always On, listening, messages). Closing it (the page's
+// back link or Esc, sent as a message) comes back to the face as it was; new or changed personas
+// from Studio need the face loaded again, so that one reloads.
+let panelPersonas = null;
+function openPanel(href) {
+  panelPersonas = localStorage.getItem("facet.custom-personas");
+  $("panel-frame").src = href;
+  $("panel").hidden = false;
+}
+function closePanel() {
+  if ($("panel").hidden) return;
+  $("panel").hidden = true;
+  $("panel-frame").src = "about:blank";
+  if (localStorage.getItem("facet.custom-personas") !== panelPersonas) location.reload();
+}
+for (const id of ["studio-link", "people-link", "integrations-link"]) {
+  $(id).addEventListener("click", (e) => {
+    if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;   // a new tab or window: as asked
+    e.preventDefault();
+    openPanel($(id).href);
+  });
+}
+addEventListener("message", (e) => {
+  if (e.origin === location.origin && e.data?.facet === "close-panel") closePanel();
+});
+
 addEventListener("storage", (e) => {
+  // The admin key, saved on the Integrations page: kept, so saving these settings doesn't drop it.
+  if (e.key === "facet.settings") {
+    try { settings.adminKey = JSON.parse(e.newValue || "{}").adminKey || ""; } catch { /* left as it was */ }
+    return;
+  }
   if (e.key !== "facet.camera") return;
   const next = JSON.parse(e.newValue || "{}");
   Object.assign(camCfg, next, { cameras: next.cameras ? cleanCameras(next.cameras) : camCfg.cameras });
