@@ -101,15 +101,22 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_window_state::Builder::default().build())
         .manage(share::Share::default())
         .invoke_handler(tauri::generate_handler![share_status, share_set, save_file, scan_servers, scan_devices])
         .setup(move |app| {
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
+            let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
                 .title("Facet")
                 .inner_size(900.0, 760.0)
                 .min_inner_size(360.0, 420.0)
-                .background_color(tauri::window::Color(0, 0, 0, 255))
-                .build()?;
+                .background_color(tauri::window::Color(0, 0, 0, 255));
+            // The face may speak before anyone has clicked in it: someone coming in (Always On) wakes
+            // it and is greeted. WebView2 otherwise holds sound until a click. (Tauri's own
+            // default arguments are kept: giving any replaces them.)
+            #[cfg(windows)]
+            let window = window.additional_browser_args(
+                "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required");
+            window.build()?;
             #[cfg(not(debug_assertions))]
             tauri::async_runtime::spawn(check_update(app.handle().clone()));
             // Resume sharing if it was on when the app last closed.

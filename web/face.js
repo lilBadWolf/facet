@@ -355,7 +355,7 @@ export class Face {
     ctx.save();
     const src = look.face?.crt ? this.phosphor(pal) : this.layer;
     this.lastSrc = src;
-    if (fade.old) {
+    if (fade.old && tr.snap) {
       // Still going down: the frozen old face, then the darkness over everything below.
       ctx.globalAlpha = 0.5; ctx.filter = "blur(4px)"; ctx.drawImage(tr.snap, 0, 0);
       ctx.globalAlpha = 1; ctx.filter = "none"; ctx.drawImage(tr.snap, 0, 0);
@@ -365,7 +365,7 @@ export class Face {
       ctx.globalAlpha = 1; ctx.filter = "none"; ctx.drawImage(tr.snap, 0, 0);
       ctx.restore();
     }
-    if (!fade.old) {
+    if (!fade.old || !tr.snap) {
     ctx.translate(xIn, 0);
     const glow = clamp(P.glow.x, 0, 1.5);
     ctx.globalAlpha = 0.85 * glow * (rig.bloom ?? 1);

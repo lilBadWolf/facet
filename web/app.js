@@ -39,7 +39,12 @@ const audio = new AudioIO();
 const startId = qs.get("persona") || localStorage.getItem("facet.persona") || pack.settings.default_persona;
 brain.setPersona(startId) || brain.setPersona(pack.settings.default_persona) || brain.setPersona(pack.personas[0].id);
 face.setPersona(brain.persona, false);
-face.setState("offline");
+// It starts asleep (breathing, z's): a tap on the face, Talk or Space wakes it, and that tap is
+// what lets a browser play sound. The desktop app may play sound without one, so someone coming
+// in (Always On) can wake it and be greeted before anyone has tapped.
+face.setState("asleep");
+// The first tap or key press anywhere lets the browser play sound from then on.
+for (const ev of ["pointerdown", "keydown"]) addEventListener(ev, () => audio.ctx?.resume(), { capture: true, passive: true });
 
 // ---- status & captions --------------------------------------------------------
 let captionTimer;
@@ -330,7 +335,7 @@ async function followMoved() {
   return moved;
 }
 
-// ---- power on (user gesture unlocks audio) -----------------------------------------
+// ---- power on: waking (the hidden #power button is what wakes it, by tap or by code) ------------
 let powered = false, waking = false;
 $("power").onclick = async () => {
   if (waking) return;
@@ -338,15 +343,13 @@ $("power").onclick = async () => {
   try { await powerOn(); } finally { waking = false; }
 };
 async function powerOn() {
-  $("power").hidden = true;
   await audio.start();
   await checkServers();
   const moved = await followMoved();
   if (!servers.anyOk) {
     const where = settings.servers.map((s) => hostOf(s.url)).join(", ") || "none set";
     status(`Can't reach the model server (${where}). Check Settings ⚙.`, true);
-    face.setState("offline");
-    $("power").hidden = false;
+    face.setState("asleep");          // still asleep: the next tap tries again
     return;
   }
   powered = true;
@@ -367,11 +370,12 @@ async function powerOn() {
   applyCamera();           // camera following, and the note on whether the chat model can see
 }
 
-// ---- sleep (power off): back to the Power-on screen, quiet and off the mic ------------------
+// ---- sleep: the sleeping face, quiet and off the mic ------------------------------------------------
 // Reminders aren't fetched while asleep: they wait on the tool server for the next wake
 // (or for another Facet that's on).
 // bedtime: put to sleep by quiet hours, so it wakes when they end (not when put to sleep by hand).
 let sleptAtBedtime = false;
+const ASLEEP = "Asleep. Tap the face, Talk or Space to wake.";
 function sleep(bedtime = false) {
   if (!powered) return;
   powered = false;
@@ -386,20 +390,17 @@ function sleep(bedtime = false) {
   face.setState("asleep");
   $("sleep").hidden = true;
   showReplay();
-  // No Power on screen over it: the sleeping face shows (breathing, z's). A tap on the face, the
-  // Talk button or Space wakes it, as a tap does on the board. (Power on is only for the first
-  // start, which needs a click before the browser lets it make a sound.)
-  status("Asleep. Tap the face, Talk or Space to wake.");
+  // The sleeping face shows (breathing, z's). A tap on the face, the Talk button or Space wakes
+  // it, as a tap does on the board.
+  status(ASLEEP);
 }
-// Asleep (not the first start): wake and greet, as Power on does.
+// Asleep: wake and greet.
 const asleep = () => !powered && face.state === "asleep";
 function wake() { if (asleep()) $("power").click(); }
-// An urgent message from another Facet: wake as a tap does (not before the first Power on, which
-// the browser needs before it lets the page make a sound); powerOn says the message after greeting.
+// An urgent message from another Facet: wake as a tap does; powerOn says the message after greeting.
 function wakeForMessage() { if (asleep() && !waking) wake(); }
 $("sleep").onclick = (e) => { e.currentTarget.blur(); sleep(); };
-// Morning: asleep since bedtime and quiet hours are over: wake (and greet), as Power on does.
-// The audio was unlocked by the first Power on, so no tap is needed.
+// Morning: asleep since bedtime and quiet hours are over: wake (and greet).
 setInterval(() => {
   if (powered || !sleptAtBedtime || inQuietHours(idleCfg.quiet_hours, new Date())) return;
   sleptAtBedtime = false;
@@ -1154,9 +1155,10 @@ addEventListener("pointermove", () => {
 });
 $("kiosk").onclick = () => setKiosk(true);
 // ?kiosk=1 lays out fullscreen immediately; real fullscreen needs a gesture, so it's
-// requested again when the user taps Power on.
+// requested again when the user first taps to wake it.
 if (qs.get("kiosk")) {
   document.body.classList.add("kiosk");
   $("power").addEventListener("click", () => setKiosk(true), { once: true });
 }
 fitCanvas();
+if (!powered) status(ASLEEP);   // it starts asleep

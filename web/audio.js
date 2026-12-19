@@ -37,7 +37,9 @@ export class AudioIO {
 
   // Must be called from a user gesture (browser autoplay rules).
   async start() {
-    if (this.ctx) { await this.ctx.resume(); return; }
+    // Without a tap or key press yet, a browser holds resume() until there is one: don't wait on
+    // it (the first tap anywhere resumes it, see app.js); the desktop app needs no tap.
+    if (this.ctx) { await Promise.race([this.ctx.resume(), new Promise((r) => setTimeout(r, 1000))]); return; }
     this.ctx = new AudioContext();
     this.analyser = this.ctx.createAnalyser();
     this.analyser.fftSize = 1024;
