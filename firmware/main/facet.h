@@ -122,6 +122,7 @@ void brain_relay(const char *from, const char *message);   // another Facet's pe
 void brain_presence(const char *event, const char *names, int strangers, bool greet);   // the tool server: someone came into this room, or it's empty
 void brain_set_persona(const persona_t *p, bool greet);
 const persona_t *brain_persona(void);
+void brain_forget(void);              // a fresh conversation from the next turn (woken after a long sleep)
 void brain_abort(void);
 void brain_replay(void);               // say the last reply again, from the audio kept of it
 bool brain_can_replay(void);

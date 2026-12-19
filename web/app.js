@@ -353,6 +353,8 @@ async function powerOn() {
     return;
   }
   powered = true;
+  if (sleptAt && (bedtimeSleep || Date.now() - sleptAt > FRESH_AFTER)) brain.forgetConversation();
+  sleptAt = 0;
   $("sleep").hidden = false;
   face.setState("idle");
   const chat = brain.chatModel(), stt = brain.sttModel();
@@ -375,11 +377,17 @@ async function powerOn() {
 // (or for another Facet that's on).
 // bedtime: put to sleep by quiet hours, so it wakes when they end (not when put to sleep by hand).
 let sleptAtBedtime = false;
+// Woken after bedtime, or after sleeping this long: the conversation starts fresh (a nap after
+// the room was empty a few minutes keeps it). Memory of the user is kept either way.
+const FRESH_AFTER = 3 * 3600000;
+let sleptAt = 0, bedtimeSleep = false;
 const ASLEEP = "Asleep. Tap the face, Talk or Space to wake.";
 function sleep(bedtime = false) {
   if (!powered) return;
   powered = false;
   sleptAtBedtime = bedtime === true;
+  sleptAt = Date.now();
+  bedtimeSleep = sleptAtBedtime;
   talking = false; $("talk").classList.remove("on");
   brain.abort(); audio.stopPlayback(); audio.disableMic();
   brain.stopKeepalive();

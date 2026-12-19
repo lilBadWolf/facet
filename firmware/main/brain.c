@@ -36,6 +36,7 @@ typedef struct { char *text; const char *expr; uint32_t gen; bool idle; } say_t;
 static QueueHandle_t s_jobs, s_says;
 static const persona_t *s_persona;
 static cJSON *s_history;                 // [{role, content}...] for the current persona
+static volatile bool s_forget;           // drop the conversation before the next job (brain_forget)
 static volatile uint32_t s_gen;          // bumped on abort: stale work checks and bails
 static bool s_relaying;                  // a relayed message: said as is, no tools (it isn't a request)
 
@@ -1049,6 +1050,13 @@ static void brain_task(void *arg)
     for (;;) {
         xQueueReceive(s_jobs, &job, portMAX_DELAY);
         uint32_t gen = s_gen;
+        if (s_forget) {                    // woken after bedtime or a long sleep: a fresh conversation
+            s_forget = false;
+            cJSON_Delete(s_history);
+            s_history = cJSON_CreateArray();
+            free(s_summary);
+            s_summary = NULL;
+        }
         if (job.kind == JOB_REPLAY) {
             size_t n = s_take_len;
             if (!n) continue;
@@ -1286,6 +1294,7 @@ static void idle_task(void *arg)
             if (bedtime && quiet_state() == 0) {
                 bedtime = false;
                 ESP_LOGI(TAG, "quiet hours over: waking up");
+                brain_forget();                   // a new day: a fresh conversation
                 ui_wake();
             }
             continue;
@@ -1489,9 +1498,11 @@ void brain_text_turn(const char *text)
 void brain_set_persona(const persona_t *p, bool greet)
 {
     brain_abort();
+    if (p != s_persona) {               // another persona: a new conversation (waking keeps it, unless brain_forget)
+        cJSON_Delete(s_history);
+        s_history = cJSON_CreateArray();
+    }
     s_persona = p;
-    cJSON_Delete(s_history);            // per-persona memory is a web-only feature for now
-    s_history = cJSON_CreateArray();
     take_clear();
     face_set_persona(p);
     pack_remember(p);
@@ -1503,6 +1514,10 @@ void brain_set_persona(const persona_t *p, bool greet)
 }
 
 const persona_t *brain_persona(void) { return s_persona; }
+
+// The conversation (and its summary) goes before the next job: woken after bedtime or a long
+// sleep. What the tool server's memory keeps about the user stays.
+void brain_forget(void) { s_forget = true; }
 
 bool brain_can_replay(void) { return s_take_len > 0; }
 

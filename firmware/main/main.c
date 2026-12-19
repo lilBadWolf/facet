@@ -12,6 +12,7 @@
 #include "driver/gpio.h"
 #include "esp_ota_ops.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "esp_heap_caps.h"
 #include "nvs_flash.h"
 #include "esp_netif_sntp.h"
@@ -46,11 +47,15 @@ bool ui_asleep(void) { return s_asleep; }
 // Sleep is the app's power-off: quiet, dark and off the mic. Waking greets, like Power on.
 static void set_asleep_greet(bool on, bool greet);
 static void set_asleep(bool on) { set_asleep_greet(on, true); }
+// Asleep this long: waking starts a fresh conversation (a nap keeps it). Like web/app.js FRESH_AFTER.
+#define FRESH_AFTER_US (3LL * 3600 * 1000000)
+static int64_t s_slept_at;
 static void set_asleep_greet(bool on, bool greet)
 {
     if (on == s_asleep) return;
     if (on) {
         s_asleep = true;
+        s_slept_at = esp_timer_get_time();
         follow_stop();
         if (s_talking) { s_talking = false; size_t n; free(audio_record_stop(&n)); }
         brain_abort();
@@ -63,6 +68,7 @@ static void set_asleep_greet(bool on, bool greet)
         face_set_state(ST_IDLE);
         s_asleep = false;
         ESP_LOGI(TAG, "awake");
+        if (s_slept_at && esp_timer_get_time() - s_slept_at > FRESH_AFTER_US) brain_forget();
         brain_set_persona(brain_persona(), greet);
     }
 }

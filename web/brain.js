@@ -35,6 +35,14 @@ export class Brain extends EventTarget {
 
   emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
 
+  // A fresh start (woken after bedtime or a long sleep): every persona's conversation, its
+  // summary and its server-side thread go. What memory saved about the user stays.
+  forgetConversation() {
+    this.histories = {};
+    this.summaries = {};
+    this.threads = {};
+  }
+
   // Speech models on all the servers, once checked (voices.js picks from them); null before.
   get ttsModels() { return this.servers.ids("tts"); }
   // The one speech model every persona uses (Settings' pick, else Qwen3-TTS Base), or null.
