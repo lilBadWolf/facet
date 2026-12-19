@@ -449,6 +449,18 @@ static void unpercent(char *s)
     *o = 0;
 }
 
+// The headers of a /picture answer (esp_http_client_get_header reads the request's, not these).
+typedef struct { int w, h; char title[96]; } pic_head_t;
+static esp_err_t on_pic_header(esp_http_client_event_t *e)
+{
+    pic_head_t *ph = e->user_data;
+    if (e->event_id != HTTP_EVENT_ON_HEADER || !ph || !e->header_key || !e->header_value) return ESP_OK;
+    if (!strcasecmp(e->header_key, "X-Width")) ph->w = atoi(e->header_value);
+    else if (!strcasecmp(e->header_key, "X-Height")) ph->h = atoi(e->header_value);
+    else if (!strcasecmp(e->header_key, "X-Title")) strlcpy(ph->title, e->header_value, sizeof(ph->title));
+    return ESP_OK;
+}
+
 // A picture for the screen from the tool server's /picture, fitted inside max_w x max_h:
 //   find  a picture of something (Wikipedia), e.g. "mallard duck"
 //   url   a picture on the web
@@ -483,8 +495,10 @@ uint16_t *mcp_picture(const char *find, const char *url, const char *data, int m
     }
     char u[800];
     snprintf(u, sizeof(u), "%.*s/picture?w=%d&h=%d%s", (int)origin, s_url, max_w, max_h, q);
+    pic_head_t ph = {0};
     esp_http_client_config_t cfg = { .crt_bundle_attach = esp_crt_bundle_attach, .url = u,
-                                     .method = body ? HTTP_METHOD_POST : HTTP_METHOD_GET, .timeout_ms = 15000, .buffer_size = 2048 };
+                                     .method = body ? HTTP_METHOD_POST : HTTP_METHOD_GET, .timeout_ms = 15000, .buffer_size = 2048,
+                                     .event_handler = on_pic_header, .user_data = &ph };
     esp_http_client_handle_t hc = esp_http_client_init(&cfg);
     if (!hc) { free(body); return NULL; }
     if (body) esp_http_client_set_header(hc, "Content-Type", "image/jpeg");
@@ -498,14 +512,11 @@ uint16_t *mcp_picture(const char *find, const char *url, const char *data, int m
         }
         esp_http_client_fetch_headers(hc);
         int status = esp_http_client_get_status_code(hc);
-        char *hw = NULL, *hh = NULL, *ht = NULL;
-        esp_http_client_get_header(hc, "X-Width", &hw);
-        esp_http_client_get_header(hc, "X-Height", &hh);
-        esp_http_client_get_header(hc, "X-Title", &ht);
-        int pw = hw ? atoi(hw) : 0, ph = hh ? atoi(hh) : 0;
-        if (ht) { strlcpy(title, ht, tl); unpercent(title); }
-        if (status == 200 && pw > 0 && ph > 0 && pw <= max_w && ph <= max_h) {
-            size_t want = (size_t)pw * ph * 2, got = 0;
+        int pw = ph.w, phh = ph.h;
+        if (ph.title[0]) { strlcpy(title, ph.title, tl); unpercent(title); }
+        ESP_LOGI(TAG, "picture: %d, %dx%d \"%s\"", status, pw, phh, title);
+        if (status == 200 && pw > 0 && phh > 0 && pw <= max_w && phh <= max_h) {
+            size_t want = (size_t)pw * phh * 2, got = 0;
             px = heap_caps_malloc(want, MALLOC_CAP_SPIRAM);
             while (px && got < want) {
                 int n = esp_http_client_read(hc, (char *)px + got, want - got);
@@ -513,7 +524,7 @@ uint16_t *mcp_picture(const char *find, const char *url, const char *data, int m
                 got += n;
             }
             if (px && got < want) { free(px); px = NULL; strlcpy(title, "The picture didn't come through.", tl); }
-            if (px) { *w = pw; *h = ph; }
+            if (px) { *w = pw; *h = phh; }
         } else if (!title[0]) {
             strlcpy(title, status == 404 ? "Couldn't find a picture of that." : "Couldn't get the picture.", tl);
         }
