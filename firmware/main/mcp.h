@@ -1,5 +1,7 @@
 // MCP tools from the tool server (settings.tools.url), over Streamable HTTP. Brain task only.
 #pragma once
+#include <stddef.h>
+#include <stdint.h>
 #include "cJSON.h"
 #include "esp_http_client.h"
 
@@ -7,4 +9,9 @@ void mcp_init(void);                       // reads the pack's tools.url and too
 void mcp_auth(esp_http_client_handle_t h); // adds the tool server's key, for its other endpoints
 const cJSON *mcp_tools(void);              // OpenAI tool definitions (cached), or NULL/empty
 char *mcp_call(const char *name, const char *args_json);   // the result text (malloc'd), errors as "Tool error: …"
-char *mcp_memory(const char *persona_id);  // long-term memory for the system prompt, or NULL
+// Like mcp_call, and a picture in the result (camera_look) goes into pictures as a data URL
+// string, for the model to see; NULL pictures leaves them out as "[image content omitted]".
+char *mcp_call_seen(const char *name, const char *args_json, cJSON *pictures);
+char *mcp_memory(const char *persona_id, const char *query, const char *about, cJSON *facts);   // the people here's facts, then those closest to query, or NULL
+bool mcp_can_remember(void);                // the tool server has memory_remember
+char *mcp_voice(const int16_t *pcm, size_t samples, int rate, const char *present);   // who said it, by voice (malloc'd), or NULL; any task

@@ -73,21 +73,54 @@ static void strip_think(chunker_t *c, const char *delta)
     }
 }
 
+// The first word in a [tag] that's an expression ("[HAPPY, UPBEAT]" -> happy), or NULL.
+static const char *tag_expr(const char *r, const char *close)
+{
+    for (const char *p = r + 1; p < close;) {
+        while (p < close && !isalpha((unsigned char)*p)) p++;
+        const char *q = p;
+        while (q < close && isalpha((unsigned char)*q)) q++;
+        for (size_t i = 0; q > p && i < sizeof(EXPRESSIONS) / sizeof(*EXPRESSIONS); i++)
+            if ((size_t)(q - p) == strlen(EXPRESSIONS[i]) && strncasecmp(p, EXPRESSIONS[i], q - p) == 0) return EXPRESSIONS[i];
+        p = q;
+    }
+    return NULL;
+}
+
+// A delivery note ahead of the words: "(happy, upbeat) ..." or "HAPPY, UPBEAT: ...". Its length, or 0.
+// Like web/text.js LEAD_DIRECTION_RE.
+static size_t lead_direction(const char *s)
+{
+    if (*s == '(') {
+        const char *close = strchr(s, ')');
+        if (!close || close - s > 41 || memchr(s, '\n', close - s)) return 0;
+        return close + 1 - s;
+    }
+    if (!isupper((unsigned char)*s)) return 0;
+    size_t n = 0;
+    while (s[n] && (isupper((unsigned char)s[n]) || strchr(" ,&-", s[n])) && n < 41) n++;
+    return n >= 3 && s[n] == ':' ? n + 1 : 0;
+}
+
 // Clean a raw sentence in place: pull out [tags], remove markdown chars and emoji, squash spaces.
 static const char *clean(char *s)
 {
     const char *expr = NULL;
     char *w = s;
+    bool lead = true;   // still before the first spoken word
     for (char *r = s; *r;) {
         if (*r == '[') {
             char *close = strchr(r, ']');
-            if (close && close - r < 16) {
-                for (size_t i = 0; i < sizeof(EXPRESSIONS) / sizeof(*EXPRESSIONS); i++)
-                    if (!expr && (size_t)(close - r - 1) == strlen(EXPRESSIONS[i]) && strncasecmp(r + 1, EXPRESSIONS[i], close - r - 1) == 0)
-                        expr = EXPRESSIONS[i];
+            if (close && close - r <= 41) {
+                if (!expr) expr = tag_expr(r, close);
                 r = close + 1;
                 continue;
             }
+        }
+        if (lead && !isspace((unsigned char)*r) && !strchr("*_", *r)) {
+            size_t d = lead_direction(r);
+            if (d) { r += d; continue; }
+            lead = false;
         }
         unsigned char ch = *r;
         if (ch >= 0xF0) { r += 4; continue; }            // 4-byte UTF-8: emoji

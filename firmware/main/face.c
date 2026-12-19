@@ -84,6 +84,7 @@ static volatile face_state_t s_state = ST_OFFLINE, s_state_pending = ST_OFFLINE;
 static const persona_t *volatile s_persona_pending;
 static volatile bool s_awake_pending = true;
 static volatile bool s_bright_dirty = true;   // apply dev_brightness() on the next frame
+static volatile bool s_settled;               // face_settled(): shown, lit, still
 static const expr_t *s_expr = &EXPRS[0];
 static const char *volatile s_expr_pending;
 static char s_caption_pending[160];
@@ -591,6 +592,11 @@ static void tick(lv_timer_t *t)
     }
     if (light < 1) want = (int)lroundf(want * light * light * (3 - 2 * light));   // eased
     if (want != lit) { bsp_display_brightness_set(want); lit = want; }
+    // Settled: the boot box (or a send's RECEIVING box) is gone, the persona showing is the one
+    // asked for, at full light, done sliding in. At power-up the face sits at full light under
+    // the boot box, so the box has to count too.
+    s_settled = s_booted && !s_xfer_shown && awake && !s_persona_pending && !fade_to && !s_boot_fade && light >= 1
+             && fabsf(P[SLIDE].x) < 4;
 
     if (s_state_pending != s_state) {
         s_state = s_state_pending;
@@ -793,7 +799,8 @@ esp_err_t face_init(void)
 
 void face_set_awake(bool awake) { s_awake_pending = awake; }
 void face_brightness_changed(void) { s_bright_dirty = true; }
-void face_set_persona(const persona_t *p) { s_persona_pending = p; }
+void face_set_persona(const persona_t *p) { s_settled = false; s_persona_pending = p; }
+bool face_settled(void) { return s_settled; }
 void face_swipe(int dir) { s_swipe_dir = dir; }
 void face_set_state(face_state_t s) { s_state_pending = s; }
 face_state_t face_get_state(void) { return s_state_pending; }

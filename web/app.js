@@ -12,6 +12,8 @@ import { kindOf, hostOf, movedTo } from "./servers.js";
 import { authHeaders } from "./auth.js";
 import { endsWithQuestion } from "./text.js";
 import { IdleTimer, idleConfig, pickLine, inQuietHours } from "./idle.js";
+import { Camera, Tracker, cleanCameras, DEFAULT_CAMERAS } from "./camera.js";
+import { Presence, arrivalText } from "./presence.js";
 
 const $ = (id) => document.getElementById(id);
 const pack = onlyAvailable(await loadPack());   // built-in + Studio personas, minus hidden ones
@@ -98,7 +100,7 @@ function studioLink() { $("studio-link").href = `studio.html?persona=${encodeURI
 studioLink();
 brain.addEventListener("state", (e) => {
   if (!powered) return;
-  if (e.detail !== "thinking") endLookup();
+  if (e.detail !== "thinking" && e.detail !== "looking") endLookup();
   if (e.detail !== "listening") audio.cancelListen();   // the persona talks again: stop waiting for an answer
   face.setState(e.detail);
 });
@@ -108,16 +110,30 @@ brain.addEventListener("tools", (e) => {
   if (e.detail.ok) console.info(`MCP: ${e.detail.count} tools from ${e.detail.url}`);
   else status(`Tools unavailable (${e.detail.error}). Answering without them.`, true);
 });
-brain.addEventListener("tool", (e) => { lookupStatus(`Looking it up: ${toolLabel(e.detail.name)}…`); face.setExpression("thinking", 3); });
+brain.addEventListener("tool", (e) => {
+  if (e.detail.name === "look") return lookupStatus("Looking…");
+  lookupStatus(`Looking it up: ${toolLabel(e.detail.name)}…`);
+  face.setExpression("thinking", 3);
+});
 brain.addEventListener("face", (e) => face.setExpression(e.detail));
+// Facts memory saved by itself after a reply: shown, so it's never a secret what it keeps.
+brain.addEventListener("remembered", (e) => status(`Remembered: ${e.detail.join(" ")}`));
 brain.addEventListener("sleep", () => sleep());   // "Go to sleep" / "Sleep now": no reply, just sleep
 // Spoken-line captions can be turned off in Settings (system notices still show).
 let showCaptions = localStorage.getItem("facet.captions") !== "0";
 brain.addEventListener("say", (e) => { endLookup(); if (showCaptions) caption(e.detail, 8000); });
-brain.addEventListener("stt", (e) => e.detail && status(`You: “${e.detail}”`));
+brain.addEventListener("stt", (e) => e.detail && status(`${brain.speaker || "You"}: “${e.detail}”`));
 brain.addEventListener("audio", (e) => powered && audio.play(e.detail, pack.settings.tts.sample_rate));
 brain.addEventListener("error", (e) => { status(e.detail, true); face.pulseGlitch(1); });
-brain.addEventListener("done", () => { endLookup(); idleWhenQuiet(); });
+brain.addEventListener("done", () => { endLookup(); idleWhenQuiet(); warmSoon(); });
+// Ready-made speech (greetings, idle lines, lookup lines): made a few seconds after things go
+// quiet, one line at a time, only while the face is idle. Any turn stops it (brain.abort()).
+let warmTimer;
+function warmSoon() {
+  clearTimeout(warmTimer);
+  warmTimer = setTimeout(() => brain.warmSpeech(() =>
+    powered && !talking && !audio.playing && !audio.vad && face.state === "idle"), 4000);
+}
 // Go idle only once the queued audio has actually finished playing.
 function idleWhenQuiet() {
   const wait = () => {
@@ -191,11 +207,16 @@ setInterval(() => {
 }, 5000);
 brain.addEventListener("done", () => { if (idleTurn) setTimeout(() => { if (face.state !== "speaking") idleTurn = false; }, 0); });
 
-// ---- reminders ------------------------------------------------------------------------------
+// ---- reminders, and the other Facets ---------------------------------------------------------
 // The tool server keeps reminders (reminder_set). Every Facet that's on asks for due ones;
 // each is handed out once, so whichever asks first says it, at the next quiet moment.
+// The same poll checks in with the tool server as a Facet (POST /facets/claim): this face's name,
+// room, persona and whether it's asleep. It answers with messages other Facets' personas left
+// for this one (facet_tell), said in this persona's words, and who else is on, for each turn's
+// note. It also checks in at once when the persona changes or the face wakes.
 const REMINDER_POLL_MS = 20000;
-const reminderClient = invokeAvailable() ? "facet-desktop" : shared ? "facet-shared" : "facet-web";
+const defaultFacetName = invokeAvailable() ? "Desktop" : shared ? "Shared screen" : "Browser";
+const facetName = () => settings.facetName || defaultFacetName;
 function invokeAvailable() { return !!window.__TAURI__?.core?.invoke; }
 function reminderBase() {
   if (shared) return shared.mcpUrl ? location.origin + "/_api/mcp-origin" : "";
@@ -204,26 +225,51 @@ function reminderBase() {
 }
 const dueReminders = [];
 let reminderWait = null;
+const relayed = [];          // [{from, message, urgent}] from other Facets, said at a quiet moment
 async function pollReminders() {
   const base = reminderBase();
-  if (!powered || !base) return;
+  if (!base) return;
+  // A shared page goes through the app's relay, which adds the key itself.
+  const headers = shared ? {} : authHeaders(settings.mcpKey);
+  const client = encodeURIComponent(facetName());
   try {
-    // A shared page goes through the app's relay, which adds the key itself.
-    const headers = shared ? {} : authHeaders(settings.mcpKey);
-    const r = await fetch(`${base}/reminders/claim?client=${reminderClient}`, { method: "POST", headers });
-    if (r.ok) dueReminders.push(...(await r.json()).map((x) => x.text).filter(Boolean));
-  } catch { /* tool server unreachable: ask again next time */ }
+    const q = new URLSearchParams({ client: facetName(), persona: brain.persona.id, pname: brain.persona.name || brain.persona.id,
+      room: settings.facetRoom || "", asleep: String(!powered), camera: String(!!(camCfg.share && followCam())) });
+    const r = await fetch(`${base}/facets/claim?${q}`, { method: "POST", headers });
+    if (r.ok) {
+      const got = await r.json();
+      brain.others = Array.isArray(got.others) ? got.others : [];
+      peopleElsewhere = Array.isArray(got.people) ? got.people : [];
+      relayed.push(...(got.messages || []).filter((m) => m?.message));
+    }
+  } catch { brain.others = []; /* an older tool server, or unreachable */ }
+  if (powered) {
+    try {
+      const r = await fetch(`${base}/reminders/claim?client=${client}`, { method: "POST", headers });
+      if (r.ok) dueReminders.push(...(await r.json()).map((x) => x.text).filter(Boolean));
+    } catch { /* tool server unreachable: ask again next time */ }
+  }
   sayReminders();
 }
+let checkedInAs = "";
+function checkInNow() {           // the persona changed, or the face woke: don't wait for the poll
+  const now = `${brain.persona.id}|${powered}`;
+  if (now !== checkedInAs) { checkedInAs = now; pollReminders(); }
+}
 function sayReminders() {
-  if (!powered || !dueReminders.length || reminderWait) return;   // asleep: keep them for waking
+  // Something urgent from another Facet wakes this one (like a tap); the rest waits for waking.
+  if (!powered && relayed.some((m) => m.urgent)) { wakeForMessage(); return; }
+  if (!powered || (!dueReminders.length && !relayed.length) || reminderWait) return;
   if (face.state !== "idle" || audio.playing) {          // don't talk over a turn in progress
     reminderWait = setTimeout(() => { reminderWait = null; sayReminders(); }, 1000);
     return;
   }
-  brain.remind(dueReminders.splice(0));
+  if (dueReminders.length) { brain.remind(dueReminders.splice(0)); return; }
+  const m = relayed.shift();
+  brain.relay(m.from, m.message).then(() => setTimeout(sayReminders, 500));
 }
 setInterval(pollReminders, REMINDER_POLL_MS);
+setInterval(checkInNow, 1000);
 function replay() {
   if (!powered || !last || last.persona !== brain.persona.id) return;
   if (audio.vad) { audio.cancelListen(); face.setState("idle"); }   // waiting for an answer: replay instead
@@ -315,8 +361,10 @@ async function powerOn() {
   else status("Hold the button or Space to talk.");
   brain.startKeepalive(120000, hasStt);
   brain.tools();   // connect to the MCP server now so the first question doesn't wait for it
-  brain.greet(brain.persona.id);
+  if (wakeQuietly) { wakeQuietly = false; sayArrival(); }   // woken by someone coming in: greet them, not a hello to the room
+  else brain.greet(brain.persona.id);
   sayReminders();          // any that arrived just before it went to sleep
+  applyCamera();           // camera following, and the note on whether the chat model can see
 }
 
 // ---- sleep (power off): back to the Power-on screen, quiet and off the mic ------------------
@@ -331,6 +379,7 @@ function sleep(bedtime = false) {
   talking = false; $("talk").classList.remove("on");
   brain.abort(); audio.stopPlayback(); audio.disableMic();
   brain.stopKeepalive();
+  applyCamera();           // the camera goes off with the mic (unless it's noticing who comes and goes)
   clearTimeout(reminderWait); reminderWait = null;
   endLookup();
   $("caption").classList.remove("show");
@@ -345,6 +394,9 @@ function sleep(bedtime = false) {
 // Asleep (not the first start): wake and greet, as Power on does.
 const asleep = () => !powered && face.state === "asleep";
 function wake() { if (asleep()) $("power").click(); }
+// An urgent message from another Facet: wake as a tap does (not before the first Power on, which
+// the browser needs before it lets the page make a sound); powerOn says the message after greeting.
+function wakeForMessage() { if (asleep() && !waking) wake(); }
 $("sleep").onclick = (e) => { e.currentTarget.blur(); sleep(); };
 // Morning: asleep since bedtime and quiet hours are over: wake (and greet), as Power on does.
 // The audio was unlocked by the first Power on, so no tap is needed.
@@ -609,7 +661,19 @@ $("s-mcp").onchange = $("s-mcp-key").onchange = () => {
   persist();
   if (powered) brain.tools();   // reconnect now, not at the next question
 };
+$("s-facet-name").value = settings.facetName || "";
+$("s-facet-name").placeholder = defaultFacetName;
+$("s-facet-room").value = settings.facetRoom || "";
+$("s-home").value = settings.home || "";
+$("s-home").onchange = () => { settings.home = $("s-home").value.replace(/["\n]/g, "").trim(); persist(); };
+$("s-facet-name").onchange = $("s-facet-room").onchange = () => {
+  settings.facetName = $("s-facet-name").value.replace(/["\n]/g, "").trim();
+  settings.facetRoom = $("s-facet-room").value.replace(/["\n]/g, "").trim();
+  persist();
+  checkedInAs = "";              // check in again under the new name or room
+};
 if (shared) {
+  $("people-link").hidden = $("integrations-link").hidden = true;   // they change the tool server
   $("s-mcp").disabled = true;
   $("s-mcp").title = "Set by the Facet app sharing this page";
   $("s-mcp").value = shared.mcpUrl ? "Relayed by the Facet app" : "(off in the Facet app)";
@@ -673,6 +737,261 @@ $("s-followup").onchange = (e) => {
   localStorage.setItem("facet.followup", autoListen ? "1" : "0");
   if (!autoListen && audio.vad) { audio.cancelListen(); face.setState("idle"); }
 };
+// ---- cameras: looking, and eyes that follow you ------------------------------------------
+// Both off until turned on here. This computer's webcams are kept here: the look tool uses the
+// one the persona picks (the first, facing you, unless asked about another); with following
+// off, a webcam is on for about a second per look. Following uses one of them, and keeps it on
+// while the face is awake (never while asleep). The house's cameras (network cameras, ESP32
+// camera nodes) live on the tool server, for every Facet: listed with camera_list, added with
+// camera_register, removed with camera_forget; personas look through them with camera_look.
+const camSupported = !!navigator.mediaDevices?.getUserMedia;
+const savedCam = JSON.parse(localStorage.getItem("facet.camera") || "{}");
+const camCfg = { look: false, follow: false, presence: false, share: true, followId: "", ...savedCam,
+  cameras: savedCam.cameras ? cleanCameras(savedCam.cameras) : DEFAULT_CAMERAS.map((c) => ({ ...c })) };
+const camObjs = new Map();   // id -> Camera, made when first used
+function camObj(c) {
+  const key = `${c.id}|${c.deviceId ?? c.url}`;
+  if (!camObjs.has(key)) camObjs.set(key, new Camera(c.deviceId));
+  return camObjs.get(key);
+}
+let tracker = null, trackerCam = null;
+const saveCams = () => localStorage.setItem("facet.camera", JSON.stringify(camCfg));
+const usable = (c) => c.on && c.kind === "local" && camSupported;
+const followCam = () => camCfg.cameras.find((c) => c.kind === "local" && usable(c) && c.id === camCfg.followId)
+  || camCfg.cameras.find((c) => c.kind === "local" && usable(c));
+
+function applyCamera() {
+  const eyes = camCfg.cameras.filter(usable);
+  brain.eyeNames = eyes.map((c) => c.name);
+  brain.eyes = camCfg.look && eyes.length
+    ? (name) => camObj(eyes.find((c) => c.name === name) || eyes[0]).snapshot() : null;
+  const fc = followCam();
+  if (tracker && (trackerCam?.id !== fc?.id || trackerCam?.deviceId !== fc?.deviceId)) { stopFollowing(); tracker = null; }
+  // Always on (it notices who comes and goes, asleep too): movement from every frame. The eyes
+  // don't follow what the camera sees: the camera isn't where the face is on screen.
+  if (fc && !tracker) { trackerCam = fc; tracker = new Tracker(camObj(fc), () => {}, { onFrame: presenceFrame }); }
+  if (camCfg.presence) startFollowing(); else stopFollowing();
+  if (tracker) tracker.gaze = false;
+  const chatSees = servers.checked ? servers.vision(brain.chatModel()) : null;
+  $("s-cam-note").textContent = !camSupported ? "This browser can't use a webcam here (it needs https or localhost); the house's cameras still work."
+    : camCfg.look && !eyes.length ? "No webcam is on: tick one below."
+    : camCfg.look && chatSees === false ? `The chat model “${brain.chatModel()}” can't see pictures; pick a vision model to let personas look.`
+    : camCfg.presence && !fc ? "Always on needs one of this computer's cameras."
+    : "";
+}
+function startFollowing() {
+  if (!tracker) return;
+  tracker.start().catch((e) => status(`Camera: ${e.name === "NotAllowedError" ? "permission refused" : e.message}.`, true));
+}
+function stopFollowing() { tracker?.stop(); face.clearAttention(); }
+
+// ---- people: the tool server's face catalog (who the Facets have seen), named here ----------------
+function toolOrigin() { return reminderBase(); }
+function toolHeaders() { return shared ? {} : authHeaders(settings.mcpKey); }
+brain.identify = async (url) => {
+  const got = await identifyPicture(url);
+  if (got && camCfg.presence) presence.faces(got.names, got.strangers);   // they're here (already talking: no greeting)
+  return got?.text || "";
+};
+// Network cameras this app kept before they moved to the tool server: hand them over once.
+// (The camera settings themselves are on the Integrations page, integrations.html.)
+async function moveOldCams() {
+  if (!camCfg.cameras.some((x) => x.kind === "url")) return;
+  try {
+    await brain.tools();
+    if (!brain.mcp || !brain.toolNames?.has("camera_register")) return;
+    for (const c of camCfg.cameras.filter((x) => x.kind === "url"))
+      await brain.mcp.callTool("camera_register", { name: c.name, url: c.url }).catch(() => {});
+    camCfg.cameras = camCfg.cameras.filter((x) => x.kind !== "url");
+    saveCams();
+  } catch { /* next time */ }
+}
+// The Integrations page changed the camera settings (in another tab or window): use them now.
+addEventListener("storage", (e) => {
+  if (e.key !== "facet.camera") return;
+  const next = JSON.parse(e.newValue || "{}");
+  Object.assign(camCfg, next, { cameras: next.cameras ? cleanCameras(next.cameras) : camCfg.cameras });
+  if (!camCfg.presence && presence.here) presenceEvent(presence.leave(Date.now()));
+  applyCamera();
+  checkedInAs = "";              // tell the tool server about the camera now
+});
+
+// ---- who comes and goes (presence.js) ---------------------------------------------------------
+// Movement from every frame; a look (one picture to the tool server's face catalog) when someone
+// comes in and every 90 s while someone's here. Greets people by name (not the same one twice in
+// GREET_GAP), wakes when someone comes in (not in quiet hours), and sleeps when the room has been
+// empty EMPTY_SLEEP. The tool server hears who left, so "where's Sam?" knows.
+const presence = new Presence();
+const GREET_GAP = 20 * 60000, EMPTY_SLEEP = 10 * 60000;
+const greeted = new Map();            // name (or "?" for strangers) -> when
+let emptySince = Date.now(), looking = false, pendingArrival = null, wakeQuietly = false, emptyTold = true;
+let roomHeard = null;                 // {names, at}: someone came in, from another camera in this room
+
+// Tells the tool server what this camera sees (RoomWatch): the Facets in this room hear it.
+// For "arrived" with names it answers whom to greet, so nobody's greeted twice in the room.
+async function reportPresence(event, names = [], strangers = 0) {
+  const base = toolOrigin();
+  if (!base || !settings.facetRoom) return null;
+  try {
+    const q = new URLSearchParams({ client: facetName(), room: settings.facetRoom });
+    const r = await fetch(`${base}/presence?${q}`, { method: "POST", headers: { ...toolHeaders(), "Content-Type": "application/json" },
+      body: JSON.stringify({ event, names, strangers }), signal: AbortSignal.timeout(5000) });
+    return r.ok ? await r.json() : null;
+  } catch { return null; }
+}
+
+// Another camera in this room (or a motion sensor) saw someone come in, or the room's empty.
+function heardPresence(ev) {
+  if (ev.event === "arrived") {
+    roomHeard = { names: ev.names || [], at: Date.now() };
+    if (ev.greet && (ev.names?.length || ev.strangers)) pendingArrival = { people: ev.names || [], strangers: ev.strangers || 0, back: {} };
+    if (!powered) {
+      if (asleep() && !inQuietHours(idleCfg.quiet_hours, new Date())) { wakeQuietly = true; wake(); }
+      return;
+    }
+    sayArrival();
+  } else if (ev.event === "empty") {
+    roomHeard = null;
+    if (camCfg.presence && presence.here) return;     // this camera still sees someone
+    if (powered && face.state === "idle" && !audio.playing) sleep();
+  }
+}
+function presenceFrame(moving) {
+  if (!camCfg.presence) return;
+  presenceEvent(presence.frame(moving));
+}
+function presenceEvent(e) {
+  if (!e) return;
+  if (e.type === "arrive") { emptyTold = false; reportPresence("arrived"); }   // the room's other Facets wake
+  if (e.type === "look") reportPresence("here");
+  if (e.type === "arrive" || e.type === "look") lookForPeople();
+  if (e.type === "leave") {
+    emptySince = Date.now();
+    const base = toolOrigin();
+    if (base && e.people.length) fetch(`${base}/people/left?client=${encodeURIComponent(facetName())}`, { method: "POST",
+      headers: { ...toolHeaders(), "Content-Type": "application/json" }, body: JSON.stringify({ people: e.people }) }).catch(() => {});
+  }
+}
+// One picture to the face catalog: who's here (and anyone new is greeted).
+async function lookForPeople() {
+  const cam = followCam();
+  if (looking || !cam) return;
+  looking = true;
+  try {
+    const got = await identifyPicture(await camObj(cam).snapshot({ maxSide: 768 }));
+    if (got) presenceGreet(presence.faces(got.names, got.strangers));
+  } catch { /* the camera or tool server: next time */ } finally { looking = false; }
+}
+async function identifyPicture(url) {
+  const base = toolOrigin();
+  if (!base) return null;
+  const q = new URLSearchParams({ client: facetName(), room: settings.facetRoom || "" });
+  const r = await fetch(`${base}/faces/identify?${q}`, { method: "POST", headers: { ...toolHeaders(), "Content-Type": "image/jpeg" },
+    body: await (await fetch(url)).blob(), signal: AbortSignal.timeout(5000) });
+  if (!r.ok) return null;
+  const j = await r.json();
+  const faces = j.faces || [];
+  return { text: j.text || "", names: faces.filter((f) => f.name).map((f) => f.name), strangers: faces.filter((f) => !f.name).length };
+}
+async function presenceGreet(e) {
+  if (!e || e.type !== "arrive") return;
+  const now = Date.now();
+  let people = e.people.filter((n) => now - (greeted.get(n) || 0) > GREET_GAP || (e.back[n] || 0) > GREET_GAP);
+  let strangers = now - (greeted.get("?") || 0) > GREET_GAP ? e.strangers : 0;
+  // The room's count of who was greeted (another Facet here may have just done it).
+  const room = await reportPresence("arrived", e.people, e.strangers);
+  if (Array.isArray(room?.greet)) {
+    people = people.filter((n) => room.greet.includes(n) || (e.back[n] || 0) > GREET_GAP);
+    if (!room.strangers) strangers = 0;
+  }
+  if (!people.length && !strangers) return;
+  for (const n of people) greeted.set(n, now);
+  if (strangers) greeted.set("?", now);
+  pendingArrival = { ...e, people, strangers };
+  if (!powered) {
+    if (asleep() && !inQuietHours(idleCfg.quiet_hours, new Date())) { wakeQuietly = true; wake(); }
+    return;                            // greeted once awake (powerOn)
+  }
+  sayArrival();
+}
+function sayArrival() {
+  if (!pendingArrival || !powered) return;
+  if (face.state !== "idle" || audio.playing) { setTimeout(sayArrival, 1000); return; }
+  const e = pendingArrival;
+  pendingArrival = null;
+  brain.notice(arrivalText(e));
+}
+// The room's been empty a while: sleep (it wakes when someone comes in).
+setInterval(() => {
+  if (!camCfg.presence || presence.here || Date.now() - emptySince < EMPTY_SLEEP) return;
+  if (!emptyTold) { emptyTold = true; reportPresence("empty"); }   // the room's other Facets sleep too
+  if (!powered) return;
+  if (face.state !== "idle" || audio.playing) return;
+  sleep();
+}, 30000);
+brain.extraNotes = () => [presence.note() || roomLine(), peopleLine()];
+// Who's in the room, by name (this camera's looks, or another camera here): their memories come first.
+brain.present = () => {
+  const names = presence.here ? [...presence.people.keys()] : [];
+  if (!names.length && roomHeard && Date.now() - roomHeard.at < 30 * 60000) names.push(...roomHeard.names);
+  return names;
+};
+// Someone another camera in this room saw come in (in the last half hour).
+function roomLine() {
+  if (!roomHeard || Date.now() - roomHeard.at > 30 * 60000) return "";
+  return roomHeard.names.length ? `In the room with you: ${roomHeard.names.join(", ")} (came in at ${new Date(roomHeard.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}).`
+    : "Someone came into the room a little while ago.";
+}
+// Who's speaking, by voice: each turn's recording to the tool server's voice catalog (VoiceIndex),
+// with whom the camera sees (an unnamed voice heard with one person again and again is theirs).
+// Answers their name, or null (unknown, too short, or no voice recognition on the server).
+brain.identifyVoice = async (wav) => {
+  const base = toolOrigin();
+  if (!base) return null;
+  const q = new URLSearchParams({ client: facetName(), room: settings.facetRoom || "", present: brain.present().join(",") });
+  const r = await fetch(`${base}/voices/identify?${q}`, { method: "POST", headers: { ...toolHeaders(), "Content-Type": "audio/wav" },
+    body: wav, signal: AbortSignal.timeout(4000) });
+  if (!r.ok) return null;
+  const j = await r.json();
+  return j.known && j.name ? j.name : null;
+};
+// Where this face is (the note's "You're in the Office, on the desktop computer."): brain.js hereLine.
+brain.here = () => ({ room: settings.facetRoom, home: settings.home,
+  device: shared ? "" : invokeAvailable() ? "the desktop computer" : "a web browser" });
+let peopleElsewhere = [];
+function peopleLine() { return peopleElsewhere.length ? `Elsewhere in the house: ${peopleElsewhere.join("; ")}.` : ""; }
+
+// ---- the tool server can reach this face: a request kept waiting (GET /facets/wait) ------------
+// Answered at once when a message is waiting (check in now) or another Facet wants to look
+// through this camera (one picture back), else after 25 s, and asked again.
+async function waitLoop() {
+  for (;;) {
+    const base = toolOrigin();
+    if (!base) { await new Promise((r) => setTimeout(r, 20000)); continue; }
+    try {
+      const r = await fetch(`${base}/facets/wait?client=${encodeURIComponent(facetName())}`, { headers: toolHeaders(), signal: AbortSignal.timeout(40000) });
+      if (!r.ok) { await new Promise((res) => setTimeout(res, 20000)); continue; }   // an older tool server
+      const got = await r.json();
+      if (got.nudge) pollReminders();
+      if (got.look) answerLook(got.look, base);
+      if (got.presence) heardPresence(got.presence);
+    } catch { await new Promise((res) => setTimeout(res, 5000)); }
+  }
+}
+async function answerLook(id, base) {
+  const cam = followCam();
+  if (!camCfg.share || !cam) return;
+  try {
+    const url = await camObj(cam).snapshot({ maxSide: 1024 });
+    await fetch(`${base}/facets/picture?id=${encodeURIComponent(id)}`, { method: "POST",
+      headers: { ...toolHeaders(), "Content-Type": "image/jpeg" }, body: await (await fetch(url)).blob() });
+    status("Another Facet looked through this camera.");
+  } catch (e) { console.warn("Shared camera:", e.message); }
+}
+waitLoop();
+applyCamera();
+moveOldCams();
+
 // ---- share on network (desktop app only) ---------------------------------------------
 // The app serves this face to other devices and relays their model/MCP calls to the
 // servers set above. Off by default; the choice is remembered by the app.

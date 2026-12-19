@@ -51,11 +51,59 @@ tools:
 
 ## Optional server extras
 
-Facet uses two things if your server has them, and works without them:
+Facet uses these if your server has them, and works without them. The stock tool servers
+don't have most of them: they're what ours adds ([what we run](stack.md#the-tool-server)).
 
-- **Long-term memory:** a `memory_recall` tool (arguments `persona`, `limit`). Its result is
-  added to each persona's system prompt (re-read every minute), so personas know remembered
-  facts without a lookup.
+- **Long-term memory:** `memory_recall` (arguments `query`, `persona`, `limit`, and `about`: the
+  names of the people here, whose facts come first) and `memory_remember` (`fact`, and `about`:
+  who it's about). Lines come back as `#3: The user …`, or `#3 (about Sam): …`.
+  - **Before each reply** (web and desktop), the brain asks `memory_recall` with what was just
+    said as the `query` and puts the 10 closest facts into the system prompt, so personas know
+    them without a lookup. `memory_recall` itself isn't offered to the model: it only spent a tool
+    round re-reading what was in its prompt. A recall that takes over 2.5 s is dropped for the
+    previous one. When nothing matches, the latest facts come instead.
+  - **After each reply has been said**, if the user talked about themselves (`memory.auto_save`,
+    on by default), the chat model reads that exchange with the known facts and today's date and
+    lists any new lasting facts as JSON; each goes to `memory_remember`, and the app shows
+    "Remembered: …". It skips turns like "what time is it?", and a new turn cancels it. The
+    prompt is `EXTRACT_PROMPT` in `web/memory.js` (`memory.extract_prompt` in the pack replaces it).
+  - The server should find facts **by meaning** and refuse a fact that says the same as one it
+    has. Ours does it with an embedding model on omlx (`qwen3-embed`, about 40 ms a lookup);
+    a server that only matches words still works, less well.
+  - **About whom:** a fact learned while one person is known to be there (by their voice, or the
+    only one a camera sees) is saved about them, and their facts come first while they're
+    around. The People page shows and edits each person's facts (`GET/POST /memories`,
+    `DELETE /memories/<id>`).
+  - The device does the same: recall by what was said, the people here first, and the facts
+    from each reply saved after it.
+- **The house's cameras:** `camera_list`, and `camera_look` (argument `camera`, a name or
+  room) answering with a short text and the picture as MCP image content; the face passes the
+  picture to a vision chat model. `camera_register` (`name`, `url`, optional `room` and
+  `description`) and `camera_forget` (`name`) are for the Integrations page; personas aren't
+  offered them. See [architecture](architecture.md#camera-web-and-desktop).
+- **Faces:** `face_remember` (`name`, optional `where`: left, middle or right), `face_list`,
+  `face_forget`; `camera_look` results name the people in view; `people_where` says who is in
+  which room. Over HTTP: `POST /faces/identify` (a JPEG from the app's webcam: who's in it) and the
+  People page's `/faces/…`. See [architecture](architecture.md#people-faces-voices-and-what-the-facets-remember).
+- **Voices:** `POST /voices/identify?client=&room=&present=` (a turn's recording as a WAV) answers
+  `{name, known, like, speech}`: who said it, by voice. The app and the board send each turn's
+  recording while it's transcribed, and wait for the answer 1.5 s at most. The People page uses
+  `/voices/…`. Needs the voiceprint helper beside the server.
+- **Rooms:** `POST /presence?client=&room=` `{event: "arrived" | "here" | "empty", names, strangers}`
+  from the app's Always On camera; the server tells the other Facets in that room (the board at
+  `POST /api/presence`, the app in its waiting request) and answers an `arrived` with whom to
+  greet. See [architecture](architecture.md#rooms-and-arrivals).
+- **Integrations:** `GET /integrations`, and `/integrations/homeassistant` (address and token),
+  `…/cameras` and `…/sensors` (which ones, in which room), for the Integrations page.
+- **The admin key:** the People page and Integrations need the server's admin key (put it in
+  Integrations); a Facet's own calls don't. See [architecture](architecture.md#people-faces-voices-and-what-the-facets-remember).
+- **Other Facets:** `facets_list`, and `facet_tell` (`to`: a persona, room or device name;
+  `message`; `from`; `urgent` to wake a sleeping one) that has another Facet's persona pass a
+  message on, or keeps it until they're on; `to: "everyone"` tells them all. `reminder_set`
+  takes an optional `where`. `POST <server origin>/facets/claim` is where every Facet checks in,
+  and `/facets/announce` is for Home Assistant. `GET /facets/wait?client=` is a request the app
+  keeps open so the server can reach it (messages, a look through its shared camera, a room's
+  news). See [architecture](architecture.md#facets-in-the-house).
 - **Spoken reminders:** `POST <server origin>/reminders/claim?client=<name>` returning due
   reminders as `[{"text": "…"}]`, each handed out once. Every Facet that's on (desktop app,
   browser, the device) asks every 20 seconds while idle, so whichever asks first says it.

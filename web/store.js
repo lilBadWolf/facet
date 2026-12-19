@@ -7,7 +7,8 @@ export function savedUrl(saved, key) { return saved[key]; }
 
 // ---- settings: one copy for the face page and the Studio --------------------------------
 // Saved in localStorage "facet.settings":
-//   { servers: [{ url, key }], routes: { chat, stt, tts }, llmModel, sttModel, ttsModel, mcpUrl, mcpKey }
+//   { servers: [{ url, key }], routes: { chat, stt, tts }, llmModel, sttModel, ttsModel, mcpUrl, mcpKey,
+//     facetName, facetRoom, home, adminKey }
 // No servers saved = the pack's (so a changed default reaches everyone). Older saves held a
 // single { baseUrl, apiKey }: that becomes a one-server list.
 const SETTINGS = "facet.settings";
@@ -34,6 +35,10 @@ export function settingsFrom(saved, pack, qs = new URLSearchParams()) {
     // MCP tool server; undefined = the pack default, "" = tools off.
     mcpUrl: qs.get("mcp") ?? savedUrl(saved, "mcpUrl"),
     mcpKey: saved.mcpKey || "",                         // see auth.js for what it sends
+    facetName: saved.facetName || "",                   // how the other Facets know this one ("" = Desktop/Browser)
+    facetRoom: saved.facetRoom || "",
+    home: saved.home || "",                             // the town or area: for weather and places nearby
+    adminKey: saved.adminKey || "",                     // the tool server's admin key, for Settings → Integrations
   };
 }
 
@@ -46,12 +51,16 @@ export function loadSettings(pack) {
 // What gets stored: defaults are left out, so they keep following the pack.
 export function settingsToSave(settings, pack) {
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-  const { servers, routes, llmModel, sttModel, ttsModel, mcpUrl, mcpKey } = settings;
+  const { servers, routes, llmModel, sttModel, ttsModel, mcpUrl, mcpKey, facetName, facetRoom, home, adminKey } = settings;
   return {
     servers: same(servers, packServers(pack)) ? undefined : servers,
     routes, llmModel, sttModel, ttsModel,
     mcpUrl: mcpUrl === (pack.settings.tools?.url ?? "") ? undefined : mcpUrl,
     mcpKey: mcpKey || undefined,
+    facetName: facetName || undefined,
+    facetRoom: facetRoom || undefined,
+    home: home || undefined,
+    adminKey: adminKey || undefined,
   };
 }
 

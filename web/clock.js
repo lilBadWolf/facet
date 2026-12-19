@@ -5,10 +5,20 @@
 
 // "Today is Friday, December 18, 2026, and it's 3:15 PM."
 export function nowLine(date = new Date(), timeZone) {
-  const day = date.toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric", timeZone });
-  const time = date.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone });
-  return `Today is ${day}, and it's ${time}.`;
+  return `${dateLine(date, timeZone).slice(0, -1)}, and it's ${clockTime(date, timeZone)}.`;
 }
+
+// Split for the model server's prompt cache: the date (the same all day) goes in the system
+// prompt, the time (new every minute) with the message.
+// "Today is Friday, December 18, 2026."
+export function dateLine(date = new Date(), timeZone) {
+  return `Today is ${date.toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric", timeZone })}.`;
+}
+
+// "It's 3:15 PM."
+export function timeLine(date = new Date(), timeZone) { return `It's ${clockTime(date, timeZone)}.`; }
+
+const clockTime = (date, timeZone) => date.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone });
 
 // Minutes east of UTC in this zone at this instant.
 function offsetAt(timeZone, ms) {

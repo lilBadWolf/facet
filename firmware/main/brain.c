@@ -2,6 +2,7 @@
 // Same flow as web/brain.js. Two tasks so sentence N+1 is synthesized while N plays:
 //   brain task: STT + LLM stream + chunking, pushes sentences to a queue
 //   tts task:   pops sentences, streams Qwen3-TTS PCM straight into the audio ring buffer
+#include "esp_attr.h"
 #include <string.h>
 #include <stdlib.h>
 #include <ctype.h>
@@ -10,6 +11,7 @@
 #include "esp_timer.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
+#include "freertos/semphr.h"
 #include "esp_log.h"
 #include "esp_http_client.h"
 #include "esp_crt_bundle.h"   // https:// servers: certificates checked against the public CAs
@@ -17,14 +19,17 @@
 #include "esp_heap_caps.h"
 #include <stdio.h>
 #include <time.h>
+#include <strings.h>
+#include <sys/stat.h>
 #include "mbedtls/base64.h"
 #include "facet.h"
 #include "storage.h"
+#include "ready.h"
 #include "mcp.h"
 
 static const char *TAG = "brain";
 
-typedef enum { JOB_VOICE, JOB_TEXT, JOB_GREET, JOB_SAY, JOB_REPLAY, JOB_IDLE } job_kind_t;
+typedef enum { JOB_VOICE, JOB_TEXT, JOB_GREET, JOB_SAY, JOB_REPLAY, JOB_IDLE, JOB_RELAY } job_kind_t;
 typedef struct { job_kind_t kind; int16_t *pcm; size_t samples; char *text; const persona_t *persona; } job_t;
 typedef struct { char *text; const char *expr; uint32_t gen; bool idle; } say_t;   // idle: an idle line
 
@@ -32,6 +37,102 @@ static QueueHandle_t s_jobs, s_says;
 static const persona_t *s_persona;
 static cJSON *s_history;                 // [{role, content}...] for the current persona
 static volatile uint32_t s_gen;          // bumped on abort: stale work checks and bails
+static bool s_relaying;                  // a relayed message: said as is, no tools (it isn't a request)
+
+// The other Facets on now, from the last check-in ("Ada, in the Kitchen; …"), for each
+// turn's note. Written by the reminder task, read by the brain task.
+static char s_others[480];
+static portMUX_TYPE s_others_mux = portMUX_INITIALIZER_UNLOCKED;
+
+// Who came into this room, from a camera or sensor here (the tool server's RoomWatch, POST
+// /api/presence): for each turn's note, for half an hour. Same lock as s_others.
+static char s_room_here[200];
+static char s_room_names[160];   // "Sam, Ana": who, by name (for memory: their facts first)
+static int64_t s_room_here_at;
+
+// Who's speaking this turn, known by their voice (mcp_voice): "" when not known. Brain task only.
+static char s_speaker[48];
+
+// The voice check runs in its own task while the words are transcribed. Whichever of the two
+// finishes with the recording last frees it (refs).
+typedef struct {
+    int16_t *pcm;
+    size_t samples;
+    char present[160];
+    char who[48];
+    SemaphoreHandle_t done;
+    int refs;
+} voice_job_t;
+
+static void voice_release(voice_job_t *v)
+{
+    if (__atomic_sub_fetch(&v->refs, 1, __ATOMIC_ACQ_REL)) return;
+    free(v->pcm);
+    vSemaphoreDelete(v->done);
+    free(v);
+}
+
+static void voice_task(void *arg)
+{
+    voice_job_t *v = arg;
+    char *who = mcp_voice(v->pcm, v->samples, AUDIO_RATE, v->present);
+    if (who) { strlcpy(v->who, who, sizeof(v->who)); free(who); }
+    xSemaphoreGive(v->done);
+    voice_release(v);
+    vTaskDeleteWithCaps(NULL);
+}
+
+static void room_names(char *out, size_t n);
+
+// Starts the voice check of a recording (it takes the recording: free it with voice_release),
+// or NULL when there's no room for it (the recording is still the caller's then).
+static voice_job_t *voice_start(int16_t *pcm, size_t samples)
+{
+    voice_job_t *v = calloc(1, sizeof(*v));
+    if (!v) return NULL;
+    v->pcm = pcm;
+    v->samples = samples;
+    v->refs = 2;
+    room_names(v->present, sizeof(v->present));
+    v->done = xSemaphoreCreateBinary();
+    if (!v->done || xTaskCreatePinnedToCoreWithCaps(voice_task, "voice", 8192, v, 4, NULL, 0, MALLOC_CAP_SPIRAM) != pdPASS) {
+        if (v->done) vSemaphoreDelete(v->done);
+        free(v);
+        return NULL;
+    }
+    return v;
+}
+
+// Who's here, by name: whoever is speaking (known by voice) first, then who a camera saw.
+static void who_is_here(char *out, size_t n)
+{
+    char present[sizeof(s_room_names)], *save = NULL;
+    room_names(present, sizeof(present));
+    strlcpy(out, s_speaker, n);
+    for (char *t = strtok_r(present, ",", &save); t; t = strtok_r(NULL, ",", &save)) {
+        while (*t == ' ') t++;
+        if (!*t || !strcasecmp(t, s_speaker)) continue;
+        if (out[0]) strlcat(out, ", ", n);
+        strlcat(out, t, n);
+    }
+}
+
+// The names of the people who came in, if that was in the last half hour ("" when none).
+static void room_names(char *out, size_t n)
+{
+    taskENTER_CRITICAL(&s_others_mux);
+    bool fresh = s_room_names[0] && esp_timer_get_time() - s_room_here_at < 30LL * 60 * 1000000;
+    strlcpy(out, fresh ? s_room_names : "", n);
+    taskEXIT_CRITICAL(&s_others_mux);
+}
+
+static void others_copy(char *out, size_t n)
+{
+    taskENTER_CRITICAL(&s_others_mux);
+    strlcpy(out, s_others, n);
+    taskEXIT_CRITICAL(&s_others_mux);
+}
+
 // One model server, or one per job: the pack's llm/stt/tts base_url, else omlx.base_url.
 // Each with its key: the job's api_key when it has its own server, else omlx.api_key.
 enum { SRV_CHAT, SRV_STT, SRV_TTS, SRV_N };
@@ -134,8 +235,8 @@ static char *transcribe(const int16_t *pcm, size_t samples)
 // The clip (up to ~1 MB as base64) is encoded straight from flash while the request is sent.
 static bool send_clip_base64(esp_http_client_handle_t h, FILE *f)
 {
-    static uint8_t raw[3072];
-    static unsigned char b64[4097];
+    EXT_RAM_BSS_ATTR static uint8_t raw[3072];
+    EXT_RAM_BSS_ATTR static unsigned char b64[4097];
     size_t n, out;
     while ((n = fread(raw, 1, sizeof(raw), f)) > 0) {
         if (mbedtls_base64_encode(b64, sizeof(b64), &out, raw, n) != 0) return false;
@@ -204,7 +305,7 @@ static void speak(const char *text)
         esp_http_client_fetch_headers(h);
         if (esp_http_client_get_status_code(h) == 200) {
             // Stream PCM into the player as it arrives; keep sample alignment across reads.
-            static uint8_t buf[4096 + 1];
+            EXT_RAM_BSS_ATTR static uint8_t buf[4096 + 1];
             int carry = 0, n;
             while (gen == s_gen && (n = esp_http_client_read(h, (char *)buf + carry, 4096)) > 0) {
                 n += carry;
@@ -222,6 +323,27 @@ static void speak(const char *text)
     free(json);
 }
 
+// A line recorded ahead (Studio's ready-made lines, on the microSD card): played from the card,
+// in place of asking for it again. False when there's no card or no recording of this line.
+static bool speak_ready(const char *text)
+{
+    if (!ready_card()) return false;
+    char path[48];
+    ready_path(s_persona->id, text, path, sizeof(path));
+    FILE *f = fopen(path, "rb");
+    if (!f) return false;
+    ESP_LOGI(TAG, "ready-made: %s", text);
+    EXT_RAM_BSS_ATTR static int16_t pcm[2048];
+    uint32_t gen = s_gen;
+    size_t n;
+    while (gen == s_gen && (n = fread(pcm, sizeof(int16_t), 2048, f)) > 0) {
+        audio_play(pcm, n);
+        take_add(pcm, n);
+    }
+    fclose(f);
+    return true;
+}
+
 static volatile bool s_tts_busy;   // a sentence is being synthesized/queued right now
 static volatile bool s_brain_busy; // a turn is still being worked out (e.g. a tool lookup)
 
@@ -235,11 +357,14 @@ static void tts_task(void *arg)
         if (s.gen == s_gen) {
             if (s.expr) face_set_expression(s.expr);
             if (s.text && *s.text) {
+                // Not over a persona change: wait until the new face is in, lit and still (a
+                // ready-made greeting would otherwise start while it's still fading in).
+                for (int i = 0; i < 160 && !face_settled() && s.gen == s_gen; i++) vTaskDelay(pdMS_TO_TICKS(50));
                 face_set_state(ST_SPEAKING);
                 if (pack_captions()) face_caption(s.text);
                 s_take_skip = s.idle;
                 if (!s.idle) take_sentence(s.text);
-                speak(s.text);
+                if (!speak_ready(s.text)) speak(s.text);
                 s_take_skip = false;
                 asked = !s.idle && ends_with_question(s.text);   // an idle line asks nobody
             }
@@ -264,19 +389,39 @@ static void on_segment(const char *text, const char *expr, void *ctx)
     xQueueSend(s_says, &s, portMAX_DELAY);
 }
 
-// "Today is Friday, December 18, 2026, and it's 3:15 PM." (like web/clock.js nowLine), once
-// the clock has been set from the network; false before that.
-static bool now_line(char out[static 160], size_t n)
+// "Today is Friday, December 18, 2026." and "It's 3:15 PM." (web/clock.js dateLine, timeLine),
+// once the clock has been set from the network; false before that.
+static bool clock_set(struct tm *tm)
 {
     time_t t = time(NULL);
+    localtime_r(&t, tm);
+    return tm->tm_year + 1900 >= 2025;
+}
+
+static bool date_line(char *out, size_t n)
+{
     struct tm tm;
-    localtime_r(&t, &tm);
-    if (tm.tm_year + 1900 < 2025) return false;
-    char day[40], hm[24];
+    if (!clock_set(&tm)) return false;
+    char day[40];
     strftime(day, sizeof(day), "%A, %B", &tm);
+    snprintf(out, n, "Today is %s %d, %d.", day, tm.tm_mday, tm.tm_year + 1900);
+    return true;
+}
+
+static bool time_line(char *out, size_t n)
+{
+    struct tm tm;
+    if (!clock_set(&tm)) return false;
     int h = tm.tm_hour % 12 ? tm.tm_hour % 12 : 12;
-    snprintf(hm, sizeof(hm), "%d:%02d", h, tm.tm_min);
-    snprintf(out, n, "Today is %s %d, %d, and it's %s %s.", day, tm.tm_mday, tm.tm_year + 1900, hm, tm.tm_hour < 12 ? "AM" : "PM");
+    snprintf(out, n, "It's %d:%02d %s.", h, tm.tm_min, tm.tm_hour < 12 ? "AM" : "PM");
+    return true;
+}
+
+static bool now_line(char *out, size_t n)   // both (web/clock.js nowLine)
+{
+    char d[80], t[32];
+    if (!date_line(d, sizeof(d)) || !time_line(t, sizeof(t))) return false;
+    snprintf(out, n, "%s %s", d, t);
     return true;
 }
 
@@ -353,7 +498,7 @@ static int completion(const char *json, chunker_t *ch, char **reply, size_t *rep
         esp_http_client_cleanup(h);
         return -1;
     }
-    static char line[4096];
+    EXT_RAM_BSS_ATTR static char line[4096];
     size_t ll = 0;
     char rb[512];
     int n;
@@ -399,11 +544,271 @@ static int completion(const char *json, chunker_t *ch, char **reply, size_t *rep
     return ncalls;
 }
 
-// One reply, like web/brain.js chatTurn: the model may call tools (MCP, mcp.c) for up to
-// settings.tools.max_rounds rounds; the last round offers none, so it has to answer. Tool calls
-// and results live only in this turn's messages; the history keeps what was said.
-static void chat(const char *user_text, uint32_t gen)
+// ---- one-off questions to the chat model (memory, summaries) --------------------------------
+// Not streamed, temperature 0. The answer's text (malloc'd, any <think> part removed) or NULL.
+static char *chat_once(cJSON *messages, int max_tokens)
 {
+    const cJSON *llm = cJSON_GetObjectItem(pack_settings(), "llm");
+    cJSON *body = cJSON_CreateObject();
+    cJSON_AddStringToObject(body, "model", s_persona->model ? s_persona->model : cJSON_GetStringValue(cJSON_GetObjectItem(llm, "model")));
+    cJSON_AddBoolToObject(body, "stream", false);
+    cJSON_AddNumberToObject(body, "temperature", 0);
+    cJSON_AddNumberToObject(body, "max_tokens", max_tokens);
+    const cJSON *extra = s_no_extra ? NULL : cJSON_GetObjectItem(llm, "extra_body"), *e;
+    cJSON_ArrayForEach(e, extra) cJSON_AddItemToObject(body, e->string, cJSON_Duplicate(e, true));
+    cJSON_AddItemReferenceToObject(body, "messages", messages);
+    char *json = cJSON_PrintUnformatted(body);
+    cJSON_Delete(body);
+    if (!json) return NULL;
+    char u[192];
+    url(SRV_CHAT, u, sizeof(u), "/chat/completions");
+    esp_http_client_config_t cfg = { .crt_bundle_attach = esp_crt_bundle_attach, .url = u, .method = HTTP_METHOD_POST, .timeout_ms = 60000, .buffer_size = 2048 };
+    esp_http_client_handle_t h = esp_http_client_init(&cfg);
+    esp_http_client_set_header(h, "Content-Type", "application/json");
+    http_auth(h, s_key[SRV_CHAT]);
+    char *text = NULL, *buf = NULL;
+    if (esp_http_client_open(h, strlen(json)) == ESP_OK && write_all(h, json, strlen(json))) {
+        esp_http_client_fetch_headers(h);
+        int status = esp_http_client_get_status_code(h);
+        size_t cap = 32768, got = 0;
+        buf = heap_caps_malloc(cap + 1, MALLOC_CAP_SPIRAM);
+        int n;
+        while (buf && got < cap && (n = esp_http_client_read(h, buf + got, cap - got)) > 0) got += n;
+        if (buf) buf[got] = 0;
+        if (status == 200 && buf) {
+            cJSON *j = cJSON_Parse(buf);
+            const char *c = cJSON_GetStringValue(cJSON_GetObjectItem(cJSON_GetObjectItem(
+                cJSON_GetArrayItem(cJSON_GetObjectItem(j, "choices"), 0), "message"), "content"));
+            if (c) {
+                const char *end = strstr(c, "</think>");
+                text = strdup(end ? end + 8 : c);
+            }
+            cJSON_Delete(j);
+        } else ESP_LOGW(TAG, "chat model: HTTP %d", status);
+    }
+    free(buf);
+    free(json);
+    esp_http_client_cleanup(h);
+    return text;
+}
+
+// ---- memory that saves itself (like web/memory.js) ------------------------------------------
+static cJSON *s_known;            // the facts recalled for this turn: "already known" to the check
+
+// Worth a check? Only when the user talked about themselves or asked to remember.
+static bool worth_checking(const char *t)
+{
+    static const char *const words[] = { "i", "i'm", "im", "i've", "i'll", "i'd", "my", "me", "mine", "myself",
+                                         "we", "we're", "our", "ours", "us", "remember" };
+    char w[16];
+    for (const char *c = t; *c; ) {
+        while (*c && !isalnum((unsigned char)*c) && *c != '\'') c++;
+        size_t n = 0;
+        while (*c && (isalnum((unsigned char)*c) || *c == '\'')) { if (n < sizeof(w) - 1) w[n++] = tolower((unsigned char)*c); c++; }
+        w[n] = 0;
+        for (size_t i = 0; n && i < sizeof(words) / sizeof(*words); i++) if (!strcmp(w, words[i])) return true;
+    }
+    return false;
+}
+
+// The facts in the model's answer: a JSON object somewhere in it, sensible sentences only.
+static int parse_facts(const char *text, cJSON *out)
+{
+    const char *a = strchr(text, '{'), *b = strrchr(text, '}');
+    if (!a || !b || b < a) return 0;
+    cJSON *j = cJSON_ParseWithLength(a, b - a + 1);
+    int n = 0;
+    const cJSON *f;
+    cJSON_ArrayForEach(f, cJSON_GetObjectItem(j, "facts")) {
+        if (!cJSON_IsString(f) || n >= 5) continue;
+        char clean[201];
+        size_t k = 0;
+        bool space = false;
+        for (const char *c = f->valuestring; *c && k < sizeof(clean) - 1; c++) {
+            if (isspace((unsigned char)*c)) { space = k > 0; continue; }
+            if (space) { clean[k++] = ' '; space = false; if (k >= sizeof(clean) - 1) break; }
+            clean[k++] = *c;
+        }
+        clean[k] = 0;
+        if (k < 12 || strlen(f->valuestring) > 200 || strncasecmp(clean, "the user", 8)) continue;
+        bool dup = false;
+        const cJSON *o;
+        cJSON_ArrayForEach(o, out) if (!strcasecmp(o->valuestring, clean)) dup = true;
+        if (!dup) { cJSON_AddItemToArray(out, cJSON_CreateString(clean)); n++; }
+    }
+    cJSON_Delete(j);
+    return n;
+}
+
+static bool auto_save(void)
+{
+    const cJSON *on = setting("memory", "auto_save");
+    return !cJSON_IsFalse(on) && mcp_can_remember() && cJSON_GetStringValue(setting("memory", "extract_prompt"));
+}
+
+// After a reply has been said: any lasting facts in that exchange go to memory_remember.
+static void note_facts(const char *user_text, const char *reply)
+{
+    if (!auto_save() || !*reply || !worth_checking(user_text)) return;
+    char now[160] = "";
+    now_line(now, sizeof(now));
+    char *sys = NULL;
+    size_t sl = 0;
+    sys = calloc(1, 1);
+    append(&sys, &sl, cJSON_GetStringValue(setting("memory", "extract_prompt")));
+    append(&sys, &sl, "\n\n");
+    append(&sys, &sl, now);
+    append(&sys, &sl, "\n\nAlready known:\n");
+    const cJSON *k;
+    int nk = 0;
+    cJSON_ArrayForEach(k, s_known) { append(&sys, &sl, "- "); append(&sys, &sl, k->valuestring); append(&sys, &sl, "\n"); nk++; }
+    if (!nk) append(&sys, &sl, "(nothing yet)");
+    cJSON *msgs = cJSON_CreateArray();
+    cJSON *m = cJSON_CreateObject();
+    cJSON_AddStringToObject(m, "role", "system");
+    cJSON_AddStringToObject(m, "content", sys);
+    cJSON_AddItemToArray(msgs, m);
+    free(sys);
+    size_t ul = strlen(user_text) + strlen(reply) + 24;
+    char *ex = malloc(ul);
+    snprintf(ex, ul, "User: %s\nAssistant: %s", user_text, reply);
+    m = cJSON_CreateObject();
+    cJSON_AddStringToObject(m, "role", "user");
+    cJSON_AddStringToObject(m, "content", ex);
+    cJSON_AddItemToArray(msgs, m);
+    free(ex);
+    char *answer = chat_once(msgs, 200);
+    cJSON_Delete(msgs);
+    if (!answer) return;
+    cJSON *facts = cJSON_CreateArray();
+    parse_facts(answer, facts);
+    free(answer);
+    const cJSON *f;
+    cJSON_ArrayForEach(f, facts) {
+        cJSON *a = cJSON_CreateObject();
+        cJSON_AddStringToObject(a, "fact", f->valuestring);
+        char present[sizeof(s_room_names)];
+        room_names(present, sizeof(present));
+        if (s_speaker[0]) cJSON_AddStringToObject(a, "about", s_speaker);                         // who said it, by voice
+        else if (present[0] && !strchr(present, ',')) cJSON_AddStringToObject(a, "about", present);   // the one person here
+        char *args = cJSON_PrintUnformatted(a);
+        cJSON_Delete(a);
+        char *out = args ? mcp_call("memory_remember", args) : NULL;
+        ESP_LOGI(TAG, "memory: %s -> %.60s", f->valuestring, out ? out : "");
+        free(out);
+        free(args);
+    }
+    cJSON_Delete(facts);
+}
+
+// ---- the conversation so far (like web/memory.js) ---------------------------------------------
+static char *s_summary;           // the conversation before s_history (brain task only)
+static const persona_t *s_summary_of;   // whose conversation it is: another persona drops it
+
+static void summarize(cJSON *dropped)
+{
+    const char *prompt = cJSON_GetStringValue(setting("llm", "summary_prompt"));
+    if (!prompt) prompt =
+        "You keep a short running summary of a spoken conversation between a user and an assistant, so the "
+        "assistant can carry on after older messages are gone. Fold the older messages below into the summary so far.\n\n"
+        "Rules:\n- At most 80 words, plain sentences, past tense, from the assistant's side (\"The user asked…, I said…\").\n"
+        "- Keep what matters for carrying on: topics, questions still open, promises, names, decisions. Drop greetings and small talk.\n"
+        "- Reply with the new summary only.";
+    char *u = NULL;
+    size_t ul = 0;
+    u = calloc(1, 1);
+    append(&u, &ul, "Summary so far: ");
+    append(&u, &ul, s_summary ? s_summary : "(none yet)");
+    append(&u, &ul, "\n\nOlder messages:");
+    const cJSON *m;
+    cJSON_ArrayForEach(m, dropped) {
+        const char *role = cJSON_GetStringValue(cJSON_GetObjectItem(m, "role"));
+        append(&u, &ul, role && !strcmp(role, "user") ? "\nUser: " : "\nAssistant: ");
+        append(&u, &ul, cJSON_GetStringValue(cJSON_GetObjectItem(m, "content")) ?: "");
+    }
+    cJSON *msgs = cJSON_CreateArray();
+    cJSON *a = cJSON_CreateObject();
+    cJSON_AddStringToObject(a, "role", "system");
+    cJSON_AddStringToObject(a, "content", prompt);
+    cJSON_AddItemToArray(msgs, a);
+    a = cJSON_CreateObject();
+    cJSON_AddStringToObject(a, "role", "user");
+    cJSON_AddStringToObject(a, "content", u);
+    cJSON_AddItemToArray(msgs, a);
+    free(u);
+    char *text = chat_once(msgs, 250);
+    cJSON_Delete(msgs);
+    if (text) {
+        while (*text && isspace((unsigned char)*text)) memmove(text, text + 1, strlen(text));
+        if (strlen(text) > 1200) text[1200] = 0;
+        if (*text) { free(s_summary); s_summary = text; s_summary_of = s_persona; ESP_LOGI(TAG, "summary: %s", s_summary); }
+        else free(text);
+    }
+}
+
+// Too long: the older half (down to about half of keep, at a user message) becomes the summary,
+// so the prompt's start, which the server caches, changes only now and then.
+static void trim_history(void)
+{
+    int keep = cJSON_GetObjectItem(cJSON_GetObjectItem(pack_settings(), "llm"), "history_turns")->valueint * 2;
+    int n = cJSON_GetArraySize(s_history);
+    if (n <= keep) return;
+    int cut = n - (keep / 2 > 2 ? keep / 2 : 2);
+    while (cut < n && strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(cJSON_GetArrayItem(s_history, cut), "role")) ?: "", "user")) cut++;
+    cJSON *dropped = cJSON_CreateArray();
+    for (int i = 0; i < cut; i++) cJSON_AddItemToArray(dropped, cJSON_DetachItemFromArray(s_history, 0));
+    summarize(dropped);
+    cJSON_Delete(dropped);
+}
+
+// Whether the chat model takes pictures (Studio sends settings.vision.pictures: false for a
+// text-only model). Pictures come from the tool server's camera_look; see mcp_call_seen.
+static bool sees(void) { return !cJSON_IsFalse(setting("vision", "pictures")); }
+
+// ---- a lookup line while a tool runs (like web/brain.js lookupLine) --------------------------
+// Only one recorded on the microSD card: it must never hold up the answer behind it.
+static void say_lookup(uint32_t gen)
+{
+    const cJSON *lines = cJSON_GetArraySize(s_persona->lookup_lines) ? s_persona->lookup_lines
+                       : cJSON_GetObjectItem(pack_settings(), "lookup_lines");
+    if (!ready_card() || !cJSON_GetArraySize(lines)) return;
+    static char last[128];
+    const char *pick[8];
+    int n = 0;
+    const cJSON *l;
+    cJSON_ArrayForEach(l, lines) {
+        if (!cJSON_IsString(l) || n >= 8 || (cJSON_GetArraySize(lines) > 1 && !strcmp(l->valuestring, last))) continue;
+        char path[48];
+        struct stat st;
+        ready_path(s_persona->id, l->valuestring, path, sizeof(path));
+        if (stat(path, &st) == 0) pick[n++] = l->valuestring;
+    }
+    if (!n) return;
+    const char *line = pick[esp_random() % n];
+    strlcpy(last, line, sizeof(last));
+    say_t s = { .text = strdup(line), .gen = gen, .idle = true };   // not part of the reply
+    if (xQueueSend(s_says, &s, 0) != pdTRUE) free(s.text);
+}
+
+// Tools the brain makes unneeded by telling the model already, and the ones for Studio and
+// Settings, not personas: adding a camera points the tool server at any address (like
+// web/brain.js TOLD_ALREADY).
+static bool told_already(const char *name)
+{
+    return !strcmp(name, "memory_recall") || !strcmp(name, "get_current_datetime")
+        || !strcmp(name, "camera_register") || !strcmp(name, "camera_forget");
+}
+
+// One reply, like web/brain.js chatTurn: the model may call tools (MCP, mcp.c) for up
+// to settings.tools.max_rounds rounds; the last round offers none, so it has to answer. Tool
+// calls and results live only in this turn's messages; the history keeps what was said.
+// The system prompt stays the same turn after turn (the date changes once a day), so the model
+// server reuses its cache of it and of the conversation after it. What changes every turn, the
+// time and the facts from memory, comes as a note with the new message only.
+// Returns the reply (malloc'd, maybe empty) for the after-reply work, or NULL.
+static char *chat(const char *user_text, uint32_t gen)
+{
+    if (s_summary && s_summary_of != s_persona) { free(s_summary); s_summary = NULL; }   // a new conversation
     cJSON_AddItemToArray(s_history, cJSON_CreateObject());
     cJSON *last = cJSON_GetArrayItem(s_history, cJSON_GetArraySize(s_history) - 1);
     cJSON_AddStringToObject(last, "role", "user");
@@ -411,25 +816,65 @@ static void chat(const char *user_text, uint32_t gen)
 
     const cJSON *llm = cJSON_GetObjectItem(pack_settings(), "llm");
     const cJSON *tcfg = cJSON_GetObjectItem(pack_settings(), "tools");
-    const cJSON *tools = s_persona->tools ? mcp_tools() : NULL;
+    const cJSON *all = s_persona->tools && !s_relaying ? mcp_tools() : NULL, *t;
+    bool see = s_persona->tools && !s_relaying && sees();
+    cJSON *tools = cJSON_CreateArray();
+    cJSON_ArrayForEach(t, all) {
+        const char *nm = cJSON_GetStringValue(cJSON_GetObjectItem(cJSON_GetObjectItem(t, "function"), "name"));
+        if (nm && !told_already(nm)) cJSON_AddItemToArray(tools, cJSON_Duplicate(t, true));
+    }
     bool use_tools = cJSON_GetArraySize(tools) > 0;
     const cJSON *mr = cJSON_GetObjectItem(tcfg, "max_rounds");
     int rounds = cJSON_IsNumber(mr) ? mr->valueint : 3;
 
-    // System prompt: persona + style rules (+ tool rules and long-term memory when tools are on).
-    char *sp = NULL;
+    // System prompt: persona, today's date, style rules, tool rules, camera_look rules, the auto-save
+    // note, and the summary of the conversation so far.
+    char *sp = calloc(1, 1);
     size_t sl = 0;
-    sp = calloc(1, 1);
     append(&sp, &sl, s_persona->system_prompt);
+    char line[160];
+    if (date_line(line, sizeof(line))) { append(&sp, &sl, "\n\n"); append(&sp, &sl, line); }
     append(&sp, &sl, "\n\n");
-    char now[160];
-    if (now_line(now, sizeof(now))) { ESP_LOGI(TAG, "%s", now); append(&sp, &sl, now); append(&sp, &sl, "\n\n"); }
     append(&sp, &sl, pack_style_rules());
     const char *rules = cJSON_GetStringValue(cJSON_GetObjectItem(tcfg, "rules"));
     if (use_tools && rules && *rules) { append(&sp, &sl, "\n\n"); append(&sp, &sl, rules); }
-    char *memory = use_tools ? mcp_memory(s_persona->id) : NULL;
-    if (memory) { append(&sp, &sl, "\n\n"); append(&sp, &sl, memory); free(memory); }
-    if (gen != s_gen) { free(sp); return; }
+    bool cams = false;
+    cJSON_ArrayForEach(t, tools) if (!strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(cJSON_GetObjectItem(t, "function"), "name")) ?: "", "camera_look")) cams = true;
+    if (see && cams) { append(&sp, &sl, "\n\n"); append(&sp, &sl, "You can look through the house's cameras with camera_look. When the user asks about anything you would need to see, look first, then say what you actually see, briefly and in character. Never make up what you see."); }
+    const char *asn = cJSON_GetStringValue(setting("memory", "auto_save_note"));
+    if (auto_save() && asn) { append(&sp, &sl, "\n\n"); append(&sp, &sl, asn); }
+    if (s_summary) { append(&sp, &sl, "\n\nEarlier in this conversation (a summary; those messages are gone):\n"); append(&sp, &sl, s_summary); }
+
+    // This turn's note: the time, and the facts closest to what was said.
+    cJSON_Delete(s_known);
+    s_known = cJSON_CreateArray();
+    char present[sizeof(s_room_names) + sizeof(s_speaker)];
+    who_is_here(present, sizeof(present));
+    char *memory = s_persona->tools ? mcp_memory(s_persona->id, user_text, present, s_known) : NULL;
+    char *note = calloc(1, 1);
+    size_t nl = 0;
+    if (time_line(line, sizeof(line))) append(&note, &nl, line);
+    const char *room = dev_room();   // where it is, like web/brain.js hereLine
+    if (room && *room) {
+        if (!strncasecmp(room, "the ", 4)) room += 4;
+        if (nl) append(&note, &nl, "\n\n");
+        append(&note, &nl, "You're in the "); append(&note, &nl, room); append(&note, &nl, ".");
+    }
+    char others[sizeof(s_others)];
+    others_copy(others, sizeof(others));
+    if (others[0]) { if (nl) append(&note, &nl, "\n\n"); append(&note, &nl, "Other Facets on now: "); append(&note, &nl, others); append(&note, &nl, "."); }
+    char here[sizeof(s_room_here)];
+    taskENTER_CRITICAL(&s_others_mux);
+    bool fresh = s_room_here[0] && esp_timer_get_time() - s_room_here_at < 30LL * 60 * 1000000;
+    strlcpy(here, fresh ? s_room_here : "", sizeof(here));
+    taskEXIT_CRITICAL(&s_others_mux);
+    if (here[0]) { if (nl) append(&note, &nl, "\n\n"); append(&note, &nl, here); }
+    if (s_speaker[0]) {   // like web/brain.js speakerLine
+        if (nl) append(&note, &nl, "\n\n");
+        append(&note, &nl, s_speaker); append(&note, &nl, " is the one speaking to you now (you know their voice).");
+    }
+    if (memory) { if (nl) append(&note, &nl, "\n\n"); append(&note, &nl, memory); free(memory); }
+    if (gen != s_gen) { free(sp); free(note); cJSON_Delete(tools); return NULL; }
 
     cJSON *msgs = cJSON_CreateArray();
     cJSON *sys = cJSON_CreateObject();
@@ -439,12 +884,26 @@ static void chat(const char *user_text, uint32_t gen)
     cJSON_AddItemToArray(msgs, sys);
     const cJSON *m;
     cJSON_ArrayForEach(m, s_history) cJSON_AddItemToArray(msgs, cJSON_Duplicate(m, true));
+    if (nl) {   // only the newest message carries the note
+        char *with = NULL;
+        size_t wl = 0;
+        with = calloc(1, 1);
+        append(&with, &wl, "[For you, not said aloud: ");
+        append(&with, &wl, note);
+        append(&with, &wl, "]\n\n");
+        append(&with, &wl, user_text);
+        cJSON *newest = cJSON_GetArrayItem(msgs, cJSON_GetArraySize(msgs) - 1);
+        cJSON_ReplaceItemInObject(newest, "content", cJSON_CreateString(with));
+        free(with);
+    }
+    free(note);
 
     chunker_t ch;
     chunker_init(&ch);
     char *reply = calloc(1, 1);
     size_t reply_len = 0;
-    static call_t calls[MAX_CALLS];
+    bool filled = false;                         // a lookup line said this turn
+    EXT_RAM_BSS_ATTR static call_t calls[MAX_CALLS];
     for (int round = 0; gen == s_gen; round++) {
         cJSON *body = cJSON_CreateObject();
         cJSON_AddStringToObject(body, "model", s_persona->model ? s_persona->model : cJSON_GetStringValue(cJSON_GetObjectItem(llm, "model")));
@@ -454,7 +913,7 @@ static void chat(const char *user_text, uint32_t gen)
         const cJSON *extra = s_no_extra ? NULL : cJSON_GetObjectItem(llm, "extra_body"), *e;
         cJSON_ArrayForEach(e, extra) cJSON_AddItemToObject(body, e->string, cJSON_Duplicate(e, true));
         cJSON_AddItemReferenceToObject(body, "messages", msgs);
-        if (use_tools && round < rounds) cJSON_AddItemReferenceToObject(body, "tools", (cJSON *)tools);
+        if (use_tools && round < rounds) cJSON_AddItemReferenceToObject(body, "tools", tools);
         char *json = cJSON_PrintUnformatted(body);
         cJSON_Delete(body);                      // references: msgs and tools stay
         size_t said_from = reply_len;
@@ -471,8 +930,10 @@ static void chat(const char *user_text, uint32_t gen)
             break;
         }
 
-        // Tool round: say any "one moment" line now, show the thinking face, run the tools.
+        // Tool round: say any "one moment" line now (or, when nothing was said, a ready-made
+        // lookup line), show the thinking face, run the tools.
         chunker_flush(&ch, on_segment, &gen);
+        if (reply_len == said_from && !filled) { filled = true; say_lookup(gen); }
         face_set_state(ST_THINKING);
         cJSON *a = cJSON_CreateObject();
         cJSON_AddStringToObject(a, "role", "assistant");
@@ -481,17 +942,34 @@ static void chat(const char *user_text, uint32_t gen)
         cJSON *tcs = cJSON_AddArrayToObject(a, "tool_calls");
         for (int k = 0; k < n; k++) {
             if (!calls[k].id[0]) snprintf(calls[k].id, sizeof(calls[k].id), "call_%d_%d", round, k);
-            cJSON *t = cJSON_CreateObject();
-            cJSON_AddStringToObject(t, "id", calls[k].id);
-            cJSON_AddStringToObject(t, "type", "function");
-            cJSON *fn = cJSON_AddObjectToObject(t, "function");
+            cJSON *tc = cJSON_CreateObject();
+            cJSON_AddStringToObject(tc, "id", calls[k].id);
+            cJSON_AddStringToObject(tc, "type", "function");
+            cJSON *fn = cJSON_AddObjectToObject(tc, "function");
             cJSON_AddStringToObject(fn, "name", calls[k].name);
             cJSON_AddStringToObject(fn, "arguments", calls[k].args ? calls[k].args : "{}");
-            cJSON_AddItemToArray(tcs, t);
+            cJSON_AddItemToArray(tcs, tc);
         }
         cJSON_AddItemToArray(msgs, a);
+        cJSON *seen = NULL;                      // pictures: a user message after the tool results
         for (int k = 0; k < n; k++) {
-            char *out = calls[k].name[0] && gen == s_gen ? mcp_call(calls[k].name, calls[k].args) : strdup("Tool error: no tool named");
+            cJSON *pics = see ? cJSON_CreateArray() : NULL;
+            char *out = calls[k].name[0] && gen == s_gen ? mcp_call_seen(calls[k].name, calls[k].args, pics) : strdup("Tool error: no tool named");
+            const cJSON *pic;
+            cJSON_ArrayForEach(pic, pics) {      // e.g. camera_look: the model sees it next
+                if (!seen) { seen = cJSON_CreateObject(); cJSON_AddStringToObject(seen, "role", "user"); cJSON_AddArrayToObject(seen, "content"); }
+                char said[96];
+                snprintf(said, sizeof(said), "(The picture from %s.)", calls[k].name);
+                cJSON *tx = cJSON_CreateObject();
+                cJSON_AddStringToObject(tx, "type", "text");
+                cJSON_AddStringToObject(tx, "text", said);
+                cJSON_AddItemToArray(cJSON_GetObjectItem(seen, "content"), tx);
+                cJSON *im = cJSON_CreateObject();
+                cJSON_AddStringToObject(im, "type", "image_url");
+                cJSON_AddStringToObject(cJSON_AddObjectToObject(im, "image_url"), "url", pic->valuestring);
+                cJSON_AddItemToArray(cJSON_GetObjectItem(seen, "content"), im);
+            }
+            cJSON_Delete(pics);
             ESP_LOGI(TAG, "tool %s %s -> %.120s", calls[k].name, calls[k].args ? calls[k].args : "{}", out ? out : "");
             cJSON *r = cJSON_CreateObject();
             cJSON_AddStringToObject(r, "role", "tool");
@@ -502,9 +980,11 @@ static void chat(const char *user_text, uint32_t gen)
             free(calls[k].args);
             calls[k].args = NULL;
         }
+        if (seen) cJSON_AddItemToArray(msgs, seen);
     }
     if (gen == s_gen) chunker_flush(&ch, on_segment, &gen);
     cJSON_Delete(msgs);
+    cJSON_Delete(tools);
     chunker_free(&ch);
 
     if (reply_len) {
@@ -514,9 +994,7 @@ static void chat(const char *user_text, uint32_t gen)
         cJSON_AddStringToObject(a, "content", reply);
         cJSON_AddItemToArray(s_history, a);
     }
-    free(reply);
-    int keep = cJSON_GetObjectItem(llm, "history_turns")->valueint * 2;
-    while (cJSON_GetArraySize(s_history) > keep) cJSON_DeleteItemFromArray(s_history, 0);
+    return reply;
 }
 
 // Waits until everything queued has been spoken (or the turn was aborted).
@@ -534,6 +1012,18 @@ static void switch_persona(const persona_t *p)   // like brain_set_persona, minu
     take_clear();
     face_set_persona(p);
     pack_remember(p);
+    net_announce();   // other Facets see who's here now
+}
+
+// Once a reply has been said: memory saves itself (unless the user is already saying more),
+// and a conversation grown too long gets its older half summarized.
+static void after_reply(const char *user_text, char *reply, uint32_t gen)
+{
+    if (!reply) return;
+    wait_spoken(gen);
+    if (gen == s_gen && !uxQueueMessagesWaiting(s_jobs)) note_facts(user_text, reply);
+    trim_history();
+    free(reply);
 }
 
 // Handles an utterance in the order it was said (same as the web brain): a question before
@@ -542,15 +1032,14 @@ static void run_text(const char *text, uint32_t gen)
 {
     char before[256], after[256];
     const persona_t *target = split_persona_switch(text, before, sizeof(before), after, sizeof(after));
-    if (!target) { face_set_state(ST_THINKING); chat(text, gen); return; }
+    if (!target) { face_set_state(ST_THINKING); after_reply(text, chat(text, gen), gen); return; }
     if (before[0]) {
         face_set_state(ST_THINKING);
-        chat(before, gen);
-        wait_spoken(gen);                       // let them finish before the swipe
+        after_reply(before, chat(before, gen), gen);                       // let them finish before the swipe
         if (gen != s_gen) return;
     }
     if (target != s_persona) switch_persona(target);
-    if (after[0]) { face_set_state(ST_THINKING); chat(after, gen); }
+    if (after[0]) { face_set_state(ST_THINKING); after_reply(after, chat(after, gen), gen); }
     else if (target->greeting[0]) on_segment(target->greeting, "happy", &gen);
 }
 
@@ -572,10 +1061,18 @@ static void brain_task(void *arg)
         }
         if (job.kind != JOB_IDLE && (job.kind != JOB_GREET || job.persona->greeting[0])) s_take_fresh = true;
         s_brain_busy = true;
+        if (job.kind != JOB_VOICE) s_speaker[0] = 0;   // typed, relayed, a reminder: nobody's voice
         if (job.kind == JOB_VOICE) {
             face_set_state(ST_THINKING);
+            // Who's speaking, by voice, alongside the words: waited for at most 1.5 s once they're in.
+            voice_job_t *vj = voice_start(job.pcm, job.samples);
             char *text = transcribe(job.pcm, job.samples);
-            free(job.pcm);
+            s_speaker[0] = 0;
+            if (vj) {
+                if (text && *text && xSemaphoreTake(vj->done, pdMS_TO_TICKS(1500)) == pdTRUE) strlcpy(s_speaker, vj->who, sizeof(s_speaker));
+                voice_release(vj);
+            } else free(job.pcm);
+            if (s_speaker[0]) ESP_LOGI(TAG, "speaking: %s", s_speaker);
             ESP_LOGI(TAG, "heard: %s", text ? text : "(nothing)");
             if (text && *text && gen == s_gen && is_sleep_command(text)) {
                 face_set_state(ST_IDLE);
@@ -585,6 +1082,14 @@ static void brain_task(void *arg)
             free(text);
         } else if (job.kind == JOB_TEXT) {
             run_text(job.text, gen);
+            free(job.text);
+        } else if (job.kind == JOB_RELAY) {
+            // Not run_text: a message is never a "switch to X", and it gets no tools (asked to pass
+            // it on, a persona with tools tried to pass it on again).
+            face_set_state(ST_THINKING);
+            s_relaying = true;
+            after_reply(job.text, chat(job.text, gen), gen);
+            s_relaying = false;
             free(job.text);
         } else if (job.kind == JOB_SAY) {
             // A line to say as-is (a reminder), kept in the conversation like a reply.
@@ -614,41 +1119,101 @@ static void brain_task(void *arg)
 // The tool server keeps reminders (reminder_set). Like web/app.js, the device asks for due
 // ones every 20 s while it's idle; each is handed out once, so whichever Facet asks first
 // says it. The claim URL is the MCP server's origin (settings.tools.url) + /reminders/claim.
-static bool reminder_url(char *out, size_t n)
+// The same task checks in at <origin>/facets/claim (see check_in).
+static bool server_url(const char *path, char *out, size_t n)
 {
     const cJSON *u = setting("tools", "url");
     if (!cJSON_IsString(u) || !u->valuestring[0]) return false;
     const char *s = u->valuestring, *host = strstr(s, "://");
-    const char *path = host ? strchr(host + 3, '/') : NULL;
-    int origin = path ? (int)(path - s) : (int)strlen(s);
+    const char *slash = host ? strchr(host + 3, '/') : NULL;
+    int origin = slash ? (int)(slash - s) : (int)strlen(s);
     char raw[192];
-    snprintf(raw, sizeof(raw), "%.*s/reminders/claim?client=facet-device", origin, s);
+    snprintf(raw, sizeof(raw), "%.*s%s", origin, s, path);
     net_resolve_url(raw, out, n);
+    return true;
+}
+
+// A path with ?client=<this board's name>, %-encoded.
+static bool client_url(const char *path, char *out, size_t n)
+{
+    char q[160];
+    int k = snprintf(q, sizeof(q), "%s?client=", path);
+    for (const unsigned char *c = (const unsigned char *)net_name(); *c && k < (int)sizeof(q) - 4; c++)
+        k += isalnum(*c) || *c == '-' || *c == '_' || *c == '.' ? snprintf(q + k, sizeof(q) - k, "%c", *c)
+                                                                : snprintf(q + k, sizeof(q) - k, "%%%02X", *c);
+    return server_url(q, out, n);
+}
+
+// POST to the tool server; the answer in resp (n bytes, or -1).
+static int server_post(const char *url, char *resp, size_t cap)
+{
+    esp_http_client_config_t cfg = { .crt_bundle_attach = esp_crt_bundle_attach, .url = url, .method = HTTP_METHOD_POST, .timeout_ms = 5000 };
+    esp_http_client_handle_t h = esp_http_client_init(&cfg);
+    mcp_auth(h);
+    int n = -1, status = 0;
+    esp_err_t err = esp_http_client_open(h, 0);
+    if (err == ESP_OK) {
+        esp_http_client_fetch_headers(h);
+        n = esp_http_client_read_response(h, resp, cap - 1);
+        status = esp_http_client_get_status_code(h);
+        if (status != 200) n = -1;
+    }
+    esp_http_client_cleanup(h);
+    if (n >= 0) resp[n] = 0;
+    else ESP_LOGW(TAG, "tool server %s: %s", url, err != ESP_OK ? esp_err_to_name(err) : status ? "refused" : "no answer");
+    return n;
+}
+
+// Checking in (POST /facets/claim): who else is on, for the note. Messages for this board come
+// to /api/relay, so the tool server keeps none here.
+static bool check_in(char *resp, size_t cap)
+{
+    char url[224];
+    if (!client_url("/facets/claim", url, sizeof(url)) || server_post(url, resp, cap) < 0) return false;
+    cJSON *j = cJSON_Parse(resp);
+    char list[sizeof(s_others)] = "";
+    const cJSON *o;
+    cJSON_ArrayForEach(o, cJSON_GetObjectItem(j, "others")) {
+        size_t l = strlen(list);
+        if (cJSON_IsString(o) && l < sizeof(list) - 1) snprintf(list + l, sizeof(list) - l, "%s%s", l ? "; " : "", o->valuestring);
+    }
+    cJSON_Delete(j);
+    char was[sizeof(s_others)];
+    others_copy(was, sizeof(was));
+    if (strcmp(was, list)) ESP_LOGI(TAG, "other Facets on: %s", list[0] ? list : "none");
+    taskENTER_CRITICAL(&s_others_mux);
+    strlcpy(s_others, list, sizeof(s_others));
+    taskEXIT_CRITICAL(&s_others_mux);
     return true;
 }
 
 static void reminder_task(void *arg)
 {
-    static char resp[2048];
-    char claim[192];
-    if (!reminder_url(claim, sizeof(claim))) { vTaskDelete(NULL); return; }
-    for (;;) {
-        vTaskDelay(pdMS_TO_TICKS(20000));
-        if (ui_asleep()) continue;              // asleep: keep them on the tool server for waking
+    EXT_RAM_BSS_ATTR static char resp[2048];
+    char probe[8];
+    if (!server_url("", probe, sizeof(probe))) { vTaskDelete(NULL); return; }   // no tool server
+    const persona_t *said_hello = NULL;
+    bool was_asleep = true;
+    int next_try = 0;                           // after a failed check-in, try again in 20 s
+    for (int tick = 1;; tick++) {
+        vTaskDelay(pdMS_TO_TICKS(1000));
+        bool asleep = ui_asleep();
+        // Check in when it comes on, wakes or changes persona (messages kept for this persona
+        // come at once), then every 20 s (who else is on).
+        bool changed = s_persona != said_hello || was_asleep;
+        if (net_connected() && !asleep && tick >= next_try && (changed || tick % 20 == 0)) {
+            if (check_in(resp, sizeof(resp))) { said_hello = s_persona; was_asleep = false; }
+            else next_try = tick + 20;
+        }
+        if (asleep) was_asleep = true;
+        if (tick % 20) continue;
+        if (asleep) continue;                   // asleep: keep them on the tool server for waking
         if (!net_connected() || face_get_state() != ST_IDLE || uxQueueMessagesWaiting(s_jobs)
             || uxQueueMessagesWaiting(s_says) || s_tts_busy || audio_is_playing()) continue;
-        esp_http_client_config_t cfg = { .crt_bundle_attach = esp_crt_bundle_attach, .url = claim, .method = HTTP_METHOD_POST, .timeout_ms = 5000 };
-        esp_http_client_handle_t h = esp_http_client_init(&cfg);
-        mcp_auth(h);                            // the reminders live on the tool server
-        int n = -1;
-        if (esp_http_client_open(h, 0) == ESP_OK) {
-            esp_http_client_fetch_headers(h);
-            n = esp_http_client_read_response(h, resp, sizeof(resp) - 1);
-            if (esp_http_client_get_status_code(h) != 200) n = -1;
-        }
-        esp_http_client_cleanup(h);
+        char claim[224];                        // by name: a reminder set for this room comes here
+        if (!client_url("/reminders/claim", claim, sizeof(claim))) continue;
+        int n = server_post(claim, resp, sizeof(resp));
         if (n <= 2) continue;                   // nothing due: "[]"
-        resp[n] = 0;
         cJSON *due = cJSON_Parse(resp);
         char line[320] = "";
         const cJSON *it;
@@ -848,6 +1413,7 @@ esp_err_t brain_init(void)
     xTaskCreatePinnedToCoreWithCaps(reminder_task, "remind", 8192,   // room for a TLS handshake
                                     NULL, 3, NULL, 0, MALLOC_CAP_SPIRAM);
     xTaskCreatePinnedToCoreWithCaps(idle_task, "idle", 3072, NULL, 3, NULL, 0, MALLOC_CAP_SPIRAM);
+    net_announce();
     return ESP_OK;
 }
 
@@ -861,6 +1427,57 @@ void brain_voice_turn(int16_t *pcm, size_t samples)
 {
     job_t j = { .kind = JOB_VOICE, .pcm = pcm, .samples = samples };
     if (xQueueSend(s_jobs, &j, 0) != pdTRUE) free(pcm);
+}
+
+// A message another Facet's persona asked this one to pass on ("I'll let Ada tell them"):
+// said by this persona, in its own words, as a turn of its own.
+void brain_relay(const char *from, const char *message)
+{
+    size_t n = strlen(from) + strlen(message) + 200;
+    char *t = malloc(n);
+    if (!t) return;
+    snprintf(t, n, "[Not said aloud: %s, on another Facet in the house, asks you to pass this on to whoever is "
+             "with you: \"%s\" It is for the person here with you. Say it to them now, briefly, in your own "
+             "words and as yourself.]", from, message);
+    job_t j = { .kind = JOB_RELAY, .text = t };
+    if (xQueueSend(s_jobs, &j, 0) != pdTRUE) free(t);
+}
+
+// Someone came into this room, or it's empty (the tool server's RoomWatch: another camera here,
+// or a motion sensor). Arrived: wake (not in quiet hours), and greet when asked to (only one Facet
+// in the room is). Empty: go to sleep. Like web/app.js heardPresence.
+void brain_presence(const char *event, const char *names, int strangers, bool greet)
+{
+    if (!strcmp(event, "arrived")) {
+        taskENTER_CRITICAL(&s_others_mux);
+        if (names[0]) snprintf(s_room_here, sizeof(s_room_here), "In the room with you: %s (they just came in).", names);
+        else strlcpy(s_room_here, "Someone came into the room a little while ago.", sizeof(s_room_here));
+        strlcpy(s_room_names, names, sizeof(s_room_names));
+        s_room_here_at = esp_timer_get_time();
+        taskEXIT_CRITICAL(&s_others_mux);
+        if (ui_asleep()) {
+            if (quiet_state() == 1) return;          // night: it stays asleep
+            ui_wake_quiet();
+        }
+        if (!greet || (!names[0] && strangers <= 0)) return;
+        // Like web/presence.js arrivalText.
+        size_t n = strlen(names) + 360;
+        char *t = malloc(n);
+        if (!t) return;
+        char unknown[120] = "";
+        if (strangers > 0) snprintf(unknown, sizeof(unknown), "%s you don't recognize just came in; you may ask who they are. ",
+                                    strangers == 1 ? "Someone" : "Some people");
+        snprintf(t, n, "[Not said aloud: %s%s%s Greet them briefly, in character and in your own words, using their names. "
+                 "Don't mention cameras.]", names[0] ? names : "", names[0] ? " just came into the room. " : "", unknown);
+        job_t j = { .kind = JOB_RELAY, .text = t };
+        if (xQueueSend(s_jobs, &j, 0) != pdTRUE) free(t);
+    } else if (!strcmp(event, "empty")) {
+        taskENTER_CRITICAL(&s_others_mux);
+        s_room_here[0] = 0;
+        s_room_names[0] = 0;
+        taskEXIT_CRITICAL(&s_others_mux);
+        if (!ui_asleep() && face_get_state() == ST_IDLE) ui_sleep();
+    }
 }
 
 void brain_text_turn(const char *text)
@@ -878,6 +1495,7 @@ void brain_set_persona(const persona_t *p, bool greet)
     take_clear();
     face_set_persona(p);
     pack_remember(p);
+    net_announce();   // other Facets see who's here now
     if (greet) {
         job_t j = { .kind = JOB_GREET, .persona = p };
         xQueueSend(s_jobs, &j, 0);

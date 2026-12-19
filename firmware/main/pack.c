@@ -62,6 +62,7 @@ esp_err_t pack_load(void)
         d->speed = cJSON_IsNumber(sp) ? (float)sp->valuedouble : 1.0f;
         d->tools = !cJSON_IsFalse(cJSON_GetObjectItem(p, "tools"));
         d->idle_lines = cJSON_GetObjectItem(p, "idle_lines");
+        d->lookup_lines = cJSON_GetObjectItem(p, "lookup_lines");
         d->face = cJSON_GetObjectItem(p, "face");
         d->aliases = cJSON_GetObjectItem(p, "aliases");
     }

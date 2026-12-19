@@ -114,6 +114,15 @@
   #voice-note.warn { color: #ffcc80; }
   .voice-foot { display: flex; align-items: end; gap: 14px; margin-top: 12px; }
   .voice-foot label.f { flex: 1; margin: 0; }
+  /* Ready-made lines: one row per line, play / make again, and whether it's made yet. */
+  .takes { list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 6px; }
+  .takes li { display: grid; grid-template-columns: auto auto 1fr auto; align-items: center; gap: 8px;
+              padding: 6px 8px; border: 1px solid var(--line); border-radius: 9px; }
+  .takes .btn { padding: 4px 9px; }
+  .takes .say { font-size: 14px; line-height: 1.3; }
+  .takes .kind { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .takes li.missing .say { color: var(--muted); }
+  .takes li.busy { opacity: 0.6; }
 
   /* face */
   #image-tools[hidden], #toon-tools[hidden] { display: none; }
@@ -202,6 +211,12 @@
         title="Letters, digits, spaces and . _ ' - (up to 24). Home Assistant and the Facet's own screen show it too."></label>
     <button class="btn" id="dev-rename" type="button" title="Name this Facet; with several, name each one">Rename</button>
   </div>
+  <div class="dev-row" id="dev-room-row" hidden>
+    <label class="f">Room
+      <input id="dev-room" placeholder="Kitchen" maxlength="24" spellcheck="false" autocomplete="off"
+        title="Where this Facet is. Other Facets' personas see it, so one persona can know another is in the kitchen."></label>
+    <button class="btn" id="dev-room-set" type="button">Set room</button>
+  </div>
   <div class="dev-row" id="dev-pin-row" hidden>
     <label class="f"><span id="dev-pin-label">PIN</span>
       <input id="dev-pin" type="password" inputmode="numeric" maxlength="8" placeholder="4 to 8 digits" autocomplete="off"
@@ -237,6 +252,12 @@
     </div>
     <p class="muted" id="wifi-msg"></p>
   </details>
+  <label class="check"><input type="checkbox" id="dev-ready">
+    <span>Send ready-made lines
+      <small id="dev-ready-note">Greetings and idle lines as you recorded them under Ready-made lines, so they play
+        at once. Needs a microSD card in the board (FAT32).</small></span></label>
+  <button class="btn" id="dev-sd-format" type="button" hidden
+    title="Erases the card in this Facet and makes it FAT32, so it can hold ready-made lines">Format the card…</button>
   <progress id="dev-prog" max="1" value="0" hidden></progress>
   <p class="muted" id="dev-msg"></p>
   <div class="dev-buttons">
@@ -264,6 +285,8 @@
         <input id="greeting" placeholder="Evening. What ails you?"></label>
       <label class="f">Idle lines, said now and then while nobody's talking (one per line)
         <textarea id="idle-lines" class="short" placeholder="Quiet in here tonight.&#10;Somebody ought to dust these shelves."></textarea></label>
+      <label class="f">Lookup lines, said while looking something up (one per line; empty = the defaults)
+        <textarea id="lookup-lines" class="short" placeholder="One moment.&#10;Let me check."></textarea></label>
       <label class="f">Personality (system prompt)
         <textarea id="prompt" placeholder="You are … Describe who they are, how they talk, what they care about. Speaking-style rules are added automatically."></textarea></label>
       <label class="check"><input type="checkbox" id="available" checked>
@@ -292,6 +315,16 @@
         <label class="f">Speed <span class="val" id="speed-v"></span><input type="range" id="speed" min="0.7" max="1.3" step="0.01"></label>
         <button class="btn" id="hear">▶ Hear the greeting</button>
       </div>
+    </details>
+
+    <details class="panel fold" id="fold-takes" open>
+      <summary><h2>Ready-made lines</h2></summary>
+      <p class="muted">The greeting, idle lines and lookup lines are recorded once and played from then on, here,
+        in the face and on the device. Listen to each one, and record any you don't like again (↻).
+        Changing a line, the voice or the speed means a new recording.</p>
+      <ul class="takes" id="takes"></ul>
+      <div class="ref-row"><button class="btn" id="takes-make" type="button">Record the missing ones</button>
+        <span class="muted" id="takes-info" style="margin:0"></span></div>
     </details>
 
     <details class="panel fold" id="fold-face" open>

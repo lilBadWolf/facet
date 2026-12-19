@@ -7,6 +7,8 @@ import { renderFaceKit } from "./render.js";
 import { onlyAvailable } from "./store.js";
 import { posixTZ } from "./clock.js";
 import { idleConfig } from "./idle.js";
+import { readyLines } from "./speechcache.js";
+import { EXTRACT_PROMPT, AUTO_SAVE_NOTE } from "./memory.js";
 
 const KEY = "facet.device";     // the device's address, as last used
 const LIST = "facet.devices";  // every device used here: [{address, name}], newest first
@@ -142,11 +144,30 @@ function devicePack(pack, settings) {
     if (out.face?.image) delete out.face.image;   // drawn into the face sprites instead
     return out;
   });
-  return { version: pack.version, settings: { ...settings, ...appChoices(pack, settings) }, personas };
+  // Memory saves itself on the board too: it gets the same instructions as this app (memory.js).
+  const memory = { ...(settings.memory || {}), extract_prompt: settings.memory?.extract_prompt || EXTRACT_PROMPT,
+    auto_save_note: AUTO_SAVE_NOTE };
+  return { version: pack.version, settings: { ...settings, memory, ...appChoices(pack, settings) }, personas };
 }
 
+// Where a persona's ready-made line goes on the device's microSD card: the FNV-1a hash (32 bits)
+// of "<persona id>\n<line, trimmed>" in UTF-8, as firmware/main/ready.c names it. Short (8.3)
+// names: the card is FAT.
+export function readyFile(personaId, text) {
+  let h = 0x811c9dc5;
+  for (const b of new TextEncoder().encode(`${personaId}\n${text.trim()}`)) h = Math.imul(h ^ b, 0x01000193) >>> 0;
+  return `sd/speech/${h.toString(16).padStart(8, "0")}.pcm`;
+}
+
+// The lines a device plays from its card: the greeting, the idle lines and the lookup lines
+// (the persona's own, else the pack's) it says while a tool lookup runs.
+export const deviceReadyLines = (p, packLookupLines = []) => readyLines(p, packLookupLines);
+
 // onStatus(text, fraction): progress for the UI. Returns the number of bytes sent.
-export async function sendToDevice(address, fullPack, settings, onStatus = () => {}) {
+// ready(persona, text): the approved recording of a line (Int16Array, 24 kHz) or null; given,
+// those go to the device's microSD card, which then plays them instead of making them again.
+// The result's .ready counts what was sent, .missing what had no recording yet.
+export async function sendToDevice(address, fullPack, settings, onStatus = () => {}, ready = null) {
   const pack = onlyAvailable({ ...fullPack, personas: [...fullPack.personas] });
   const url = base(address);
   onStatus("Connecting…", 0);
@@ -159,6 +180,7 @@ export async function sendToDevice(address, fullPack, settings, onStatus = () =>
     method: "PUT", headers: { "Content-Type": "application/octet-stream" }, body: bytes,
   }, 60000);
   const tell = progressReporter(url);
+  const result = { bytes: 0, ready: 0, missing: 0, card: !!info.sd?.card };
   try {
     await call(`${url}/api/wipe`, { method: "POST" });
 
@@ -183,6 +205,17 @@ export async function sendToDevice(address, fullPack, settings, onStatus = () =>
         await put(`voices/${p.id}.wav`, wav);
         sent += wav.length;
       }
+      if (ready && info.sd?.card) {
+        for (const text of deviceReadyLines(p, settings.lookup_lines)) {
+          const pcm = await ready(p, text);
+          if (!pcm?.length) { result.missing++; continue; }
+          onStatus(`Sending ${p.name}'s ready-made lines…`, share(0.95));
+          const bytes = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength);
+          await put(readyFile(p.id, text), bytes);
+          sent += bytes.length;
+          result.ready++;
+        }
+      }
     }
     onStatus("Sending the personas…", list.length / (list.length + 1));
     await tell(list.length / (list.length + 1), 0.99);
@@ -192,7 +225,8 @@ export async function sendToDevice(address, fullPack, settings, onStatus = () =>
     await tell(1, 1);
     await call(`${url}/api/restart`, { method: "POST" });
     onStatus("Sent. The device is restarting with them.", 1);
-    return sent;
+    result.bytes = sent;
+    return result;
   } catch (e) {
     await tell.end();
     throw e;
@@ -256,6 +290,13 @@ export function parseWifiFile(text) {
 
 // ---- can the board reach its model servers? (http:// or https://, with their keys) ---------
 // Resolves to { servers: [{ jobs, url, status?, ms?, error? }] }. Up to ~10 s a server.
+// Deletes one file sent earlier: a path under the device's storage, or sd/speech/<hash>.pcm.
+export const deviceDeleteFile = (address, path) =>
+  call(`${base(address)}/api/files/${path}`, { method: "DELETE" });
+
+// Erases the Facet's microSD card and makes it FAT32. Up to half a minute on a big card.
+export const deviceFormatCard = (address) => call(`${base(address)}/api/sd/format`, { method: "POST" }, 120000);
+
 export const deviceCheck = (address) => call(`${base(address)}/api/check`, { method: "POST" }, 45000);
 
 // Set the device's PIN (4..8 digits), or take it away with "". The call carries the old one, if

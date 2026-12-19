@@ -20,6 +20,8 @@ speed: 1.0                      # speaking speed, 0.7–1.3
 greeting: "Well howdy, partner!"
 idle_lines:                     # optional: said now and then while nobody's talking (below)
   - "Quiet as a church on Monday out here."
+lookup_lines:                   # optional: said while a tool lookup runs (below); default: the pack's
+  - "Hold your horses."
 model: qwen4                    # optional per-persona LLM override
 temperature: 0.8                # optional
 tools: false                    # optional: this persona never uses MCP tools (see tools.md)
@@ -42,6 +44,26 @@ files and writes `web/pack.json`.
 **Speaking-style rules are appended automatically** (from `personas/_settings.yaml`). They
 cover plain spoken sentences only (no markdown, since it goes to TTS), short replies, the
 `[expression]` tags, and staying in character. Don't repeat them in each persona.
+
+## Ready-made lines (web and desktop)
+
+A persona's greeting, idle lines and **lookup lines** are made ahead of time, while the face
+is idle, and kept in the browser's storage, so they play at once instead of after a few seconds
+of speech generation. When a persona starts a tool lookup without saying anything first, one of
+its `lookup_lines` (else the pack's: "One moment.", "Let me check.", "Let me look that up.") fills
+the wait, but only once it's ready-made, so it never delays the answer. In the Studio they're
+the *Lookup lines* box. Change a line, the voice clip or the speed and that line is made again;
+lines no persona has any more are cleared. Ten personas with about seven lines each take a few
+minutes of idle time the first time, and about 15 MB. (`web/speechcache.js`)
+
+**On the device.** With a microSD card in the board (FAT32), the Studio's *Send to device* can
+send the greetings and idle lines too: tick *Send ready-made lines*. It sends the recordings you
+heard (and redid) in the *Ready-made lines* panel, nothing it makes itself, so a bad take never
+reaches the board; lines not recorded yet are counted in the message and made on the board as
+before. The board plays them from the card (`firmware/main/ready.c`). Every send replaces the
+card's lines, and with the box unticked it clears them. Without a card the box is greyed out and
+says why. Whatever the line, the board waits until a new persona is fully shown (faded in or
+slid in) before speaking.
 
 ## Idle lines
 

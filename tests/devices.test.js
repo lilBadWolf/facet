@@ -12,8 +12,8 @@ const { knownDevices, rememberDevice, forgetDevice, deviceLabel, deviceRename, s
 
 test("devices: the one address from before names becomes the list's first entry", () => {
   store.clear();
-  setDeviceAddress("192.168.1.129");
-  assert.deepEqual(knownDevices(), [{ address: "192.168.1.129", name: "" }]);
+  setDeviceAddress("192.168.1.40");
+  assert.deepEqual(knownDevices(), [{ address: "192.168.1.40", name: "" }]);
 });
 
 test("devices: remembered newest first, renamed in place, moved, forgotten", () => {
@@ -46,7 +46,7 @@ test("rename: a device found by host name moves to its new one; an IP stays", as
   };
   assert.equal((await deviceRename("facet.local", "Kitchen")).address, "kitchen-facet.local");
   assert.equal((await deviceRename("http://facet.local:80/", "Kitchen")).address, "kitchen-facet.local:80");
-  assert.equal((await deviceRename("192.168.1.129", "Kitchen")).address, "192.168.1.129");
+  assert.equal((await deviceRename("192.168.1.40", "Kitchen")).address, "192.168.1.40");
   assert.deepEqual(sent[0], ["http://facet.local/api/name", '{"name":"Kitchen"}']);
 });
 

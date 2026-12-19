@@ -163,6 +163,14 @@ export class Face {
     if (name === "surprised") this.p.scale.v += 0.6;   // little pop
   }
 
+  // Someone to look at (camera.js follows them): the eyes rest there, with small glances
+  // around it, for holdSeconds unless told again. x, y in lookX/lookY units.
+  setAttention(x, y, holdSeconds = 1.5) {
+    this.attention = { x, y, until: this.t + holdSeconds };
+  }
+
+  clearAttention() { this.attention = null; }
+
   setState(state) {
     if (state === this.state) return;
     if (this.state === "asleep") this.reveal();     // waking comes up out of the dark
@@ -217,6 +225,9 @@ export class Face {
       p.browSkew.target += 0.3; lookRange = 0;
     } else if (this.state === "speaking") {
       lookRange = 0.12;
+    } else if (this.state === "looking") {
+      // Taking a picture: eyes wide, holding still on you (or straight ahead).
+      open = 1.15; p.pupil.target *= 1.15; p.browY.target += 0.35; lookRange = 0;
     } else if (this.state === "offline") {
       open = 0.35; p.smile.target = -0.1; p.glow.target = 0.35; lookRange = 0.1;
     }
@@ -233,8 +244,17 @@ export class Face {
     }
     p.tilt.target += Math.sin(t * 0.37) * 0.015 + Math.sin(t * 0.13) * 0.01;
 
+    // Someone in front of the camera: look at them, with tiny glances around that point.
+    const att = this.attention && t < this.attention.until ? this.attention : null;
+    if (att && (lookRange > 0 || this.state === "looking")) {
+      if (t > this.nextSaccade || !this.jitter) {
+        this.jitter = this.state === "looking" ? [0, 0] : [rand(-0.05, 0.05), rand(-0.03, 0.03)];
+        this.nextSaccade = t + rand(0.6, 2.4);
+      }
+      p.lookX.target = att.x + this.jitter[0];
+      p.lookY.target = att.y + this.jitter[1];
     // Saccades: quick small glances while idle.
-    if (lookRange > 0 && t > this.nextSaccade) {
+    } else if (lookRange > 0 && t > this.nextSaccade) {
       p.lookX.target = rand(-lookRange, lookRange);
       p.lookY.target = rand(-lookRange * 0.6, lookRange * 0.6);
       this.nextSaccade = t + (Math.random() < 0.2 ? rand(0.15, 0.35) : rand(0.8, 3.2));

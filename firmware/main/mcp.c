@@ -28,7 +28,7 @@ static const char *s_key;                // tools.api_key, in the pack (kept for
 static int s_next_id = 1;
 static cJSON *s_tools;                   // OpenAI-format tool definitions, allowed ones only
 static int64_t s_tools_at;
-static bool s_has_memory;
+static bool s_has_memory, s_can_remember;
 
 typedef struct { char *buf; size_t len, cap; char session[96]; } resp_t;
 
@@ -173,7 +173,7 @@ const cJSON *mcp_tools(void)
     const cJSON *allow = cJSON_GetObjectItem(cJSON_GetObjectItem(pack_settings(), "tools"), "allow");
     bool any_allow = cJSON_GetArraySize(allow) > 0;
     cJSON *out = cJSON_CreateArray();
-    bool ok = false, memory = false;
+    bool ok = false, memory = false, remember = false;
     char cursor[128] = "";
     do {
         cJSON *p = cJSON_CreateObject();
@@ -192,6 +192,7 @@ const cJSON *mcp_tools(void)
                 if (!found) continue;
             }
             if (!strcmp(name, "memory_recall")) memory = true;
+            if (!strcmp(name, "memory_remember")) remember = true;
             // Same shape as web/mcp.js toOpenAiTools: descriptions capped at 500 characters.
             cJSON *fn = cJSON_CreateObject();
             cJSON_AddStringToObject(fn, "name", name);
@@ -220,6 +221,7 @@ const cJSON *mcp_tools(void)
     s_tools = out;
     s_tools_at = now;
     s_has_memory = memory;
+    s_can_remember = remember;
     ESP_LOGI(TAG, "%d tools", cJSON_GetArraySize(out));
     return s_tools;
 }
@@ -239,7 +241,21 @@ static char *unwrap(char *text)
     return text;
 }
 
-char *mcp_call(const char *name, const char *args_json)
+// A picture part of a result as "data:<mime>;base64,<data>" (malloc'd, in PSRAM), or NULL.
+static char *picture_of(const cJSON *c)
+{
+    const char *data = cJSON_GetStringValue(cJSON_GetObjectItem(c, "data"));
+    const char *mime = cJSON_GetStringValue(cJSON_GetObjectItem(c, "mimeType")) ?: "image/jpeg";
+    if (!data || !*data || strncmp(mime, "image/", 6)) return NULL;
+    size_t n = strlen(mime) + strlen(data) + 16;
+    char *u = heap_caps_malloc(n, MALLOC_CAP_SPIRAM);
+    if (u) snprintf(u, n, "data:%s;base64,%s", mime, data);
+    return u;
+}
+
+char *mcp_call(const char *name, const char *args_json) { return mcp_call_seen(name, args_json, NULL); }
+
+char *mcp_call_seen(const char *name, const char *args_json, cJSON *pictures)
 {
     cJSON *args = cJSON_Parse(args_json && *args_json ? args_json : "{}");
     if (!cJSON_IsObject(args)) { cJSON_Delete(args); args = cJSON_CreateObject(); }   // model sent junk
@@ -258,8 +274,13 @@ char *mcp_call(const char *name, const char *args_json)
     size_t len = 0;
     char *text = calloc(1, 1);
     const cJSON *c;
+    int seen = 0;
     cJSON_ArrayForEach(c, cJSON_GetObjectItem(res, "content")) {
         const char *type = cJSON_GetStringValue(cJSON_GetObjectItem(c, "type"));
+        if (pictures && type && !strcmp(type, "image")) {   // a camera_look picture: for the model to see
+            char *u = picture_of(c);
+            if (u) { cJSON_AddItemToArray(pictures, cJSON_CreateString(u)); free(u); seen++; continue; }
+        }
         char *piece = (type && !strcmp(type, "text"))
             ? unwrap(strdup(cJSON_GetStringValue(cJSON_GetObjectItem(c, "text")) ?: ""))
             : NULL;
@@ -277,6 +298,12 @@ char *mcp_call(const char *name, const char *args_json)
     }
     bool is_error = cJSON_IsTrue(cJSON_GetObjectItem(res, "isError"));
     cJSON_Delete(res);
+    if (seen) {   // like web/brain.js runTool
+        const char *follows = len ? "\nThe picture follows." : "The picture follows.";
+        size_t fl = strlen(follows);
+        char *t = realloc(text, len + fl + 1);
+        if (t) { text = t; memcpy(text + len, follows, fl + 1); len += fl; }
+    }
     int max = 20000;
     const cJSON *m = cJSON_GetObjectItem(cJSON_GetObjectItem(pack_settings(), "tools"), "max_result_chars");
     if (cJSON_IsNumber(m) && m->valueint > 0) max = m->valueint;
@@ -293,15 +320,114 @@ char *mcp_call(const char *name, const char *args_json)
     return text;
 }
 
-char *mcp_memory(const char *persona_id)
+bool mcp_can_remember(void) { return s_can_remember; }
+
+// %-encodes a query value into out ("" when it doesn't fit).
+static void query_value(char *out, size_t n, const char *v)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    size_t o = 0;
+    for (; v && *v; v++) {
+        unsigned char c = (unsigned char)*v;
+        bool plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || strchr("-_.~", c);
+        if (o + (plain ? 1 : 3) >= n) { out[0] = 0; return; }
+        if (plain) out[o++] = c;
+        else { out[o++] = '%'; out[o++] = hex[c >> 4]; out[o++] = hex[c & 15]; }
+    }
+    out[o] = 0;
+}
+
+// Who said this, by voice (the tool server's POST /voices/identify): their name (malloc'd), or
+// NULL when the voice isn't known, there was too little speech, or the server has no voice
+// recognition. present: the people known to be in the room ("Sam, Ana"), which lets an unnamed
+// voice heard with one person, again and again, become theirs. Safe from any task: s_url is only
+// written by mcp_init.
+char *mcp_voice(const int16_t *pcm, size_t samples, int rate, const char *present)
+{
+    if (!s_url[0] || !samples) return NULL;
+    const char *scheme = strstr(s_url, "://");
+    const char *path = scheme ? strchr(scheme + 3, '/') : NULL;
+    size_t origin = path ? (size_t)(path - s_url) : strlen(s_url);
+    char name[96], room[96], with[256], u[512];
+    query_value(name, sizeof(name), net_name());
+    query_value(room, sizeof(room), dev_room());
+    query_value(with, sizeof(with), present);
+    snprintf(u, sizeof(u), "%.*s/voices/identify?client=%s&room=%s&present=%s", (int)origin, s_url, name, room, with);
+
+    uint32_t data = samples * 2;
+    uint8_t wav[44];
+    memcpy(wav, "RIFF", 4); *(uint32_t *)(wav + 4) = 36 + data; memcpy(wav + 8, "WAVEfmt ", 8);
+    *(uint32_t *)(wav + 16) = 16; *(uint16_t *)(wav + 20) = 1; *(uint16_t *)(wav + 22) = 1;
+    *(uint32_t *)(wav + 24) = rate; *(uint32_t *)(wav + 28) = rate * 2;
+    *(uint16_t *)(wav + 32) = 2; *(uint16_t *)(wav + 34) = 16; memcpy(wav + 36, "data", 4); *(uint32_t *)(wav + 40) = data;
+
+    esp_http_client_config_t cfg = { .crt_bundle_attach = esp_crt_bundle_attach, .url = u, .method = HTTP_METHOD_POST,
+                                     .timeout_ms = 5000, .buffer_size = 1024 };
+    esp_http_client_handle_t h = esp_http_client_init(&cfg);
+    if (!h) return NULL;
+    esp_http_client_set_header(h, "Content-Type", "audio/wav");
+    http_auth(h, s_key);
+    char *who = NULL;
+    if (esp_http_client_open(h, 44 + data) == ESP_OK) {
+        esp_http_client_write(h, (const char *)wav, 44);
+        for (size_t off = 0; off < data; ) {          // in pieces: a big write can stall on a slow link
+            int n = esp_http_client_write(h, (const char *)pcm + off, data - off > 8192 ? 8192 : data - off);
+            if (n <= 0) break;
+            off += n;
+        }
+        esp_http_client_fetch_headers(h);
+        char resp[384];
+        int n = esp_http_client_read_response(h, resp, sizeof(resp) - 1);
+        if (n > 0 && esp_http_client_get_status_code(h) == 200) {
+            resp[n] = 0;
+            cJSON *j = cJSON_Parse(resp);
+            const char *nm = cJSON_GetStringValue(cJSON_GetObjectItem(j, "name"));
+            if (cJSON_IsTrue(cJSON_GetObjectItem(j, "known")) && nm && *nm) who = strdup(nm);
+            cJSON_Delete(j);
+        }
+    }
+    esp_http_client_cleanup(h);
+    return who;
+}
+
+// The facts closest in meaning to what was just said (like web/brain.js memory()): the server
+// ranks them; when nothing matches, the latest facts instead. NULL when there are none. Each
+// fact's text also goes into facts (an array) when given, for the auto-save check.
+char *mcp_memory(const char *persona_id, const char *query, const char *about, cJSON *facts)
 {
     if (!s_has_memory) return NULL;
-    char args[96];
-    snprintf(args, sizeof(args), "{\"persona\":\"%s\",\"limit\":25}", persona_id);
-    char *out = mcp_call("memory_recall", args);
+    cJSON *a = cJSON_CreateObject();
+    cJSON_AddStringToObject(a, "persona", persona_id);
+    cJSON_AddNumberToObject(a, "limit", 10);
+    if (query && *query) cJSON_AddStringToObject(a, "query", query);
+    if (about && *about) cJSON_AddStringToObject(a, "about", about);   // who's in the room: their facts first
+    char *args = cJSON_PrintUnformatted(a);
+    char *out = args ? mcp_call("memory_recall", args) : NULL;
+    free(args);
+    if (out && query && *query && !strncmp(out, "Nothing in memory matches", 25)) {
+        free(out);
+        cJSON_DeleteItemFromObject(a, "query");
+        args = cJSON_PrintUnformatted(a);
+        out = args ? mcp_call("memory_recall", args) : NULL;
+        free(args);
+    }
+    cJSON_Delete(a);
     if (!out || !strncmp(out, "Nothing", 7) || !strncmp(out, "Tool error", 10)) { free(out); return NULL; }
-    static const char *head = "What you remember about the user from earlier conversations (use memory_forget "
-                              "with the number to remove one):\n";
+    if (facts) {   // "#3: The user …" lines
+        for (char *l = out; l && *l; ) {
+            char *nl = strchr(l, '\n');
+            const char *c = l[0] == '#' ? strstr(l, ": ") : NULL;
+            if (c && (!nl || c < nl)) {
+                int len = (int)((nl ? nl : l + strlen(l)) - (c + 2));
+                char f[256];
+                snprintf(f, sizeof(f), "%.*s", len < 255 ? len : 255, c + 2);
+                cJSON_AddItemToArray(facts, cJSON_CreateString(f));
+            }
+            l = nl ? nl + 1 : NULL;
+        }
+    }
+    static const char *head = "What you remember from earlier conversations, about the people here first, then the facts closest to "
+                              "what they just said (use memory_forget with the number to remove one):\n";
     char *text = malloc(strlen(head) + strlen(out) + 1);
     if (text) { strcpy(text, head); strcat(text, out); }
     free(out);

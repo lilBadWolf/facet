@@ -39,6 +39,9 @@ esp_err_t net_start(void);      // Wi-Fi STA + mDNS; blocks until connected or t
 const char *net_name(void);                 // the device's name, "Facet" when none is set
 void net_host(char *out, size_t len);       // its mDNS host name: "kitchen-facet", or "facet"
 bool net_name_valid(const char *name);
+// The _facet._tcp announcement (mDNS): name, room, the persona showing and what this Facet can
+// do, so other Facets and the tool server can find it. Call again when any of them changes.
+void net_announce(void);
 esp_err_t net_set_name(const char *name);   // "" clears it; renames on the network at once
 bool net_connected(void);
 bool net_wait(uint32_t ms);     // wait for an address (portMAX_DELAY: until there is one)
@@ -75,6 +78,7 @@ typedef struct {
     cJSON *face;        // rig, palette, scanlines, rig_overrides
     cJSON *aliases;     // array of strings
     cJSON *idle_lines;  // array of strings said now and then while idle (may be NULL)
+    cJSON *lookup_lines;   // said while a tool lookup runs, when ready-made (NULL: the pack's)
 } persona_t;
 
 esp_err_t pack_load(void);                  // LittleFS /storage/pack.json, else the embedded one
@@ -103,7 +107,7 @@ void chunker_free(chunker_t *c);
 const persona_t *match_persona_switch(const char *text);
 // Finds a switch phrase anywhere and copies the text before/after it (empty if none).
 const persona_t *split_persona_switch(const char *text, char *before, size_t bn, char *after, size_t an);
-bool is_sleep_command(const char *text);   // "go to sleep", "sleep now, Victor": the whole utterance
+bool is_sleep_command(const char *text);   // "go to sleep", "sleep now, Ada": the whole utterance
 
 // ---- brain (brain.c): STT -> LLM stream -> TTS, straight to omlx -----------------
 typedef enum { ST_IDLE, ST_LISTENING, ST_THINKING, ST_SPEAKING, ST_OFFLINE } face_state_t;
@@ -114,6 +118,8 @@ void brain_voice_turn(int16_t *pcm, size_t samples);   // takes ownership of pcm
 // one given ({checked: {…}})? Blocks up to ~10 s a server, and needs a stack fit for TLS.
 cJSON *brain_check(const char *base_url, const char *api_key);
 void brain_text_turn(const char *text);
+void brain_relay(const char *from, const char *message);   // another Facet's persona asks this one to pass a message on
+void brain_presence(const char *event, const char *names, int strangers, bool greet);   // the tool server: someone came into this room, or it's empty
 void brain_set_persona(const persona_t *p, bool greet);
 const persona_t *brain_persona(void);
 void brain_abort(void);
@@ -122,12 +128,14 @@ bool brain_can_replay(void);
 bool ui_asleep(void);                  // main.c: the face is asleep (the sleeping face, not listening)
 void ui_sleep(void);                   // main.c: go to sleep (as holding Key3)
 void ui_wake(void);                    // main.c: wake up and greet
+void ui_wake_quiet(void);              // main.c: wake up without a greeting (something else is about to be said)
 void ui_follow_up(void);               // main.c: a reply ended in a question; listen for the answer
 bool ends_with_question(const char *text);   // text.c
 
 // ---- face (face.c) ---------------------------------------------------------------
 esp_err_t face_init(void);
 void face_set_persona(const persona_t *p);
+bool face_settled(void);   // the face is shown in full: no persona change, fade or slide under way
 void face_swipe(int dir);   // direction of the next persona change: +1 next, -1 previous
 void face_set_state(face_state_t s);
 face_state_t face_get_state(void);        // the state most recently set
@@ -142,6 +150,8 @@ int dev_volume(void);                 // 0..100, default CONFIG_FACET_VOLUME
 int dev_brightness(void);             // DEV_BRIGHT_MIN..100, default 100
 bool dev_fade(void);                  // persona changes (and waking) fade through dark, not swipe
 esp_err_t dev_set(int volume, int brightness, int fade);   // -1 leaves one as it is
+const char *dev_room(void);           // the room it's in, "" when none is set
+esp_err_t dev_set_room(const char *room);
 #define DEV_PIN_MIN 4
 #define DEV_PIN_MAX 8
 const char *dev_pin(void);            // "" when there's none

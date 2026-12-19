@@ -4,6 +4,7 @@
 // The face beacons every second and answers node PROBEs at once, so a node finds it in
 // one channel sweep (~2 s). It watches its own channel (the router decides it) and beacons
 // immediately when it changes, so nodes follow a router that hops channels.
+#include "esp_attr.h"
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -33,7 +34,7 @@ typedef struct {
 } rx_t;
 
 #define MAX_NODES 8
-static node_t s_nodes[MAX_NODES];
+EXT_RAM_BSS_ATTR static node_t s_nodes[MAX_NODES];
 static int s_count;
 static SemaphoreHandle_t s_lock;
 static QueueHandle_t s_rx;
@@ -161,7 +162,7 @@ esp_err_t link_start(void)
     esp_now_peer_info_t bcast = { .channel = 0, .ifidx = WIFI_IF_STA, .encrypt = false };
     memcpy(bcast.peer_addr, BROADCAST, 6);
     esp_now_add_peer(&bcast);
-    xTaskCreatePinnedToCore(link_task, "link", 4096, NULL, 4, NULL, 0);
+    xTaskCreatePinnedToCoreWithCaps(link_task, "link", 4096, NULL, 4, NULL, 0, MALLOC_CAP_SPIRAM);
     s_ready = true;
     ESP_LOGI(TAG, "ESP-NOW up on channel %d", current_channel());
     return ESP_OK;

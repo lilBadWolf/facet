@@ -1,4 +1,6 @@
 // Wi-Fi station (several known networks, the strongest in range) + mDNS lookup of the model server.
+#include "esp_attr.h"
+#include "ready.h"
 #include <string.h>
 #include <ctype.h>
 #include <stdlib.h>
@@ -26,7 +28,7 @@ static const char *TAG = "net";
 // back out.
 #define MAX_KNOWN 8
 typedef struct { char ssid[33]; char pass[65]; } known_t;
-static known_t s_known[MAX_KNOWN];
+EXT_RAM_BSS_ATTR static known_t s_known[MAX_KNOWN];
 static int s_nknown;
 static SemaphoreHandle_t s_list;          // s_known
 static SemaphoreHandle_t s_radio;         // scans and joins, one at a time
@@ -60,6 +62,29 @@ static void apply_name(void)
     mdns_hostname_set(host);                // all quietly fail before mdns_init / wyoming_start
     mdns_instance_name_set(name);
     mdns_service_instance_name_set("_wyoming", "_tcp", name);
+    net_announce();
+}
+
+// _facet._tcp on port 80 (the API). TXT: kind, room, the persona (id and name), caps (what it
+// can do) and the API version. Lists: comma-separated; nothing here is secret.
+void net_announce(void)
+{
+    static bool added;
+    const persona_t *p = brain_persona();
+    char caps[48];
+    snprintf(caps, sizeof(caps), "speak,listen,screen%s", ready_card() ? ",sd" : "");
+    mdns_txt_item_t txt[] = {
+        { "kind", "face" }, { "room", dev_room() }, { "persona", p ? p->id : "" },
+        { "pname", p ? p->name : "" }, { "caps", caps }, { "api", "1" },
+    };
+    size_t n = sizeof(txt) / sizeof(*txt);
+    if (!added) {
+        if (mdns_service_add(net_name(), "_facet", "_tcp", 80, txt, n) != ESP_OK) return;   // before mdns_init
+        added = true;
+    } else {
+        mdns_service_instance_name_set("_facet", "_tcp", net_name());
+        mdns_service_txt_set("_facet", "_tcp", txt, n);
+    }
 }
 
 bool net_name_valid(const char *name)
@@ -314,7 +339,7 @@ static bool join(const known_t *k)
 }
 
 #define SCAN_MAX 24
-static wifi_ap_record_t s_aps[SCAN_MAX];   // the Wi-Fi task's scans (not on its stack)
+EXT_RAM_BSS_ATTR static wifi_ap_record_t s_aps[SCAN_MAX];   // the Wi-Fi task's scans (not on its stack)
 
 // Known networks in the last scan, strongest first; *n_seen of them were seen. The rest
 // follow, newest first: they may be hidden networks, which a scan doesn't show.
@@ -338,7 +363,7 @@ static int candidates(const wifi_ap_record_t *aps, int naps, known_t *out, int *
 
 static void connect_best(void)
 {
-    static known_t c[MAX_KNOWN];
+    EXT_RAM_BSS_ATTR static known_t c[MAX_KNOWN];
     int seen, naps = net_scan(s_aps, SCAN_MAX);
     int n = candidates(s_aps, naps, c, &seen, NULL);
     if (!n) return;
@@ -354,8 +379,8 @@ static void maybe_roam(void)
     wifi_ap_record_t ap;
     if (ui_asleep() || face_get_state() != ST_IDLE || audio_is_playing()) return;
     if (esp_wifi_sta_get_ap_info(&ap) != ESP_OK || ap.rssi >= ROAM_WEAK_DBM) return;
-    static known_t c[MAX_KNOWN];
-    static int8_t rssi[MAX_KNOWN];
+    EXT_RAM_BSS_ATTR static known_t c[MAX_KNOWN];
+    EXT_RAM_BSS_ATTR static int8_t rssi[MAX_KNOWN];
     int seen, naps = net_scan(s_aps, SCAN_MAX);
     candidates(s_aps, naps, c, &seen, rssi);
     for (int i = 0; i < seen; i++) {

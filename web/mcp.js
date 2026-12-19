@@ -37,12 +37,21 @@ export class McpClient {
 
   // Returns the tool's text output (image/binary content is summarized, not passed on).
   async callTool(name, args, signal) {
+    return (await this.callToolParts(name, args, signal)).text;
+  }
+
+  // The text, and any pictures as data URLs (camera_look answers with one).
+  async callToolParts(name, args, signal) {
     const r = await this.request("tools/call", { name, arguments: args || {} }, signal);
-    const text = (r.content || [])
-      .map((c) => (c.type === "text" ? unwrapJsonString(c.text) : `[${c.type} content omitted]`))
+    const parts = r.content || [];
+    const text = parts
+      .map((c) => (c.type === "text" ? unwrapJsonString(c.text) : c.type === "image" ? "" : `[${c.type} content omitted]`))
+      .filter((t, i) => t || parts[i].type !== "image")
       .join("\n").trim();
     if (r.isError) throw new Error(text || `${name} failed`);
-    return text;
+    const images = parts.filter((c) => c.type === "image" && c.data)
+      .map((c) => `data:${c.mimeType || "image/jpeg"};base64,${c.data}`);
+    return { text, images };
   }
 
   close() {

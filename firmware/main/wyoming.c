@@ -10,6 +10,7 @@
 // "payload_length"}, then data_length bytes of JSON data, then payload_length bytes of payload.
 // Home Assistant pings every few seconds and drops a satellite that is silent for 5 s, so the
 // loop never blocks for long: announcements finish playing while it keeps answering.
+#include "esp_attr.h"
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -171,7 +172,7 @@ static void handle(const char *type, const cJSON *data, const uint8_t *payload, 
 
 static void serve(void)
 {
-    static char line[512];
+    EXT_RAM_BSS_ATTR static char line[512];
     uint8_t *payload = s_payload;
     char *databuf = heap_caps_malloc(MAX_DATA + 1, MALLOC_CAP_SPIRAM);
     if (!databuf) return;

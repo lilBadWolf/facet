@@ -60,7 +60,16 @@ sequenceDiagram
 Key behaviours, in both brains:
 
 - **Sentence streaming.** The first sentence is sent to TTS as soon as it completes,
-  which minimizes time to first audio. Later short sentences get merged (at least 40
+  which minimizes time to first audio. Speech requests go **one at a time**, in order (the
+  board's single TTS task already did): omlx shares the GPU between requests it gets together,
+  so on the M5 Air a first sentence took ~3.7 s when the second was sent alongside it, ~2.2 s
+  alone, and the second still finished at the same time.
+- **Ready-made lines (web).** Greetings, idle lines and lookup lines are recorded once, while
+  the face is idle, and played from the browser's Cache Storage after that (0.2 s instead of
+  1.5–4 s); the Studio's *Ready-made lines* panel plays each one and records it again on request.
+  A tool lookup with no words first gets a recorded lookup line. The board can play the
+  greetings and idle lines from a microSD card, sent from the Studio as recorded there. See
+  [personas](personas.md#ready-made-lines-web-and-desktop). Later short sentences get merged (at least 40
   characters) so speech doesn't sound choppy. See `web/text.js` and `firmware/main/text.c`,
   tested in `tests/text.test.js`.
 - **Expression tags.** The style rules let the model start a sentence with `[happy]`,
@@ -84,10 +93,164 @@ Key behaviours, in both brains:
 - **History.** The last 12 exchanges per persona, in memory. The web keeps one history per
   persona; the device resets history on a persona switch to save RAM. The device still uses
   chat completions.
-- **Today's date.** Both brains put a line like "Today is Friday, December 18, 2026, and it's
-  3:15 PM." into the system prompt each turn, so "tomorrow" means the right day. The device
+- **Today's date.** The web brain puts "Today is Friday, December 18, 2026." in the system
+  prompt and "It's 3:15 PM." in the turn's note (below), so "tomorrow" means the right day and
+  `get_current_datetime` isn't needed (it isn't offered). The device still puts the whole line,
+  time included, into its system prompt.
+- **A system prompt that stays put (prompt cache).** omlx reuses what it has already read when a
+  request starts the same way: qwen4's template puts the tools first, then the system prompt,
+  then the conversation. So the web brain keeps the system prompt the same turn after turn, and
+  what changes every turn (the time, and the facts from memory) goes in a note ahead of the newest
+  message only (`[For you, not said aloud: …]`); earlier messages go without theirs. Measured on
+  the M5 Air: each later turn reads only its new 100–200 tokens; a system prompt that changed
+  every turn made omlx re-read the whole conversation (about 1.4 s against 0.4–0.7 s by the
+  fifth turn, growing with the conversation). Trimming the tool list per turn was tried and
+  dropped for the same reason: a changing list misses the cache (about 2 s to first token
+  instead of 0.2 s). The device
   sets its clock over SNTP and takes its time zone from the pack (`settings.time_zone`, a
   POSIX TZ string that Send to device works out from the computer's zone; `web/clock.js`).
+
+## Camera (web and desktop)
+
+`web/camera.js`, set up on the **Integrations** page (Settings → Admin → Integrations; saved as
+`facet.camera`). Its first section, *This computer's camera*, has three switches:
+
+- **Enable Look (allow camera)**: personas may look through this computer's webcams (below).
+  The list has each webcam with a name, an on/off box and a test picture. With two or more on,
+  `look` takes a `camera` argument (an enum of their names; the first faces the user and is
+  the default) and the picture is labeled with the camera's name. The tool list changes only
+  when the cameras do, so the prompt cache holds.
+- **Always On (notice people)**: the camera watches the room even while the face sleeps, and
+  notices people coming and going ([Always On](#always-on-noticing-people)). With several
+  webcams, *Always On uses* picks one.
+- **Share Camera (with the other Facets)**: the app's camera joins the house's cameras, so a
+  persona on another Facet can look through it. The tool server asks for a picture over the
+  app's waiting request (`GET /facets/wait` answers `{look}`; the app posts one JPEG to
+  `/facets/picture`).
+
+The other sections:
+
+- **The house's cameras** live on the tool server, so every Facet (app, browser, board) shares
+  them: `camera_list`, `camera_look` (a picture as MCP image content), and, for the Integrations
+  page only, `camera_register` and `camera_forget` (personas never get those two: a camera
+  address points the tool server at any URL). The page lists them with a test picture and
+  Remove, and adds one by name, room and an address that answers with one JPEG (such as an
+  ESP32 camera's `/capture`). Camera boards that announce themselves on `_facet._tcp`
+  (`kind=camera`) show up without being added.
+- **Home Assistant**: the admin key, Home Assistant's address and a long-lived token, then
+  ticks for which of its cameras the Facets may use (each with a room: they show up in
+  `camera_list` as `ha:<entity>`) and which motion sensors mark a room as occupied (each needs
+  a room). The tool server keeps these (`/integrations`, admin key needed) and fetches pictures
+  through Home Assistant's camera proxy. See [tools](tools.md#optional-server-extras).
+- **A picture in any tool result** (MCP image content) goes to the model the same way as a
+  look's: the text result says "The picture follows.", then a user message carries the picture.
+  The board does the same (`mcp_call_seen`), when Studio says the chat model takes pictures
+  (`vision.pictures`).
+- **How a look works.** When the chat model takes pictures (omlx tags it `vlm`; a server that
+  doesn't say gets the benefit of the doubt), each turn also offers a `look` tool, and
+  `vision.rules` from the pack goes into the prompt. When the model calls it, the face goes
+  wide-eyed (state `looking`, status "Looking…"), takes one webcam frame (JPEG, at most 768 px),
+  and answers the call with a short text. The picture follows as a **user message** in the same
+  round, since a tool result can only be text: `input_image` on `/v1/responses`, `image_url` on
+  chat completions. The local history keeps only what was said, never the picture. The camera
+  opens for a look (about 0.7 s for its exposure to settle) and closes right after, unless
+  Always On has it open. Against qwen4 on the M5 Air the look adds about 1 s. Every look also
+  goes through the face catalog ([People](#people-faces-voices-and-what-the-facets-remember)), so
+  the result says who's there.
+- The desktop app asks for the camera like the mic (`NSCameraUsageDescription` on macOS).
+  A shared page (Share on network) can use its own device's camera, since it's HTTPS.
+
+### Always On: noticing people
+
+`web/presence.js`. It finds **movement** in a small grayscale frame a few times a second
+(nothing of this leaves the computer). When someone comes in, and every 90 s while someone is
+there, one picture goes to the face catalog (`POST /faces/identify`) to learn who.
+
+- **Coming in:** the face wakes (not in quiet hours) and greets them by name, or "someone you
+  don't know"; the same person isn't greeted twice within 20 minutes (back after a long while,
+  it says so).
+- **While they're here**, each turn's note says who's in the room ("In the room with you: Sam
+  (for 40 minutes)."), and their memories come first.
+- **Leaving:** after 10 minutes with nobody in view, the face goes to sleep, and the tool server
+  hears who left (`POST /people/left`), so `people_where` ("where's Sam?") knows.
+- Every change goes to the tool server's room watch too ([Rooms](#rooms-and-arrivals)), so the
+  other Facets in the room hear it.
+
+## Rooms and arrivals
+
+Every Facet has a room: the board's is set in Studio, the app's and browser's in Settings →
+Identity (with the Facet's name and Home, the town it's in). Each turn's note says where the
+face is ("You're in the Office, on the desktop computer. Home is Springfield.").
+
+The tool server's **room watch** (`RoomWatch`) joins what each camera and motion sensor notices,
+room by room, so only the Facets in that room respond:
+
+- A source reports `arrived`, `here` or `empty` for its room: the app's Always On camera
+  (`POST /presence?client=&room=` `{event, names, strangers}`), or a Home Assistant motion sensor
+  ticked on the Integrations page (polled every 3 s; empty after 10 minutes off).
+- **Arrived:** every Facet in that room wakes (not in quiet hours). One of them greets: the one
+  whose camera saw it, or, for a sensor, the first awake Facet there. A sensor's arrival also
+  looks through a Home Assistant camera in the same room to learn who it is. The room keeps one
+  count of who was greeted, so two Facets don't both greet the same person (the answer to an
+  `arrived` report lists whom to greet).
+- **Empty:** only once no source in the room still sees anyone (a source that stops reporting
+  counts as gone after 15 minutes); the room's idle Facets go to sleep.
+- The board hears it at `POST /api/presence`, the app through its waiting request
+  (`{presence}`). On the board, the people who came in go into each turn's note for half an hour.
+
+## People: faces, voices and what the Facets remember
+
+The tool server keeps one catalog of the people the Facets know, reviewed on the **People** page
+(Settings → Admin → People). A person can be known by face, by voice or both, joined by name.
+
+- **Faces.** OpenCV's YuNet finds faces and SFace gives each a 128-number fingerprint (models in
+  `faces/` in the tool server's data folder). Every picture a Facet looks at goes through it:
+  someone known adds to them, a clear new face starts an unnamed entry. Each fingerprint is kept
+  with a small cropped picture of that face, and a new one only when it's unlike their pictures
+  so far (a new angle or light), up to 20. Unnamed faces not seen for 30 days are dropped.
+  Whole pictures are never kept.
+- **Voices.** Each turn's recording (app and board) goes to `POST /voices/identify` while the words
+  are transcribed. The voiceprint helper ([what we run](stack.md#the-tool-server)) turns it into a
+  192-number ECAPA fingerprint, matched against the voices so far: a clear match is that person,
+  a clear stranger with enough speech (1.5 s) starts an unnamed voice, anything in between is
+  left alone. A known voice keeps a new sample only when it sounds unlike its samples so far, up
+  to 10, each with its recording (10 s at most). An unnamed voice heard three times while a
+  camera in the room saw exactly one known person, the same one each time, becomes theirs.
+  When the voice is known, the turn's note says so ("Sam is the one speaking to you now"), their
+  memories come first, and facts learned in that turn are saved about them. The wait is 1.5 s
+  at most once the words are in; without the helper, nothing changes.
+- **Naming.** On the People page: type a name (a name another entry has merges the two, and
+  their memories and voice follow a rename), move a wrong picture to the right person, remove a
+  picture or a voice sample, or forget someone. Or by voice: "remember me, I'm Sam" calls
+  `face_remember` on the face just seen.
+- **Adding by hand.** *Take picture* (the webcam), *Upload* and *Record voice* on the People page
+  are matched first: someone known gets "That's Sam" (kept only when it adds something new), and
+  nobody known asks for a name.
+- **What the Facets remember about each person.** Memories carry who they're about (`about`):
+  facts saved while one person is known to be there (by voice, or the only one in view) are
+  theirs, and the server also finds a known name in a fact. Before each reply, the people here
+  get their facts first, then the facts closest to what was said. The People page lists each
+  person's facts, and adds or removes them.
+- **Access.** Everything on the People page needs the tool server's admin key (Bearer, or `?key=`
+  for the pictures and recordings the page shows); only the two calls each Facet makes,
+  `POST /faces/identify` and `POST /voices/identify`, are open, and they only answer who is in a
+  picture or a recording. The page reads the key from Integrations.
+
+HTTP (all on the tool server): `GET /faces`, `GET /faces/<id>.jpg`, `GET /faces/<id>/<file>.jpg`,
+`POST /faces/<id>` `{"name"}`, `DELETE /faces/<id>`, `DELETE /faces/<id>/<file>`,
+`POST /faces/<id>/<file>/move` `{"name"}` or `{"to"}`, `POST /faces/enroll?name=` (a JPEG);
+`GET /voices`, `GET /voices/clips/<clip>.wav`, `POST /voices/<id>` `{"name"}`, `DELETE /voices/<id>`,
+`DELETE /voices/clips/<clip>`, `POST /voices/enroll?name=` (a WAV); `GET /memories?about=`,
+`POST /memories` `{"text", "about"}`, `DELETE /memories/<id>`.
+
+### The tool server's database
+
+One SQLite file, `facet.db`, in the tool server's data folder (owner-only, since it holds the
+Home Assistant token): memories and their vectors, the people with their face fingerprints and
+pictures, the voices with their fingerprints and recordings, and one JSON document each for the
+small lists (reminders, kept messages, cameras, integrations). The JSON files older versions kept
+are moved in the first time they're read and renamed `*.migrated`. Notes and the call log stay
+plain files.
 
 ## Audio formats
 
@@ -115,21 +278,73 @@ adds up to 2× gain in software, with a limiter so loud peaks don't clip.
 
 The expected time from releasing the button to hearing a voice is about 1 s plus STT time.
 
+## Facets in the house
+
+Each board announces itself over mDNS as `_facet._tcp` (port 80), with TXT records: `kind`
+(`face`; a camera board says `camera`), `room` (set in Studio, kept in NVS `dev`/`room`),
+`persona` and `pname` (the persona on screen, updated when it changes), `caps` (`speak`,
+`listen`, `screen`, `sd`) and `api`. `/api/info` says the same. The tool server browses for
+them, so any persona can use:
+
+- `facets_list`: who is where ("Atlas, on the Facet "Office", in the Office"). Each turn's
+  note says it too ("Other Facets on now: Ada, in the Kitchen."), so "where's Ada?" needs
+  no lookup;
+- `facet_tell(to, message, from, urgent)`: finds the Facet by persona, room or device name and
+  POSTs `/api/relay` (the app and browsers collect theirs at their next check-in); its persona
+  says the message to whoever is there, in its own words, with no tools (so it can't send it
+  on again). ("I'll have Ada let them know.") `to: "everyone"` tells every Facet but the
+  sender's own.
+- **For Home Assistant:** `POST <tool server>/facets/announce` with
+  `{"message": "…", "to": "kitchen", "from": "The doorbell", "urgent": true}` (`to` left out:
+  every Facet). A `rest_command` in Home Assistant, called from an automation:
+
+  ```yaml
+  rest_command:
+    facet_announce:
+      url: http://<tool server>:8282/facets/announce
+      method: POST
+      content_type: application/json
+      payload: '{"message": "{{ message }}", "from": "{{ from }}", "urgent": {{ urgent | default(false) | tojson }}}'
+  ```
+- **Reminders for a place:** `reminder_set` takes `where` (a room, persona or Facet name):
+  only that Facet says it. If no Facet there is on at all, whichever asks gets it after two
+  minutes, saying where it was meant for.
+- **Kept messages.** When nobody is showing that persona, or that Facet is asleep, the tool
+  server keeps the message (a day at most, `facet-messages.json`) and passes it on, saying
+  when it was left, as soon as they're on. `urgent` (something that can't wait) goes through
+  to a sleeping Facet and wakes it.
+- **Checking in.** Every Facet POSTs `<tool server origin>/facets/claim?client=<its name>` every
+  20 seconds and at once when it comes on, wakes or changes persona. The app and browsers add
+  `persona`, `pname`, `room` and `asleep` (Settings → Identity: *Facet name* and *Room*), and
+  so count as Facets for 90 seconds after each; a board is known from its announcement. The
+  answer: `{messages: [{from, message, urgent}], others: ["Ada, in the Kitchen", …]}`. The
+  server hears each `_facet._tcp` announcement too, and checks every 15 seconds while messages
+  wait. An urgent message wakes the app as a tap does (once it has been started). `/api/info`
+  says `asleep`.
+
+The room is typed in for now. Later a camera could suggest it: one picture to the vision model,
+"which room is this?", and the person confirms it in Studio. What each room's cameras and
+sensors notice is in [Rooms and arrivals](#rooms-and-arrivals).
+
 ## Send to device
 
 The device runs a small HTTP API on port 80 (`firmware/main/server.c`):
 
 | Endpoint | Does |
 |---|---|
-| `GET /api/info` | `{device: "facet", name, host, firmware, volume, brightness, transition, pin, …}`, including the personas it has. Always open. The desktop app's **Find** scans the LAN for it |
+| `GET /api/info` | `{device: "facet", name, host, firmware, volume, brightness, transition, pin, …}`, including the personas it has, `ram` (internal free, lowest, largest block, PSRAM free) and `sd` (`card`, `free`, `total`; `unreadable` for a card that isn't FAT32). Always open. The desktop app's **Find** scans the LAN for it |
 | `POST /api/name` | `{"name": "Kitchen"}` (`""` clears it): renames the device at once (mDNS host `kitchen-facet`, Home Assistant, boot screen); kept in NVS `dev`/`name` |
 | `POST /api/progress` | `pct upto` as plain text (no CORS preflight), `-1` to end: the screen shows RECEIVING with a progress bar during a send |
-| `POST /api/wipe` | clears what was sent before (and the remembered persona) |
-| `PUT /api/files/<path>` | writes a file to the LittleFS `storage` partition (9.9 MB) |
+| `POST /api/wipe` | clears what was sent before (and the remembered persona, and the card's ready-made lines) |
+| `PUT /api/files/<path>` | writes a file to the LittleFS `storage` partition (9.9 MB); `sd/speech/<8 hex>.pcm` goes to the microSD card (a ready-made line) |
+| `DELETE /api/files/<path>` | deletes one such file (not folders) |
+| `POST /api/ask` | `{"text": "…"}`: a turn as if it had been said (it wakes the board; the reply is spoken) |
+| `POST /api/relay` | `{"from": "Atlas", "message": "…"}`: another Facet asks this one to pass a message on; its persona says it in its own words. Open (no PIN, like a doorbell), one every 3 s, 400 characters at most. Answers `{ok, persona}` |
+| `POST /api/sd/format` | erases the microSD card and makes it FAT32 (Studio asks first); up to a minute or so on a big card |
 | `POST /api/restart` | restarts with the new files |
 | `GET`/`PUT /api/wifi`, `POST /api/wifi/forget` | the known Wi-Fi networks (names only come back) |
 | `POST /api/check` | tests the board's model servers ([setup](setup.md#servers-over-https-over-the-internet)) |
-| `POST /api/device` | `{"volume": 0..100, "brightness": 10..100, "transition": "swipe" \| "fade"}`, any of them; applied at once, kept in NVS `dev` |
+| `POST /api/device` | `{"volume": 0..100, "brightness": 10..100, "transition": "swipe" \| "fade", "room": "Kitchen"}`, any of them; applied at once, kept in NVS `dev` |
 | `POST /api/ota` | the app image (`facet-app.bin`) as the body: checked (Facet, ESP32-S3, every segment inside what was sent, then its hash), written to the spare OTA slot, then it restarts into it. The new firmware marks itself good once its server is up (or after 60 s); if it never does, the bootloader goes back to the old one |
 | `POST /api/pin` | `{"pin": "1234"}` (4–8 digits) sets the PIN, `""` removes it; kept in NVS `dev`/`pin` |
 
@@ -189,9 +404,16 @@ in [face-engine.md](face-engine.md).
 | `web/store.js` | built-in and custom personas (localStorage), import/export |
 | `web/device.js`, `web/render.js` | Send to device; drawing each face as device sprites |
 | `web/clock.js` | the date line for prompts, and the POSIX time zone for the device |
+| `web/camera.js` | this computer's webcams: the `look` tool's picture, movement for Always On; reading `camera_list` |
+| `web/presence.js` | Always On: who came in, who's here, who left, whom to greet |
+| `web/memory.js` | facts from memory for each turn, the facts saved after a reply, the conversation summary |
+| `web/speechcache.js` | ready-made lines (greetings, idle and lookup lines) kept in Cache Storage |
+| `web/people.*` | the People page: faces, voices and each person's memories |
+| `web/integrations.*` | the Integrations page: this computer's camera, the house's cameras, Home Assistant |
 | `firmware/main/*.c` | the same roles on the ESP32-S3; `link.c` is the ESP-NOW side |
 | `firmware/main/server.c`, `pack.c`, `sprites.c` | the device's HTTP API, the persona pack, the sent faces |
-| `firmware/main/mcp.c` | MCP client (streamable HTTP) for the device's tools |
+| `firmware/main/mcp.c` | MCP client (streamable HTTP) for the device's tools; the voice check (`mcp_voice`) |
+| `firmware/main/ready.c` | ready-made lines on the microSD card |
 | `firmware/main/wyoming.c` | Home Assistant Assist satellite (announcements) |
 | `firmware/main/pmu.c` | AXP2101 power chip: USB input limit, why it last powered off |
 | `firmware/common/facet_link.h` | the ESP-NOW protocol, shared with the nodes |

@@ -5,13 +5,14 @@ import { Face, EXPRESSIONS, RIGS } from "./face.js";
 import { screenLook } from "./puppet.js";
 import { CHARACTERS } from "./toon.js";
 import { Brain } from "./brain.js";
+import { readyLines } from "./speechcache.js";
 import { AudioIO } from "./audio.js";
 import { loadPack, upsertCustom, deleteCustom, slugify, download, loadSettings } from "./store.js";
 import { sharedServers } from "./share.js";
 import { modelFor, clones, noModelMessage, DEFAULT_VOICE, loadRefClip, wavBlob } from "./voices.js";
 import { hostOf, deviceSettings, withoutKeys } from "./servers.js";
 import { deviceAddress, setDeviceAddress, sendToDevice, wifiList, wifiAdd, wifiForget, parseWifiFile, deviceCheck,
-  deviceInfo, knownDevices, rememberDevice, forgetDevice, deviceLabel, deviceRename, deviceLevels,
+  deviceInfo, deviceFormatCard, knownDevices, rememberDevice, forgetDevice, deviceLabel, deviceRename, deviceLevels,
   compareVersions, bundledFirmware, pinFor, devicePin, unlockDevice, deviceUpdate, bundledFirmwareImage,
   validPin } from "./device.js";
 
@@ -41,6 +42,7 @@ async function loadVoices() {
   if (!brain.servers.checked) await brain.servers.refresh();
   models = brain.servers.anyOk ? brain.ttsModels : null;
   if (draft) edit(draft, true);
+  takesSoon();
 }
 
 // ---- list ---------------------------------------------------------------------
@@ -94,6 +96,7 @@ function edit(p, keepDirty = false) {
   $("aliases").value = (p.aliases || []).join(", ");
   $("greeting").value = p.greeting || "";
   $("idle-lines").value = (p.idle_lines || []).join("\n");
+  $("lookup-lines").value = (p.lookup_lines || []).join("\n");
   $("available").checked = p.available !== false;
   $("prompt").value = p.system_prompt || "";
   $("speed").value = p.speed ?? 1;
@@ -135,6 +138,8 @@ function sync(animate = false) {
   draft.aliases = $("aliases").value.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
   draft.greeting = $("greeting").value.trim();
   draft.idle_lines = $("idle-lines").value.split("\n").map((s) => s.trim()).filter(Boolean);
+  const look = $("lookup-lines").value.split("\n").map((s) => s.trim()).filter(Boolean);
+  if (look.length) draft.lookup_lines = look; else delete draft.lookup_lines;
   if ($("available").checked) delete draft.available; else draft.available = false;
   draft.system_prompt = $("prompt").value;
   draft.speed = Number($("speed").value);
@@ -156,9 +161,10 @@ function sync(animate = false) {
   $("image-tools").hidden = f.rig !== "image";
   document.documentElement.style.setProperty("--accent", f.palette.primary);
   face.setPersona(draft, animate);
+  takesSoon();
 }
 
-for (const id of ["name", "aliases", "greeting", "idle-lines", "prompt", "speed", "scan", "beauty", "screen-look", "bright", "eyeW", "mouthW",
+for (const id of ["name", "aliases", "greeting", "idle-lines", "lookup-lines", "prompt", "speed", "scan", "beauty", "screen-look", "bright", "eyeW", "mouthW",
   "c-primary", "c-accent", "c-glow", "c-bg"]) $(id).addEventListener("input", () => sync(false));
 $("rig").addEventListener("change", () => sync(true));
 $("character").replaceChildren(...Object.entries(CHARACTERS).map(([id, ch]) => new Option(ch.label, id)));
@@ -324,6 +330,95 @@ $("try").onsubmit = async (e) => {
   brain.textTurn(text);
 };
 
+// ---- ready-made lines: hear each recording, record any again ---------------------------
+// The face and the device play these recordings every time (speechcache.js), so a bad take is
+// worth replacing here. The keys follow the draft: change a line, the clip or the speed, and
+// that line shows as not recorded yet.
+let takesTimer, takesBusy = false;
+function takesSoon() { clearTimeout(takesTimer); takesTimer = setTimeout(renderTakes, 350); }
+
+function takeReq(text) { return brain.speechReq(draft, text); }
+
+async function renderTakes() {
+  if (!draft) return;
+  const lines = readyLines(draft, pack.settings.lookup_lines);
+  const kind = (t) => (t === draft.greeting?.trim() ? "greeting" : (draft.idle_lines || []).includes(t) ? "idle" : "lookup");
+  if (!brain.servers.checked || !brain.ttsModel()) {
+    $("takes").replaceChildren();
+    $("takes-info").textContent = brain.servers.checked ? noModelMessage(brain.ttsModels, settings.ttsModel) : "Checking the model servers…";
+    $("takes-make").disabled = true;
+    return;
+  }
+  if (!brain.speechCache.ok) {
+    $("takes").replaceChildren();
+    $("takes-info").textContent = "Recordings can only be kept on a secure page (https or localhost).";
+    $("takes-make").disabled = true;
+    return;
+  }
+  const rows = await Promise.all(lines.map(async (text) => ({ text, ready: !!(await brain.speechCache.get(takeReq(text))) })));
+  $("takes").replaceChildren(...rows.map(({ text, ready }) => {
+    const li = document.createElement("li");
+    li.classList.toggle("missing", !ready);
+    li.innerHTML = `<button class="btn" type="button" title="Play">▶</button><button class="btn" type="button" title="Record it again">↻</button><span class="say"></span><span class="kind"></span>`;
+    li.querySelector(".say").textContent = text;
+    li.querySelector(".kind").textContent = `${kind(text)}${ready ? "" : " · not recorded"}`;
+    const [play, again] = li.querySelectorAll("button");
+    play.onclick = () => takeAction(li, text, false);
+    again.onclick = () => takeAction(li, text, true);
+    return li;
+  }));
+  const missing = rows.filter((r) => !r.ready).length;
+  $("takes-info").textContent = !rows.length ? "No greeting, idle or lookup lines yet."
+    : missing ? `${missing} of ${rows.length} not recorded yet.` : `All ${rows.length} recorded.`;
+  $("takes-make").disabled = !missing || takesBusy;
+}
+
+// Plays a line's recording (making it first if there's none), or records it again and plays that.
+async function takeAction(li, text, again) {
+  if (takesBusy) return;
+  takesBusy = true;
+  li.classList.add("busy");
+  try {
+    await audio.start(); audio.stopPlayback(); brain.abort();
+    const req = takeReq(text);
+    let pcm = again ? null : await brain.speechCache.get(req);
+    if (!pcm) {
+      msg(again ? `Recording again: “${text}”` : `Recording: “${text}”`);
+      pcm = await brain.fetchSpeech(req);
+      await brain.speechCache.put(req, pcm);
+    }
+    face.setState("speaking");
+    audio.play(pcm, pack.settings.tts.sample_rate);
+    msg(`“${text}”`);
+  } catch (e) {
+    msg(`Couldn't record it: ${e.message}`, true);
+  } finally {
+    takesBusy = false;
+    renderTakes();
+  }
+}
+
+$("takes-make").onclick = async () => {
+  if (takesBusy || !draft) return;
+  takesBusy = true;
+  $("takes-make").disabled = true;
+  try {
+    const todo = [];
+    for (const text of readyLines(draft, pack.settings.lookup_lines)) if (!(await brain.speechCache.get(takeReq(text)))) todo.push(text);
+    for (const [i, text] of todo.entries()) {
+      $("takes-info").textContent = `Recording ${i + 1} of ${todo.length}…`;
+      const req = takeReq(text);
+      await brain.speechCache.put(req, await brain.fetchSpeech(req));
+    }
+    msg(todo.length ? `Recorded ${todo.length}. Give them a listen.` : "All recorded already.");
+  } catch (e) {
+    msg(`Couldn't record: ${e.message}`, true);
+  } finally {
+    takesBusy = false;
+    renderTakes();
+  }
+};
+
 // ---- save / delete / import / export -------------------------------------------------
 function msg(text, err = false) { $("msg").textContent = text; $("msg").style.color = err ? "#ff8a80" : ""; }
 function validate() {
@@ -458,6 +553,44 @@ function pickDevice(addr) {
   $("dev-addr").value = addr; setDeviceAddress(addr);
   showDevices(); refreshDevice();
 }
+// "Send ready-made lines": a choice kept here, offered only when the Facet has a microSD card.
+const READY_NOTE = $("dev-ready-note").textContent;
+$("dev-ready").checked = localStorage.getItem("facet.sendReady") !== "0";
+$("dev-ready").onchange = () => localStorage.setItem("facet.sendReady", $("dev-ready").checked ? "1" : "0");
+function showReady(info) {
+  const sd = info?.sd, box = $("dev-ready");
+  box.disabled = !!info && !sd?.card;   // unknown (not asked yet): left as chosen
+  box.checked = !box.disabled && localStorage.getItem("facet.sendReady") !== "0";
+  $("dev-sd-format").hidden = !sd?.card && !sd?.unreadable;
+  $("dev-ready-note").textContent = !info ? READY_NOTE
+    : !sd ? "This Facet's firmware can't take them yet: update it first."
+    : sd.unreadable ? "This Facet has a card, but it isn't FAT32 (most cards over 32 GB come as exFAT). Format it to use it."
+    : !sd.card ? "No microSD card found in this Facet. It needs one, formatted FAT32 (most cards over 32 GB come as exFAT)."
+    : `${READY_NOTE.replace(/ Needs a microSD card.*$/s, "")} Its card has ${(sd.free / 1e9).toFixed(1)} GB free.`;
+}
+$("dev-sd-format").onclick = async () => {
+  const addr = $("dev-addr").value.trim(), btn = $("dev-sd-format"), out = $("dev-msg");
+  const name = $("dev-name").value || addr;
+  if (!addr || !confirm(`Erase everything on the microSD card in ${name} and make it FAT32?\n\n`
+    + "Whatever is on the card now (photos, files) is gone for good. Facet only keeps ready-made lines there.")) return;
+  btn.disabled = true;
+  out.classList.remove("err");
+  out.textContent = "Formatting the card… (up to half a minute)";
+  try {
+    await deviceFormatCard(addr);
+    out.textContent = "The card is ready for ready-made lines.";
+  } catch (e) {
+    out.textContent = e.needsPin ? "Unlock this Facet with its PIN first." : `Couldn't format the card: ${e.message || e}`;
+    out.classList.add("err");
+  } finally {
+    btn.disabled = false;
+    refreshDevice();
+  }
+};
+async function readyTake(p, text) {
+  try { return await brain.speechCache.get(brain.speechReq(p, text)); } catch { return null; }
+}
+
 // Ask the picked Facet its name (and keep it in the list), and its Wi-Fi if that's open.
 async function refreshDevice() {
   const addr = $("dev-addr").value.trim();
@@ -465,6 +598,7 @@ async function refreshDevice() {
   $("dev-levels").hidden = true;
   $("dev-pin-row").hidden = true; $("dev-pin").value = "";
   showFirmware(null);
+  showReady(null);
   if ($("dev-wifi").open) refreshWifi();
   if (!addr) return;
   try {
@@ -479,8 +613,11 @@ async function refreshDevice() {
       $("dev-switch-row").hidden = !info.transition;   // 0.1.4 on
       if (info.transition) $("dev-switch").value = info.transition;
     }
+    $("dev-room-row").hidden = info.room === undefined;   // firmware from before rooms
+    $("dev-room").value = info.room || "";
     await showPin(addr, info);
     showFirmware(info);
+    showReady(info);
   } catch { /* not reachable now: Send and Check servers say so */ }
 }
 // The PIN row: none yet (set one), set and known here (change or remove), or set and not known
@@ -600,6 +737,19 @@ $("dev-rename").onclick = async () => {
   } finally { $("dev-rename").disabled = false; }
 };
 $("dev-name").addEventListener("keydown", (e) => { if (e.key === "Enter") $("dev-rename").click(); });
+$("dev-room-set").onclick = async () => {
+  const addr = $("dev-addr").value.trim(), room = $("dev-room").value.trim();
+  if (!addr) return;
+  $("dev-room-set").disabled = true;
+  try {
+    const r = await deviceLevels(addr, { room });
+    $("dev-room").value = r.room ?? room;
+    devSay(room ? `This Facet is in the ${room} now.` : "Room cleared.");
+  } catch (e) {
+    devSay(e.needsPin ? "Unlock this Facet with its PIN first." : `Couldn't set the room: ${e.message || e}`, true);
+  } finally { $("dev-room-set").disabled = false; }
+};
+$("dev-room").addEventListener("keydown", (e) => { if (e.key === "Enter") $("dev-room-set").click(); });
 $("dev-scan").onclick = findDevices;
 $("dev-open").onclick = () => {
   $("dev-dialog").showModal();
@@ -709,8 +859,16 @@ $("dev-send").onclick = async () => {
     const { builtinIds, ...rest } = pack;
     // The device gets this app's model picks and servers (a shared page's relays mean nothing to it).
     const s = shared ? rest.settings : deviceSettings(rest.settings, settings, brain.servers);
-    const bytes = await sendToDevice(addr, pack, s, (text, f) => { say(text); bar.value = f; });
-    say(`Sent ${(bytes / 1e6).toFixed(1)} MB. The device restarts with them in a few seconds.`);
+    // Whether the chat model takes pictures: the board then passes camera_look's pictures on
+    // (the cameras themselves live on the tool server; this computer's webcams stay here).
+    delete s.cameras;
+    s.vision = { ...(s.vision || {}), pictures: brain.servers.vision(s.llm.model) !== false };
+    const withReady = $("dev-ready").checked && !$("dev-ready").disabled;
+    const r = await sendToDevice(addr, pack, s, (text, f) => { say(text); bar.value = f; }, withReady ? readyTake : null);
+    const lines = !withReady || !r.card ? ""
+      : `, with ${r.ready} ready-made line${r.ready === 1 ? "" : "s"}`
+        + (r.missing ? ` (${r.missing} not recorded yet: record them under Ready-made lines, then send again)` : "");
+    say(`Sent ${(r.bytes / 1e6).toFixed(1)} MB${lines}. The device restarts with them in a few seconds.`);
     rememberDevice(addr, knownDevices().find((d) => d.address === addr)?.name || "");
   } catch (e) {
     say(`Couldn't send: ${e.message || e}`, true);

@@ -22,8 +22,10 @@ def test_published_pack_has_no_personal_setup():
     sys.path.insert(0, str(ROOT / "tools"))
     import build_pack
     text = json.dumps(build_pack.build(local=False))
-    for private in ("192.168.1.207", "192.168.1.194", "buntubox", "m5air", "Plex"):
-        assert private not in text
+    import re
+    # No address on a home network, no machine's .local name, no personal services.
+    assert not re.search(r"\b(?:192\.168|10)\.\d{1,3}\.\d{1,3}\b|\b[\w-]+\.local\b", text)
+    assert "Plex" not in text
 
 
 def test_local_settings_merge_key_by_key():

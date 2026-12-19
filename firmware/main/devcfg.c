@@ -61,6 +61,42 @@ esp_err_t dev_set(int volume, int brightness, int fade)
     return ESP_OK;
 }
 
+// The room it's in ("Kitchen"; "" for none): other Facets and the tool server see it (net.c's
+// announcement, /api/info), so a persona knows where the others are. Same characters as a name.
+static char s_room[DEVICE_NAME_MAX + 1];
+static bool s_room_read;
+
+const char *dev_room(void)
+{
+    if (!s_room_read) {
+        nvs_handle_t h;
+        size_t n = sizeof(s_room);
+        if (nvs_open("dev", NVS_READONLY, &h) == ESP_OK) {
+            if (nvs_get_str(h, "room", s_room, &n) != ESP_OK || !net_name_valid(s_room)) s_room[0] = 0;
+            nvs_close(h);
+        }
+        s_room_read = true;
+    }
+    return s_room;
+}
+
+esp_err_t dev_set_room(const char *room)
+{
+    if (strlen(room) > DEVICE_NAME_MAX || (*room && !net_name_valid(room))) return ESP_ERR_INVALID_ARG;
+    if (!strcmp(room, dev_room())) return ESP_OK;
+    nvs_handle_t h;
+    esp_err_t err = nvs_open("dev", NVS_READWRITE, &h);
+    if (err != ESP_OK) return err;
+    err = *room ? nvs_set_str(h, "room", room) : nvs_erase_key(h, "room");
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    if (err != ESP_OK) return err;
+    strlcpy(s_room, room, sizeof(s_room));
+    ESP_LOGI(TAG, "room: %s", *room ? room : "(none)");
+    net_announce();
+    return ESP_OK;
+}
+
 // The PIN: 4 to 8 digits, or none. With one set, everything that changes the device over the
 // network asks for it (server.c). Holding BOOT and Key3 together for PIN_CLEAR_MS clears it
 // (main.c): whoever has the board in hand can always get back in.

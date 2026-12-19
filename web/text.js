@@ -1,9 +1,14 @@
 // Streaming text helpers shared by the browser brain (and mirrored in firmware/main/text.c).
 // - SentenceChunker: turn streamed LLM deltas into speakable sentences ASAP.
 // - extractTags: pull "[smug]"-style face tags out of a sentence.
-// - matchPersonaSwitch: "switch to Victor" / "put Jane on" -> persona.
+// - matchPersonaSwitch: "switch to Ada" / "put Jane on" -> persona.
 
-const TAG_RE = /\[([a-zA-Z]+)\]\s*/g;
+// Any short [bracketed] note is a face tag, never spoken: models write "[happy]" but also
+// "[HAPPY, UPBEAT]" or "[smug grin]"; the first word that's an expression sets the face.
+const TAG_RE = /\[([^\]\n]{1,40})\]\s*/g;
+// A delivery note ahead of the words, which some models add after a look:
+// "(happy, upbeat) Oh, I love it!" or "HAPPY, UPBEAT: Oh, I love it!". Dropped, also never spoken.
+const LEAD_DIRECTION_RE = /^\s*(?:\([^)\n]{1,40}\)|[A-Z][A-Z ,&-]{2,40}:)\s*/;
 // Sentence end: . ! ? (+ closing quotes) followed by whitespace. Skip Mr./Mrs./Dr./St. and 3.14.
 const SENT_END_RE = /(?<!\bMr)(?<!\bMrs)(?<!\bDr)(?<!\bSt)(?<!\d)([.!?]+)(["')\]]*)(\s+)/g;
 const EMOJI_RE = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu;
@@ -20,10 +25,10 @@ export function cleanForSpeech(text) {
 export function extractTags(text, expressions) {
   let expr = null;
   for (const m of text.matchAll(TAG_RE)) {
-    const tag = m[1].toLowerCase();
-    if (!expr && expressions.includes(tag)) expr = tag;
+    const tag = m[1].toLowerCase().split(/[^a-z]+/).find((w) => expressions.includes(w));
+    if (!expr && tag) expr = tag;
   }
-  return { text: text.replace(TAG_RE, ""), expr };
+  return { text: text.replace(TAG_RE, "").replace(LEAD_DIRECTION_RE, ""), expr };
 }
 
 function partialSuffix(s, tag) {
@@ -105,18 +110,18 @@ export class SentenceChunker {
   }
 }
 
-// A switch phrase ("switch to Victor", "put Jane on please", "let me talk to doctor hale")
+// A switch phrase ("switch to Ada", "put Jane on please", "let me talk to doctor hale")
 // can sit anywhere in an utterance. splitPersonaSwitch finds it and returns what was said
 // before and after it, so each part is handled in order:
-//   "What time is it? Also, switch to Victor."  -> before: "What time is it?", after: ""
-//   "Switch to Victor, what time is it?"         -> before: "", after: "what time is it?"
+//   "What time is it? Also, switch to Ada."     -> before: "What time is it?", after: ""
+//   "Switch to Ada, what time is it?"            -> before: "", after: "what time is it?"
 const SWITCH_TRIGGER_RE = new RegExp(
   String.raw`\b(?:let me (?:talk|speak) (?:to|with)|switch to|switch over to|talk to|speak to|speak with|` +
   String.raw`talk with|put|give me|bring up|change to|i want)\s+(?:mr\.?\s+|mister\s+|the\s+)?`,
   "gi",
 );
 // After the name: optional "on"/"please"/"now", then the clause must end. That keeps
-// "talk to Victor about hats" or "put Victoria on" from counting as switches.
+// "talk to Ada about hats" or "put Adam on" from counting as switches.
 const SWITCH_TAIL_RE = /^(?:\s+on)?(?:\s+(?:please|now))*\s*(?:[.!?,;:]+|$|(?=\s+(?:and|then|so)\b))/i;
 const LEAD_FILLER_RE = /^(?:[\s,;:.!?-]+|(?:and|then|also|so|okay|ok|now)\b)+/i;
 const TRAIL_FILLER_RE = /(?:[\s,;:-]+|\b(?:and|then|also|so|okay|ok|now|hey|please))+$/i;
@@ -145,7 +150,7 @@ export function matchPersonaSwitch(text, personas) {
   return splitPersonaSwitch(text, personas)?.persona || null;
 }
 
-// "Go to sleep" / "Sleep now, Victor": the whole utterance is a sleep command, with
+// "Go to sleep" / "Sleep now, Ada": the whole utterance is a sleep command, with
 // only a greeting word, "please" and the persona's name (or "Facet") around it. Anything more
 // ("I couldn't go to sleep last night") is a sentence for the persona, not a command.
 // Words, not a regex, so firmware/main/text.c can do exactly the same.

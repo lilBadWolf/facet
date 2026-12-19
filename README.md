@@ -19,7 +19,9 @@ It runs in two places, with the same personas and the same face engine:
 Each face talks to it directly; there is no extra backend to run. Several servers work too
 (say chat on one machine, the voices on another): each request goes to the server holding
 its model. Optionally, personas can look things
-up through an [MCP tool server](docs/tools.md) on the LAN.
+up through an [MCP tool server](docs/tools.md) on the LAN, which also keeps the house's cameras,
+the people the Facets know by face and voice, and their memories. [What we run locally](docs/stack.md)
+lists the whole setup.
 
 ```mermaid
 flowchart LR
@@ -66,8 +68,19 @@ needs a speech-to-text model loaded in omlx (Parakeet) ([setup](docs/setup.md#om
   plus a **volume** slider and display toggles:
   captions, a **Device frame** that shows the face as the square 2.16" screen, and a round mask.
   Keys 1–8 still trigger expressions; the gallery and the Studio preview them too.
+- **⚙ Settings → Identity** names this Facet and says which room it's in, and where home is.
+- **⚙ Settings → Admin** opens three pages:
+  - **Persona Studio**, where you create personas (below).
+  - **Integrations**: this computer's camera (*Enable Look*, so a vision chat model such as
+    qwen4 can look when you ask "what am I holding?"; *Always On*, so it notices people coming
+    in, wakes and greets them by name; *Share Camera* with the other Facets), the house's
+    cameras on the tool server, and Home Assistant's cameras and motion sensors.
+  - **People**: the faces and voices the Facets know, to name and check, and what they remember
+    about each person. Add someone with *Take picture*, *Upload* or *Record voice*.
+  These need an [MCP tool server](docs/tools.md) that offers them. See
+  [architecture](docs/architecture.md#camera-web-and-desktop).
 - The **gallery** (`/gallery.html`) shows every face animating side by side.
-- The **Persona Studio** (`/studio.html`) is where you create personas: voice, face style,
+- The **Persona Studio** (`/studio.html`, or Settings → Admin) is where you create personas: voice, face style,
   colors, or your own picture animated as a puppet.
 
 **Desktop app.** The same face as a standalone window (Tauri). To build it yourself,
@@ -102,15 +115,16 @@ firmware-node/   ESP-IDF template for ESP32-C3 body nodes (wheels, head, lights,
 tools/           build_pack.py, serve.py, release_firmware.sh
 .github/         publish.yml: tests, firmware and desktop builds, the GitHub Release
 tests/           node + pytest tests (npm test)
-docs/            architecture, hardware, capabilities, face engine, personas, tools, setup, roadmap
+docs/            what we run, architecture, hardware, capabilities, face engine, personas, tools, setup, roadmap
 ```
 
 ## Docs
 
-- [Architecture](docs/architecture.md): how the pieces fit, and the latency budget
+- [What we run locally](docs/stack.md): the model server, the tool server and the rest of the setup Facet is built with
+- [Architecture](docs/architecture.md): how the pieces fit, cameras, rooms, people and voices, and the latency budget
 - [Hardware](docs/hardware.md): the board, its pin map, and what to verify on arrival
 - [Capabilities & ideas](docs/capabilities.md): the board's sweet spots, and the C3 Super Mini and Pi plan
-- [Tools (MCP)](docs/tools.md): personas look things up (time, web, Wikipedia, math) via an MCP server on the LAN
+- [Tools (MCP)](docs/tools.md): personas look things up (time, web, Wikipedia, math) via an MCP server on the LAN, and what Facet uses from it
 - [Face engine](docs/face-engine.md): rigs, springs, lip-sync, and the device rendering plan
 - [Personas](docs/personas.md): file format, voices, the Studio, and writing good personas
 - [Setup](docs/setup.md): omlx, web, ESP-IDF, flashing, using the device, Home Assistant, troubleshooting

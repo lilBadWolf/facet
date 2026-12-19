@@ -18,13 +18,14 @@
 #include "freertos/semphr.h"
 #include "facet.h"
 #include "storage.h"
+#include "ready.h"
 
 static const char *TAG = "server";
 
 static void cors(httpd_req_t *req)
 {
     httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
-    httpd_resp_set_hdr(req, "Access-Control-Allow-Methods", "GET, PUT, POST, OPTIONS");
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Methods", "GET, PUT, POST, DELETE, OPTIONS");
     httpd_resp_set_hdr(req, "Access-Control-Allow-Headers", "Content-Type, X-Facet-Pin");
     httpd_resp_set_hdr(req, "Access-Control-Allow-Private-Network", "true");
 }
@@ -104,12 +105,51 @@ static esp_err_t on_info(httpd_req_t *req)
     cJSON_AddNumberToObject(o, "brightness", dev_brightness());
     cJSON_AddStringToObject(o, "transition", dev_fade() ? "fade" : "swipe");
     cJSON_AddBoolToObject(o, "pin", *dev_pin() != 0);
+    // Why it last started (a surprise restart shows here: "panic", "brownout", "watchdog").
+    static const char *const why[] = { [ESP_RST_POWERON] = "power on", [ESP_RST_SW] = "restart", [ESP_RST_PANIC] = "panic",
+        [ESP_RST_INT_WDT] = "watchdog", [ESP_RST_TASK_WDT] = "watchdog", [ESP_RST_WDT] = "watchdog",
+        [ESP_RST_DEEPSLEEP] = "deep sleep", [ESP_RST_BROWNOUT] = "brownout", [ESP_RST_EXT] = "reset pin", [ESP_RST_USB] = "usb" };
+    esp_reset_reason_t rr = esp_reset_reason();
+    cJSON_AddStringToObject(o, "started", rr < sizeof(why) / sizeof(*why) && why[rr] ? why[rr] : "other");
+    cJSON_AddNumberToObject(o, "uptime", (double)(esp_timer_get_time() / 1000000));
+    // Who's here and what it can do (also in the _facet._tcp announcement).
+    cJSON_AddStringToObject(o, "kind", "face");
+    cJSON_AddStringToObject(o, "room", dev_room());
+    cJSON_AddBoolToObject(o, "asleep", ui_asleep());   // the tool server keeps messages for waking
+    const persona_t *cur = brain_persona();
+    if (cur) {
+        cJSON *pp = cJSON_AddObjectToObject(o, "persona");
+        cJSON_AddStringToObject(pp, "id", cur->id);
+        cJSON_AddStringToObject(pp, "name", cur->name);
+    }
+    cJSON *caps = cJSON_AddArrayToObject(o, "caps");
+    static const char *const cap[] = { "speak", "listen", "screen" };
+    for (int i = 0; i < 3; i++) cJSON_AddItemToArray(caps, cJSON_CreateString(cap[i]));
+    if (ready_card()) cJSON_AddItemToArray(caps, cJSON_CreateString("sd"));
     for (int i = 0; i < pack_count(); i++) cJSON_AddItemToArray(list, cJSON_CreateString(pack_get(i)->id));
     size_t used, total;
     storage_usage(&used, &total);
     cJSON_AddNumberToObject(o, "used", used);
     cJSON_AddNumberToObject(o, "total", total);
     cJSON_AddBoolToObject(o, "sent_pack", storage_exists(STORAGE "/pack.json"));
+    // The microSD card, for ready-made lines: Studio only offers to send them when there's one.
+    cJSON *sd = cJSON_AddObjectToObject(o, "sd");
+    cJSON_AddBoolToObject(sd, "card", ready_card());
+    if (ready_unreadable()) cJSON_AddBoolToObject(sd, "unreadable", true);   // there, but not FAT32
+    if (ready_card()) {
+        uint64_t free_b, total;
+        ready_usage(&free_b, &total);
+        cJSON_AddNumberToObject(sd, "free", (double)free_b);
+        cJSON_AddNumberToObject(sd, "total", (double)total);
+    }
+    // Memory, for keeping an eye on the board: internal RAM is the scarce kind (Wi-Fi, TLS and
+    // the display need it), PSRAM is the big kind. Bytes free now, the lowest it has been, the
+    // largest single block.
+    cJSON *ram = cJSON_AddObjectToObject(o, "ram");
+    cJSON_AddNumberToObject(ram, "internal_free", heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+    cJSON_AddNumberToObject(ram, "internal_min", heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+    cJSON_AddNumberToObject(ram, "internal_block", heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+    cJSON_AddNumberToObject(ram, "psram_free", heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     char *s = cJSON_PrintUnformatted(o);
     cJSON_Delete(o);
     esp_err_t r = reply(req, "200 OK", s);
@@ -135,14 +175,30 @@ static void make_parents(char *path)
     }
 }
 
+// "sd/speech/<8 hex>.pcm": a ready-made line, for the microSD card (FAT, short names only).
+static bool ready_file(const char *rel)
+{
+    const char *h = rel + strlen("sd/speech/");
+    if (strncmp(rel, "sd/speech/", 10) || strlen(h) != 12 || strcmp(h + 8, ".pcm")) return false;
+    for (int i = 0; i < 8; i++) if (!isxdigit((unsigned char)h[i])) return false;
+    return true;
+}
+
 static esp_err_t on_put(httpd_req_t *req)
 {
     const char *rel = req->uri + strlen("/api/files/");
     char path[128], tmp[136];
-    if (!safe_path(rel)) return reply(req, "400 Bad Request", "{\"error\":\"bad path\"}");
-    snprintf(path, sizeof(path), STORAGE "/%s", rel);
-    snprintf(tmp, sizeof(tmp), "%s.part", path);
-    make_parents(path);
+    if (!strncmp(rel, "sd/", 3)) {
+        if (!ready_file(rel)) return reply(req, "400 Bad Request", "{\"error\":\"bad path\"}");
+        if (!ready_card()) return reply(req, "409 Conflict", "{\"error\":\"no microSD card in the device\"}");
+        snprintf(path, sizeof(path), READY_DIR "/%s", rel + 10);
+        snprintf(tmp, sizeof(tmp), READY_DIR "/%.8s.tmp", rel + 10);   // 8.3, like every name there
+    } else {
+        if (!safe_path(rel)) return reply(req, "400 Bad Request", "{\"error\":\"bad path\"}");
+        snprintf(path, sizeof(path), STORAGE "/%s", rel);
+        snprintf(tmp, sizeof(tmp), "%s.part", path);
+        make_parents(path);
+    }
     FILE *f = fopen(tmp, "wb");
     if (!f) return reply(req, "500 Internal Server Error", "{\"error\":\"can't create the file\"}");
     static char *buf;
@@ -166,6 +222,26 @@ static esp_err_t on_put(httpd_req_t *req)
     return reply(req, "200 OK", "{\"ok\":true}");
 }
 
+// Deletes one file: a path under /storage as PUT takes it, or a ready-made line on the card
+// (sd/speech/<8 hex>.pcm). Folders aren't deleted here (Send to device's wipe clears those).
+static esp_err_t on_delete(httpd_req_t *req)
+{
+    const char *rel = req->uri + strlen("/api/files/");
+    char path[128];
+    if (!strncmp(rel, "sd/", 3)) {
+        if (!ready_file(rel)) return reply(req, "400 Bad Request", "{\"error\":\"bad path\"}");
+        snprintf(path, sizeof(path), READY_DIR "/%s", rel + 10);
+    } else {
+        if (!safe_path(rel)) return reply(req, "400 Bad Request", "{\"error\":\"bad path\"}");
+        snprintf(path, sizeof(path), STORAGE "/%s", rel);
+    }
+    struct stat st;
+    if (stat(path, &st) != 0 || S_ISDIR(st.st_mode)) return reply(req, "404 Not Found", "{\"error\":\"no such file\"}");
+    if (unlink(path) != 0) return reply(req, "500 Internal Server Error", "{\"error\":\"couldn't delete it\"}");
+    ESP_LOGI(TAG, "deleted %s", rel);
+    return reply(req, "200 OK", "{\"ok\":true}");
+}
+
 static void remove_tree(const char *dir)
 {
     DIR *d = opendir(dir);
@@ -182,12 +258,98 @@ static void remove_tree(const char *dir)
     rmdir(dir);
 }
 
+// {"text": "what's on my calendar?"}: a turn as if it had been said (the reply is spoken).
+static esp_err_t on_ask(httpd_req_t *req)
+{
+    char body[600];
+    int len = req->content_len < sizeof(body) - 1 ? req->content_len : sizeof(body) - 1, got = 0, n;
+    while (got < len && (n = httpd_req_recv(req, body + got, len - got)) > 0) got += n;
+    body[got] = 0;
+    cJSON *j = cJSON_Parse(body);
+    const char *text = cJSON_GetStringValue(cJSON_GetObjectItem(j, "text"));
+    if (!text || !*text) { cJSON_Delete(j); return reply(req, "400 Bad Request", "{\"error\":\"no text\"}"); }
+    if (ui_asleep()) ui_wake_quiet();
+    brain_text_turn(text);
+    cJSON_Delete(j);
+    return reply(req, "200 OK", "{\"ok\":true}");
+}
+
+// {"from": "Atlas", "message": "dinner is ready"}: another Facet's persona (through the tool
+// server's facet_tell) asks the persona here to pass a message on, which it does in its own
+// words. Open, like Home Assistant's announcements on the Wyoming port: the tool server has no
+// PIN. Kept short, and one every few seconds is plenty.
+static esp_err_t on_relay(httpd_req_t *req)
+{
+    if (req->content_len > 1024) return reply(req, "413 Payload Too Large", "{\"error\":\"too long\"}");
+    static int64_t last;
+    int64_t now = esp_timer_get_time();
+    if (last && now - last < 3000000) return reply(req, "429 Too Many Requests", "{\"error\":\"one moment\"}");
+    cJSON *j = read_json(req);
+    const char *from = cJSON_GetStringValue(cJSON_GetObjectItem(j, "from"));
+    const char *msg = cJSON_GetStringValue(cJSON_GetObjectItem(j, "message"));
+    if (!msg || !*msg || strlen(msg) > 400) { cJSON_Delete(j); return reply(req, "400 Bad Request", "{\"error\":\"a message (up to 400 characters) is needed\"}"); }
+    char who[48];
+    strlcpy(who, from && *from ? from : "Someone", sizeof(who));
+    last = now;
+    ESP_LOGI(TAG, "relay from %s: %s", who, msg);
+    if (ui_asleep()) ui_wake_quiet();
+    brain_relay(who, msg);
+    cJSON_Delete(j);
+    const persona_t *p = brain_persona();
+    char out[96];
+    snprintf(out, sizeof(out), "{\"ok\":true,\"persona\":\"%s\"}", p ? p->name : "");
+    return reply(req, "200 OK", out);
+}
+
+// The tool server (RoomWatch): someone came into this room ({"event": "arrived", "names": ["Sam"],
+// "strangers": 0, "greet": true}), or it's empty ({"event": "empty"}). Open like /api/relay: it
+// can only wake or sleep the face, or ask it to greet.
+static esp_err_t on_presence(httpd_req_t *req)
+{
+    if (req->content_len > 1024) return reply(req, "413 Payload Too Large", "{\"error\":\"too long\"}");
+    static int64_t last;
+    int64_t now = esp_timer_get_time();
+    if (last && now - last < 1000000) return reply(req, "429 Too Many Requests", "{\"error\":\"one moment\"}");
+    cJSON *j = read_json(req);
+    const char *ev = cJSON_GetStringValue(cJSON_GetObjectItem(j, "event"));
+    if (!ev || (strcmp(ev, "arrived") && strcmp(ev, "empty"))) { cJSON_Delete(j); return reply(req, "400 Bad Request", "{\"error\":\"event: arrived or empty\"}"); }
+    last = now;
+    char names[160] = "";
+    const cJSON *arr = cJSON_GetObjectItem(j, "names"), *it;
+    cJSON_ArrayForEach(it, arr) {
+        const char *n = cJSON_GetStringValue(it);
+        if (!n || !*n || strlen(names) + strlen(n) + 6 >= sizeof(names)) continue;
+        if (names[0]) strlcat(names, ", ", sizeof(names));
+        strlcat(names, n, sizeof(names));
+    }
+    const cJSON *st = cJSON_GetObjectItem(j, "strangers");
+    bool greet = cJSON_IsTrue(cJSON_GetObjectItem(j, "greet"));
+    ESP_LOGI(TAG, "presence: %s %s%s", ev, names, greet ? " (greet)" : "");
+    brain_presence(ev, names, cJSON_IsNumber(st) ? st->valueint : 0, greet);
+    cJSON_Delete(j);
+    return reply(req, "200 OK", "{\"ok\":true}");
+}
+
+// Erases the microSD card and makes it FAT32 (Studio asks first). Takes a few seconds to half
+// a minute, depending on the card.
+static esp_err_t on_sd_format(httpd_req_t *req)
+{
+    if (!ready_card() && !ready_unreadable())
+        return reply(req, "409 Conflict", "{\"error\":\"no microSD card in the device\"}");
+    face_caption("Formatting the microSD card...");
+    esp_err_t err = ready_format();
+    face_caption("");
+    if (err != ESP_OK) return reply(req, "500 Internal Server Error", "{\"error\":\"formatting failed: is the card locked or damaged?\"}");
+    return reply(req, "200 OK", "{\"ok\":true}");
+}
+
 static esp_err_t on_wipe(httpd_req_t *req)
 {
     unlink(STORAGE "/pack.json");
     pack_forget_last();   // the new pack starts on the persona Studio was showing
     remove_tree(STORAGE "/voices");
     remove_tree(STORAGE "/faces");
+    ready_wipe();         // ready-made lines come with the pack they were made for, or not at all
     ESP_LOGI(TAG, "wiped the sent pack");
     return reply(req, "200 OK", "{\"ok\":true}");
 }
@@ -319,17 +481,19 @@ static esp_err_t on_device(httpd_req_t *req)
 {
     cJSON *j = read_json(req);
     const cJSON *v = cJSON_GetObjectItem(j, "volume"), *b = cJSON_GetObjectItem(j, "brightness"),
-                *t = cJSON_GetObjectItem(j, "transition");
+                *t = cJSON_GetObjectItem(j, "transition"), *rm = cJSON_GetObjectItem(j, "room");
     int fade = !t ? -1 : !cJSON_IsString(t) ? 2 : !strcmp(t->valuestring, "fade") ? 1 : !strcmp(t->valuestring, "swipe") ? 0 : 2;
-    esp_err_t err = !j || (!cJSON_IsNumber(v) && !cJSON_IsNumber(b) && !t) ? ESP_ERR_INVALID_ARG
-        : dev_set(cJSON_IsNumber(v) ? v->valueint : -1, cJSON_IsNumber(b) ? b->valueint : -1, fade);
+    esp_err_t err = !j || (!cJSON_IsNumber(v) && !cJSON_IsNumber(b) && !t && !rm) ? ESP_ERR_INVALID_ARG
+        : (cJSON_IsNumber(v) || cJSON_IsNumber(b) || t) ? dev_set(cJSON_IsNumber(v) ? v->valueint : -1, cJSON_IsNumber(b) ? b->valueint : -1, fade)
+        : ESP_OK;
+    if (err == ESP_OK && rm) err = cJSON_IsString(rm) ? dev_set_room(rm->valuestring) : ESP_ERR_INVALID_ARG;
     cJSON_Delete(j);
     if (err == ESP_ERR_INVALID_ARG)
-        return reply(req, "400 Bad Request", "{\"error\":\"volume is 0..100, brightness 10..100, transition swipe or fade\"}");
+        return reply(req, "400 Bad Request", "{\"error\":\"volume is 0..100, brightness 10..100, transition swipe or fade, room up to 24 letters, digits, spaces and . _ ' -\"}");
     if (err != ESP_OK) return reply(req, "500 Internal Server Error", "{\"error\":\"couldn't save it\"}");
-    char out[96];
-    snprintf(out, sizeof(out), "{\"volume\":%d,\"brightness\":%d,\"transition\":\"%s\"}",
-             dev_volume(), dev_brightness(), dev_fade() ? "fade" : "swipe");
+    char out[160];
+    snprintf(out, sizeof(out), "{\"volume\":%d,\"brightness\":%d,\"transition\":\"%s\",\"room\":\"%s\"}",
+             dev_volume(), dev_brightness(), dev_fade() ? "fade" : "swipe", dev_room());
     return reply(req, "200 OK", out);
 }
 
@@ -456,7 +620,9 @@ esp_err_t server_start(void)
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.uri_match_fn = httpd_uri_match_wildcard;
     cfg.stack_size = 6144;
-    cfg.max_uri_handlers = 16;
+    // The stack stays in internal RAM (the default): uploads and updates write flash, which a
+    // task with a PSRAM stack can't do.
+    cfg.max_uri_handlers = 24;
     cfg.recv_wait_timeout = 15;
     httpd_handle_t h;
     esp_err_t err = httpd_start(&h, &cfg);
@@ -465,6 +631,7 @@ esp_err_t server_start(void)
         {.uri = "/api/*", .method = HTTP_OPTIONS, .handler = on_options},
         {.uri = "/api/info", .method = HTTP_GET, .handler = on_info},
         {.uri = "/api/files/*", .method = HTTP_PUT, .handler = pin_guard, .user_ctx = on_put},
+        {.uri = "/api/files/*", .method = HTTP_DELETE, .handler = pin_guard, .user_ctx = on_delete},
         {.uri = "/api/wipe", .method = HTTP_POST, .handler = pin_guard, .user_ctx = on_wipe},
         {.uri = "/api/restart", .method = HTTP_POST, .handler = pin_guard, .user_ctx = on_restart},
         {.uri = "/api/wifi", .method = HTTP_GET, .handler = pin_guard, .user_ctx = on_wifi_get},
@@ -476,6 +643,10 @@ esp_err_t server_start(void)
         {.uri = "/api/device", .method = HTTP_POST, .handler = pin_guard, .user_ctx = on_device},
         {.uri = "/api/ota", .method = HTTP_POST, .handler = pin_guard, .user_ctx = on_ota},
         {.uri = "/api/pin", .method = HTTP_POST, .handler = pin_guard, .user_ctx = on_pin},
+        {.uri = "/api/relay", .method = HTTP_POST, .handler = on_relay},
+        {.uri = "/api/presence", .method = HTTP_POST, .handler = on_presence},
+        {.uri = "/api/ask", .method = HTTP_POST, .handler = pin_guard, .user_ctx = on_ask},
+        {.uri = "/api/sd/format", .method = HTTP_POST, .handler = pin_guard, .user_ctx = on_sd_format},
     };
     for (size_t i = 0; i < sizeof(routes) / sizeof(*routes); i++) httpd_register_uri_handler(h, &routes[i]);
     ESP_LOGI(TAG, "listening on port 80 for Studio");

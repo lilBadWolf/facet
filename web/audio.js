@@ -195,7 +195,7 @@ export class AudioIO {
   }
 }
 
-function downsample(chunks, from, to) {
+export function downsample(chunks, from, to) {
   const total = chunks.reduce((n, c) => n + c.length, 0);
   const input = new Float32Array(total);
   let o = 0;

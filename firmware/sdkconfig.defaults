@@ -70,6 +70,16 @@ CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER=y
 CONFIG_ESP_WIFI_IRAM_OPT=n
 CONFIG_ESP_WIFI_RX_IRAM_OPT=n
 CONFIG_LWIP_IRAM_OPTIMIZATION=n
+# More internal RAM back: big static buffers marked EXT_RAM_BSS_ATTR live in PSRAM, and the
+# FreeRTOS, ring-buffer and heap functions run from flash instead of IRAM. Together with the
+# PSRAM task stacks (web server, link, buttons) this took free internal RAM from ~13 KB to
+# the figure in docs/hardware.md.
+CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
+CONFIG_FREERTOS_PLACE_FUNCTIONS_INTO_FLASH=y
+CONFIG_RINGBUF_PLACE_FUNCTIONS_INTO_FLASH=y
+CONFIG_HEAP_PLACE_FUNCTION_INTO_FLASH=y
+# microSD (ready-made lines, ready.c): FAT's buffers in PSRAM too.
+CONFIG_FATFS_ALLOC_PREFER_EXTRAM=y
 
 # Updates over Wi-Fi (server.c /api/ota): a new firmware boots on probation and the bootloader
 # goes back to the old one unless it marks itself good (main.c, once it's up).

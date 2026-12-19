@@ -22,6 +22,12 @@ export function kindOf(m) {
   return "other";                                       // embeddings, document converters…
 }
 
+// true for a vision model, false for a text-only one, null when the server doesn't say.
+export function visionOf(m) {
+  const t = m.model_type || "";
+  return t === "vlm" ? true : t === "llm" ? false : null;
+}
+
 export const hostOf = (url) => { try { return new URL(url).host; } catch { return url; } };
 
 export class ModelServers {
@@ -42,7 +48,7 @@ export class ModelServers {
         const r = await fetch(s.url.replace(/\/$/, "") + "/models",
           { headers: this.headers(s), signal: AbortSignal.timeout(timeoutMs) });
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        const models = ((await r.json()).data || []).map((m) => ({ id: m.id, kind: kindOf(m) }));
+        const models = ((await r.json()).data || []).map((m) => ({ id: m.id, kind: kindOf(m), vision: visionOf(m) }));
         this.state.set(s.url, { ok: true, models });
         seen[s.url] = models.map((m) => m.id);
       } catch (e) {
@@ -72,6 +78,16 @@ export class ModelServers {
   }
 
   ids(kind) { return this.checked ? this.models(kind).map((m) => m.id) : null; }
+
+  // Whether a chat model takes pictures: true or false when its server says (omlx tags vision
+  // models "vlm"), null when no server says (worth a try).
+  vision(model) {
+    for (const s of this.report()) {
+      const m = s.models.find((x) => x.id === model);
+      if (m && m.vision != null) return m.vision;
+    }
+    return null;
+  }
 
   has(model) { return this.report().some((s) => s.models.some((m) => m.id === model)); }
 

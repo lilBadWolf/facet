@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>People · Facet</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:,">
+<style>
+  body { overflow: auto; height: auto; min-height: 100%; }
+  .bar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+    padding: 10px max(16px, calc((100vw - 1200px) / 2 + 20px)); background: rgba(0,0,0,.86);
+    backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+  .bar h1 { font-size: 17px; margin: 0; color: var(--accent); letter-spacing: .04em; }
+  .bar .back { color: var(--muted); text-decoration: none; font-size: 14px; }
+  .bar .back:hover { color: var(--ink); }
+  .bar .actions { margin-left: auto; display: flex; gap: 6px; }
+  main { max-width: 1200px; margin: 0 auto; padding: 18px 16px 48px; display: grid; gap: 22px; }
+  @media (min-width: 900px) { main { grid-template-columns: minmax(300px, 1fr) minmax(340px, 460px); } }
+  h2 { font-size: 15px; margin: 0 0 8px; color: var(--muted); font-weight: 600; letter-spacing: .03em; }
+  .hint { color: var(--muted); font-size: 13px; margin: 0 0 10px; }
+  .grid { list-style: none; padding: 0; margin: 0 0 18px; display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 10px; }
+  .card { display: flex; flex-direction: column; gap: 4px; padding: 6px; border-radius: 10px; background: rgba(255,255,255,.05);
+    border: 1px solid transparent; cursor: pointer; text-align: left; color: inherit; font: inherit; }
+  .card:hover { border-color: var(--line); }
+  .card.on { border-color: var(--accent); }
+  .card.unnamed { border-style: dashed; border-color: rgba(255,255,255,.22); }
+  .card img, .shot img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 7px; background: #111; display: block; }
+  .card .nm { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card small, .shot small { color: var(--muted); font-size: 11.5px; }
+  .noimg { width: 100%; aspect-ratio: 1; border-radius: 7px; background: #161616; display: grid; place-items: center; color: var(--muted); font-size: 12px; }
+  #detail { position: sticky; top: 64px; align-self: start; padding: 14px; border-radius: 12px; background: rgba(255,255,255,.04); border: 1px solid var(--line); }
+  #detail .head { display: flex; gap: 12px; align-items: center; margin-bottom: 10px; }
+  #detail .head img, #detail .head .noimg { width: 84px; flex: none; }
+  #detail .head input { font-size: 17px; width: 100%; }
+  #detail .facts { color: var(--muted); font-size: 13px; margin: 2px 0 12px; }
+  .shots { list-style: none; padding: 0; margin: 0 0 14px; display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
+  .shot { display: flex; flex-direction: column; gap: 3px; }
+  .shot .row { display: flex; gap: 4px; }
+  .shot .row button { flex: 1; font-size: 11.5px; padding: 2px 4px; }
+  .danger { color: #ff8a8a; }
+  #say { min-height: 1.2em; }
+  .mems { list-style: none; padding: 0; margin: 0 0 8px; display: grid; gap: 4px; }
+  .mem { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; font-size: 13.5px;
+    padding: 5px 8px; border-radius: 7px; background: rgba(255,255,255,.04); }
+  .mem small { color: var(--muted); font-size: 11.5px; }
+  .mem-add { display: flex; gap: 6px; margin: 0 0 14px; }
+  .mem-add input { flex: 1; }
+  .add { display: flex; gap: 8px; margin: 0 0 10px; }
+  .upload { cursor: pointer; padding: 6px 12px; border-radius: 8px; background: rgba(255,255,255,.08); border: 1px solid var(--line); font-size: 14px; }
+  .upload:hover { border-color: var(--accent); }
+  #shoot { margin: 0 0 10px; display: grid; gap: 6px; max-width: 420px; }
+  #shoot[hidden] { display: none; }
+  #preview { width: 100%; border-radius: 10px; background: #111; transform: scaleX(-1); }
+  #ask { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 10px; padding: 8px; border-radius: 10px;
+    background: rgba(255,255,255,.05); border: 1px solid var(--accent); }
+  #ask[hidden] { display: none; }
+  #ask img { width: 56px; height: 56px; object-fit: cover; border-radius: 8px; }
+  #ask span { flex: 1 1 100%; font-size: 13.5px; }
+  #ask audio { height: 34px; max-width: 220px; }
+  #ask [hidden], .add [hidden] { display: none; }
+  .noimg.voice { font-size: 30px; }
+  .clips { list-style: none; padding: 0; margin: 0 0 8px; display: grid; gap: 4px; }
+  .clip { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; align-items: center;
+    padding: 5px 8px; border-radius: 7px; background: rgba(255,255,255,.04); }
+  .clip audio { width: 100%; height: 32px; }
+  .clip small { color: var(--muted); font-size: 11.5px; grid-column: 1; }
+  .clip button { grid-row: 1 / span 2; grid-column: 2; }
+  .voice-box { margin: 0 0 14px; }
+</style>
+</head>
+<body>
+<div class="bar">
+  <a class="back" href="index.html">‹ Face</a>
+  <h1>People</h1>
+  <div class="actions"><button type="button" id="refresh" title="Check for new faces">↻ Refresh</button></div>
+</div>
+<main>
+  <section>
+    <p class="hint">The faces and voices the Facets know. Click one to name it or check its pictures and voice.</p>
+    <div class="add">
+      <button type="button" id="take">📷 Take picture</button>
+      <label class="upload"><input type="file" id="upload" accept="image/*" multiple hidden>⬆ Upload</label>
+      <button type="button" id="record" hidden title="Say a sentence or two: it's matched against the voices so far">🎤 Record voice</button>
+    </div>
+    <div id="shoot" hidden>
+      <video id="preview" autoplay muted playsinline></video>
+      <div class="row"><button type="button" id="snap">Capture</button><button type="button" id="shoot-done">Done</button></div>
+    </div>
+    <form id="ask" hidden autocomplete="off">
+      <img id="ask-img" alt="">
+      <audio id="ask-audio" controls hidden></audio>
+      <span id="ask-said"></span>
+      <input id="ask-name" list="names" maxlength="40" placeholder="Their name" spellcheck="false">
+      <button type="submit">Add</button><button type="button" id="ask-skip">Skip</button>
+    </form>
+    <p class="hint" id="added"></p>
+    <p class="hint" id="state"></p>
+    <div id="waiting-sec" hidden>
+      <h2>Waiting for a name</h2>
+      <ul class="grid" id="waiting"></ul>
+    </div>
+    <div id="known-sec" hidden>
+      <h2>People they know</h2>
+      <ul class="grid" id="known"></ul>
+    </div>
+  </section>
+  <aside id="detail" hidden></aside>
+</main>
+<datalist id="names"></datalist>
+<script type="module" src="people.js"></script>
+</body>
+</html>

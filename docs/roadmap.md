@@ -72,6 +72,57 @@ Audio never leaves the device until the wake word is heard.
 - Skipped: streaming the mic nonstop to a server running openWakeWord (any phrase without
   training, but constant audio over Wi-Fi and the Mac working all day)
 
+## M4½: Vision
+- [x] Web and desktop: a `look` tool through the webcam for vision chat models (qwen4), on both
+      the Responses API and chat completions ([architecture](architecture.md#camera-web-and-desktop))
+- [x] ~~Web and desktop: eyes that follow you~~ (dropped: the camera isn't where the face is on screen, so the eyes looked off)
+- [x] Web and desktop: several webcams; `look` picks one by name
+- [x] The house's cameras on the tool server (`camera_list`, `camera_look`; Settings adds and removes them), for every Facet
+- [ ] Camera node for the board: an ESP32-S3 camera board, `GET /capture` JPEG for `look`,
+      face position over ESP-NOW for the eyes
+- [x] Pictures in the C brain: `camera_look`'s picture goes to the vision model, like the web's
+- [x] Facets find each other (`_facet._tcp`: room, persona, capabilities); `facets_list`, `facet_tell` relays a message to another Facet's persona
+- [x] Messages kept for a persona who isn't on (or a sleeping Facet), passed on when they come on; `urgent` wakes it
+- [x] The app and browsers are Facets too (check in with name and room; collect their messages)
+- [x] "Tell everyone", and `/facets/announce` for Home Assistant (doorbell, washer)
+- [x] Each turn's note says which other Facets are on, and where
+- [x] Reminders for a room or persona (`reminder_set` `where`)
+- [x] Faces: a catalog of the people the Facets see, named on the People page or by voice; every look says who's there
+- [x] Always On: the webcam notices someone arriving, wakes and greets them by name, and sleeps when the room's empty
+- [x] Rooms: only the Facets in the camera's room respond; one greets, the others wake; Home Assistant motion sensors count too
+- [x] Integrations page: this computer's camera, the house's cameras, Home Assistant's cameras and motion sensors
+- [x] Share the app's camera with the other Facets
+- [ ] Camera boards report arrivals for their room (`/presence`), like the app's camera
+- [ ] Suggest a Facet's room from a camera picture (the person confirms it)
+- [ ] Spots in a room ("on the couch", "at the desk"), named once, so a persona knows where someone is
+
+## People
+- [x] People page: faces and their pictures, named, merged, moved, removed; *Take picture* and *Upload*, matched first
+- [x] Only new looks kept as a person's pictures (a new angle or light), up to 20
+- [x] Memories about each person: saved about whoever is there, their facts first, listed and edited on the People page
+- [x] Voices: who is speaking, by voice alone (ECAPA fingerprints on the tool server); the note says who, memories follow them
+- [x] Unnamed voices named on the People page, by *Record voice*, or by themselves when heard with one known person in view
+- [x] The tool server's data in one SQLite database
+- [x] The People page and Integrations need the tool server's admin key
+
+## Ready-made speech
+- [x] Web and desktop: greetings, idle lines and lookup lines recorded while idle, played from Cache Storage
+- [x] Lookup lines fill a silent tool lookup (only when already recorded)
+- [x] Studio: *Ready-made lines* panel to hear each recording and record it again
+- [x] Speech requests one at a time (first sentence ~1.5 s sooner on omlx)
+- [x] Device: mounts a microSD card; *Send to device* copies the approved recordings (a toggle,
+      greyed out without a card); the board plays them for its greetings and idle lines
+- [x] Device: speech waits until a new persona is fully shown (fade or slide finished)
+- [x] Device: a ready-made lookup line during a tool round when nothing was said first
+
+## Memory
+- [x] Recall by meaning before each reply (the query is what was said), on the tool server with qwen3-embed
+- [x] Facts saved automatically after each reply (web and desktop); duplicates refused by meaning
+- [x] `memory_recall` no longer offered as a tool (it cost a round and the facts were in the prompt already)
+- [x] The same in the C brain (query recall; auto-save after the reply; the time and memory in a
+      note with the message instead of the system prompt, so omlx's cache holds)
+- [x] A short summary of the conversation when the thread starts over, so long chats keep their thread
+
 ## M5: Body (ESP32-C3 Super Minis)
 - [x] ESP-NOW link face ↔ node, written in from the start (untested): shared protocol header,
       channel following, pairing, stop-on-silence ([details](capabilities.md#the-c3-super-minis-body-nodes))

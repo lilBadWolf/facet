@@ -4,5 +4,7 @@
 <dict>
   <key>NSMicrophoneUsageDescription</key>
   <string>Facet listens while you hold the talk button.</string>
+  <key>NSCameraUsageDescription</key>
+  <string>Facet uses the camera only when you turn it on in Settings: to look when you ask, and to follow you with its eyes.</string>
 </dict>
 </plist>

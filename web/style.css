@@ -173,6 +173,14 @@ body.nocursor, body.nocursor * { cursor: none !important; }
 #srv-msg:empty, #s-models-note:empty { display: none; }
 #srv-msg.err, #s-models-note.err { color: #ff8a80; }
 .hint { color: var(--muted); font-size: 13px; margin: 4px 0 8px; }
+.cam { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 4px 8px; align-items: center;
+  padding: 8px 8px 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.cam input.name { min-width: 0; padding: 4px 6px; border-radius: 6px; border: 1px solid transparent; background: none; color: inherit; font-size: 13px; }
+.cam input.name:hover, .cam input.name:focus { border-color: var(--line); outline: none; }
+.cam small { grid-column: 2 / -1; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.cam small.err { color: #ff8a80; }
+.cam img { grid-column: 1 / -1; width: 100%; max-height: 160px; object-fit: contain; border-radius: 6px; background: #000; }
+.cam .mini { width: 26px; height: 26px; font-size: 13px; line-height: 1; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
 .chips button { padding: 4px 10px; font-size: 13px; }
 #s-result { font-size: 13px; white-space: pre-wrap; color: var(--muted); }
@@ -203,3 +211,23 @@ body.nocursor, body.nocursor * { cursor: none !important; }
   #talk .label-short { display: inline; }
   #talk { padding: 10px 14px; }
 }
+
+/* Settings → Camera → People: the face catalog */
+h3.sub { font-size: 0.95em; margin: 14px 0 4px; display: flex; align-items: center; gap: 6px; }
+.people { list-style: none; padding: 0; margin: 6px 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; }
+.person { position: relative; display: flex; flex-direction: column; gap: 3px; padding: 6px; border-radius: 8px; background: rgba(255,255,255,0.05); }
+.person.unnamed { outline: 1px dashed rgba(255,255,255,0.25); }
+.person img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 6px; background: #111; }
+.person input { width: 100%; box-sizing: border-box; font-size: 0.85em; padding: 3px 5px; }
+.person small { opacity: 0.6; font-size: 0.75em; }
+.person .mini { position: absolute; top: 8px; right: 8px; padding: 0 5px; }
+
+.ha-cams { list-style: none; padding: 0; margin: 6px 0; display: grid; gap: 6px; }
+.ha-cam { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 0.8fr); gap: 6px; align-items: center; }
+.ha-cam.off { opacity: .55; }
+.ha-cam label.check { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.admin-links { display: flex; flex-wrap: wrap; gap: 8px; }
+.admin-btn { padding: 8px 14px; border-radius: 8px; text-decoration: none; color: var(--accent);
+  background: rgba(255,255,255,.05); border: 1px solid var(--line); }
+.admin-btn:hover { border-color: var(--accent); }

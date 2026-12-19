@@ -1,0 +1,55 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { Presence, arrivalText, span } from "../web/presence.js";
+
+const T0 = 1_000_000;
+
+test("steady movement means someone came in; a flicker doesn't", () => {
+  const p = new Presence();
+  assert.equal(p.frame(true, T0), null, "one frame of movement is a flicker");
+  assert.equal(p.frame(false, T0 + 250), null);
+  assert.equal(p.frame(true, T0 + 500), null);
+  assert.equal(p.frame(true, T0 + 750), null);
+  assert.deepEqual(p.frame(true, T0 + 1000), { type: "arrive" });
+  assert.ok(p.here);
+});
+
+test("a face says who, once per stay, and welcome back after they've been away", () => {
+  const p = new Presence();
+  for (let i = 0; i < 5; i++) p.frame(true, T0 + i * 250);
+  assert.deepEqual(p.faces(["Sam"], 0, T0 + 2000), { type: "arrive", people: ["Sam"], strangers: 0, back: {} });
+  assert.equal(p.faces(["Sam"], 0, T0 + 90000), null, "already greeted");
+  assert.equal(p.note(T0 + 40 * 60000), "In the room with you: Sam (for 40 minutes).");
+  const gone = p.frame(false, T0 + 90000 + 3 * 60000 + 1);
+  assert.equal(gone.type, "leave");
+  assert.deepEqual(gone.people, ["Sam"]);
+  // Two hours later: back.
+  const back = p.faces(["Sam"], 0, T0 + 2 * 3600000);
+  assert.equal(back.people[0], "Sam");
+  assert.ok(back.back.Sam > 3600000);
+  assert.match(arrivalText(back), /Sam \(back after 2 hours\) just came into the room/);
+});
+
+test("sitting still: faces keep them here; nothing at all for a few minutes and they've left", () => {
+  const p = new Presence();
+  p.faces(["Sam"], 0, T0);
+  let t = T0;
+  for (let k = 0; k < 10; k++) {          // 15 minutes of no movement, a look every 90 s sees them
+    for (let i = 0; i < 360; i++) { t += 250; const e = p.frame(false, t); assert.notEqual(e?.type, "leave"); if (e?.type === "look") p.faces(["Sam"], 0, t); }
+  }
+  assert.ok(p.here);
+  let left = null;
+  for (let i = 0; i < 800 && !left; i++) { t += 250; const e = p.frame(false, t); if (e?.type === "leave") left = e; }
+  assert.ok(left, "no faces and no movement: gone");
+  assert.ok(t - T0 > 16 * 60000, "3 minutes after the last face, not sooner");
+});
+
+test("someone new is greeted and may be asked who they are", () => {
+  const p = new Presence();
+  p.faces(["Sam"], 0, T0);
+  const e = p.faces(["Sam"], 1, T0 + 5000);
+  assert.deepEqual(e, { type: "arrive", people: [], strangers: 1, back: {} });
+  assert.match(arrivalText(e), /Someone you don't recognize just came in; you may ask who they are/);
+  assert.equal(p.note(T0 + 6000), "In the room with you: Sam, someone you don't know (for a moment).");
+  assert.equal(span(90 * 60000), "2 hours");
+});

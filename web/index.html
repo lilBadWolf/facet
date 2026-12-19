@@ -40,9 +40,21 @@
 <aside id="drawer" hidden>
   <h1 class="d-title">Settings</h1>
 
-  <details class="d-sec" id="d-personas" open>
-    <summary><h2>Personas</h2></summary>
-    <p class="hint"><a id="studio-link" href="studio.html">Open the Persona Studio</a> to create or edit personas: voice, face, colors, or your own picture.</p>
+  <details class="d-sec" id="d-admin" open>
+    <summary><h2>Admin</h2></summary>
+    <div class="admin-links">
+      <a class="admin-btn" id="studio-link" href="studio.html">Persona Studio</a>
+      <a class="admin-btn" id="people-link" href="people.html">People</a>
+      <a class="admin-btn" id="integrations-link" href="integrations.html">Integrations</a>
+    </div>
+    <p class="hint" id="s-cam-note"></p>
+  </details>
+
+  <details class="d-sec" id="d-identity" open>
+    <summary><h2>Identity</h2></summary>
+    <label title="How the other Facets in the house know this one (for messages and reminders)">This Facet's name <input id="s-facet-name" maxlength="40" spellcheck="false"></label>
+    <label title="Where it is: personas pass messages and reminders to the Facet in a room">Room <input id="s-facet-room" maxlength="40" placeholder="e.g. Office" spellcheck="false"></label>
+    <label title="The town or area the house is in: for the weather and places nearby, without asking">Home <input id="s-home" maxlength="60" placeholder="e.g. Springfield" spellcheck="false"></label>
   </details>
 
   <details class="d-sec" id="d-display" open>

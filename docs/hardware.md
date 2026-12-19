@@ -22,7 +22,7 @@ A shallow clone of the examples is in `vendor/waveshare-examples` (gitignored).
 | IMU | QMI8658 6-axis (accelerometer + gyroscope) |
 | RTC | PCF85063 |
 | Power | AXP2101 PMU, Li-ion charging via MX1.25 connector, USB-C |
-| Storage | TF (microSD) slot (unused: the 16 MB flash holds what Facet needs) |
+| Storage | TF (microSD) slot: optional, holds ready-made lines (FAT32; exFAT isn't supported by ESP-IDF) |
 | Buttons | BOOT (GPIO0), user key (GPIO18), PWR (into the PMU, not a GPIO) |
 
 ## Pin map (from the wiki)
@@ -59,9 +59,18 @@ Known I2C address: AXP2101 at `0x34`. Others aren't published; the BSP knows the
   sleeping face drifts on a dimmed panel. Keep big static elements dim.
 - **Internal RAM is the scarce resource**, not PSRAM. Wi-Fi needs its buffers in the 512 KB of
   internal SRAM, so LVGL's heap, cJSON, big buffers and most task stacks live in PSRAM
-  (`lv_mem_psram.c`, `heap_caps_malloc(MALLOC_CAP_SPIRAM)`). The boot log prints the free
-  internal RAM; around 12–13 KB is normal now (measured Dec 17, 2026, with HTTPS on). If
-  Wi-Fi logs "malloc buffer fail", something new took internal RAM.
+  (`lv_mem_psram.c`, `heap_caps_malloc(MALLOC_CAP_SPIRAM)`). Big static buffers are marked
+  `EXT_RAM_BSS_ATTR` (PSRAM), and FreeRTOS, ring-buffer and heap code runs from flash
+  (`sdkconfig.defaults`). The boot log prints the free internal RAM, and `/api/info` reports it
+  under `ram` (free now, lowest so far, largest block, PSRAM free): about 70–90 KB free, lowest
+  ~66 KB (measured Dec 18, 2026; it was 12–13 KB before these moves). If Wi-Fi logs "malloc
+  buffer fail", something new took internal RAM.
+- **A task with a PSRAM stack must not freeze the cache.** Plain file and NVS reads and writes
+  are fine from one, but OTA calls (`esp_ota_*`: the otadata check, writing an update) map
+  flash, and that asserts in `esp_cache_freeze_caches_disable_interrupts`
+  (`s_task_stack_is_sane_when_cache_frozen`). So the web server (updates), `ota_ok` and the
+  buttons task (clearing the PIN) keep internal stacks. Test an Update over Wi-Fi after moving
+  any stack.
 - **HTTPS** (`sdkconfig.defaults`): mbedTLS allocates in PSRAM (`MBEDTLS_EXTERNAL_MEM_ALLOC`),
   so a TLS connection (~40 KB) doesn't touch internal RAM; turning it on cost under 1 KB at
   boot. A handshake needs a big stack, so code that makes requests runs on PSRAM-stack tasks

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { nowLine, posixTZ } from "../web/clock.js";
+import { nowLine, dateLine, timeLine, posixTZ } from "../web/clock.js";
 
 test("POSIX TZ strings for common zones", () => {
   assert.equal(posixTZ("America/New_York", 2026), "<-05>5<-04>4,M3.2.0/2,M11.1.0/2");
@@ -16,4 +16,6 @@ test("POSIX TZ strings for common zones", () => {
 test("the date line", () => {
   const d = new Date("2026-12-18T20:15:00Z");
   assert.equal(nowLine(d, "America/New_York"), "Today is Friday, December 18, 2026, and it's 3:15 PM.");
+  assert.equal(dateLine(d, "America/New_York"), "Today is Friday, December 18, 2026.");
+  assert.equal(timeLine(d, "America/New_York"), "It's 3:15 PM.");
 });

@@ -20,6 +20,7 @@
 #include "pmu.h"
 #include "server.h"
 #include "storage.h"
+#include "ready.h"
 #include "wyoming.h"
 
 static const char *TAG = "main";
@@ -43,7 +44,9 @@ static void follow_stop(void)
 bool ui_asleep(void) { return s_asleep; }
 
 // Sleep is the app's power-off: quiet, dark and off the mic. Waking greets, like Power on.
-static void set_asleep(bool on)
+static void set_asleep_greet(bool on, bool greet);
+static void set_asleep(bool on) { set_asleep_greet(on, true); }
+static void set_asleep_greet(bool on, bool greet)
 {
     if (on == s_asleep) return;
     if (on) {
@@ -60,12 +63,13 @@ static void set_asleep(bool on)
         face_set_state(ST_IDLE);
         s_asleep = false;
         ESP_LOGI(TAG, "awake");
-        brain_set_persona(brain_persona(), true);   // greet
+        brain_set_persona(brain_persona(), greet);
     }
 }
 
 void ui_sleep(void) { set_asleep(true); }
 void ui_wake(void) { set_asleep(false); }
+void ui_wake_quiet(void) { set_asleep_greet(false, false); }
 
 void ui_ptt(bool down)
 {
@@ -261,10 +265,13 @@ void app_main(void)
         ESP_ERROR_CHECK(nvs_flash_init());
     }
     improv_start();   // Wi-Fi setup over USB answers from the first second, as the flasher expects
+    // Internal stack: it reads and writes flash (otadata), and a task with a PSRAM stack can't
+    // touch flash (the cache is frozen meanwhile: assert in esp_cache_freeze_caches_disable_interrupts).
     xTaskCreate(mark_good_later, "ota_ok", 3072, NULL, 2, NULL);
     // Power chip first: the display and radio draw more than its defaults allow on USB alone.
     if (pmu_init() != ESP_OK) ESP_LOGW(TAG, "power chip not configured; carrying on");
     storage_init();   // the pack, voices and faces sent from Studio (the built-in pack if none)
+    ready_init();     // a microSD card, if one is in: ready-made lines from Studio
     ESP_ERROR_CHECK(pack_load());
     ESP_ERROR_CHECK(face_init());   // shows the boot progress box
     face_set_persona(pack_default());
@@ -296,7 +303,7 @@ void app_main(void)
     wyoming_start();  // Home Assistant: an Assist device it can send announcements to
     ESP_ERROR_CHECK(brain_init());
     face_boot(95, 98);
-    xTaskCreate(button_task, "key3", 3072, NULL, 4, NULL);
+    xTaskCreate(button_task, "key3", 3072, NULL, 4, NULL);   // internal stack: clearing the PIN writes flash
     xTaskCreatePinnedToCoreWithCaps(follow_task, "follow", 3072, NULL, 4, NULL, 1, MALLOC_CAP_SPIRAM);
     face_set_state(ST_IDLE);
     face_boot(100, 100);

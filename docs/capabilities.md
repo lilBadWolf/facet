@@ -63,9 +63,12 @@ the house. Battery percentage and charging state are readable, so a persona can 
 
 ## What it's not for
 - **Running an LLM or neural TTS on-device.** Not realistically. That's omlx's job.
-- **A camera.** There's no camera connector. Since **qwen4 and gemma4 on omlx are vision
-  models**, a separate camera (an ESP32-S3-CAM or a Pi camera) could let personas *see*.
-  That would be a great later feature.
+- **A camera.** There's no camera connector. **qwen4 on omlx is a vision model**, and the
+  web face already lets personas look through the webcam
+  ([architecture](architecture.md#camera-web-and-desktop)). For the board, the plan is an
+  ESP32-S3 camera board (OV3660/OV2640, 8 MB PSRAM) as a **camera node**: it serves a JPEG
+  snapshot over Wi-Fi for `look` (pictures are far too big for ESP-NOW's ~250 bytes), and finds
+  faces itself, sending only their position over ESP-NOW so the board's eyes can follow you.
 - **Driving motors directly.** Its GPIOs are mostly used by the board, and motor noise near
   the audio codec is a bad idea. Offload motors to C3 nodes.
 - **A loud speaker.** Expect a small speaker. For a real Facet body, add an I2S

@@ -109,7 +109,7 @@ function lashes(c, cx, cy, w, side, open) {
   }
 }
 
-// Big round cartoon eye (Yes Man, Muggy). Lids are filled with `lid` color.
+// Big round cartoon eye (the toon rigs). Lids are filled with `lid` color.
 function bigEye(c, face, cx, cy, rx, ry, pupil, side, lid) {
   const P = face.p;
   const open = clamp(side < 0 ? P.eyeOpenL.x : P.eyeOpenR.x, 0, 1.15);

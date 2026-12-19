@@ -4,9 +4,13 @@
 
 import { SentenceChunker, splitPersonaSwitch, isSleepCommand } from "./text.js";
 import { McpClient, toOpenAiTools } from "./mcp.js";
-import { nowLine } from "./clock.js";
+import { nowLine, dateLine, timeLine } from "./clock.js";
 import { speechBody, modelFor } from "./voices.js";
 import { ModelServers } from "./servers.js";
+import { LOOK_TOOL, lookTool, seenText, VISION_RULES } from "./camera.js";
+import { SpeechCache, readyLines } from "./speechcache.js";
+import { EXTRACT_PROMPT, AUTO_SAVE_NOTE, worthChecking, extractMessages, parseFacts, recalledFacts,
+  cutPoint, summaryMessages, summaryNote } from "./memory.js";
 
 export class Brain extends EventTarget {
   constructor(pack, settings) {
@@ -17,10 +21,16 @@ export class Brain extends EventTarget {
     this.personas = pack.personas;
     this.persona = this.personas.find((p) => p.id === pack.settings.default_persona) || this.personas[0];
     this.histories = {};
+    this.summaries = {};               // per persona: the conversation before its history (memory.js)
     this.abortCtl = null;
-    this.ttsQueue = Promise.resolve();
+    this.ttsQueue = Promise.resolve();  // speech requests go one at a time (fetchSpeech)
     this.lastTts = 0;
     this.noExtraBody = new Set();      // chat servers that refused llm.extra_body
+    this.eyes = null;                  // (camera name?) => Promise<JPEG data URL>, when the camera may look
+    this.eyeNames = [];                // the cameras by name, when there's a choice (Settings)
+    this.identify = null;              // (picture data URL) => "Faces: Sam." from the tool server, set by app.js
+    this.others = [];                  // the other Facets on now ("Ada, in the Kitchen"), from the tool server
+    this.speechCache = new SpeechCache();
   }
 
   emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
@@ -31,6 +41,9 @@ export class Brain extends EventTarget {
   ttsModel() { return modelFor(this.ttsModels, this.settings.ttsModel); }
   sttModel() { return this.settings.sttModel || this.pack.settings.stt.model; }
   chatModel() { return this.persona.model || this.settings.llmModel || this.pack.settings.llm.model; }
+  // Whether this turn can offer the look tool: the camera may look, and the chat model takes
+  // pictures (or its server doesn't say).
+  canSee() { return !!this.eyes && this.servers.vision(this.chatModel()) !== false; }
   // Where a request for this model goes, and its key.
   url(model, path, role) { return this.servers.url(model, path, role); }
   headers(model, role, extra = {}) { return this.servers.headers(this.servers.serverFor(model, role), extra); }
@@ -45,6 +58,7 @@ export class Brain extends EventTarget {
 
   abort() {
     if (this.abortCtl) { this.abortCtl.abort(); this.abortCtl = null; }
+    this.warmCtl?.abort();             // a turn has the speech model to itself
   }
 
   // ---- tools (MCP) ----------------------------------------------------------
@@ -54,7 +68,7 @@ export class Brain extends EventTarget {
     const cfg = this.pack.settings.tools || {};
     const url = this.settings.mcpUrl ?? cfg.url;
     const key = this.settings.mcpKey || "";
-    if (!url) return Promise.resolve([]);
+    if (!url) { this.toolNames = null; return Promise.resolve([]); }
     if (this.toolsFor?.url === url && this.toolsFor.key === key) return this.toolsFor.list;
     this.mcp?.close();
     this.mcp = new McpClient(url, { key });
@@ -70,24 +84,60 @@ export class Brain extends EventTarget {
         console.warn("MCP tools unavailable:", e);
         this.emit("tools", { ok: false, error: e.message, url });
         this.toolsFor = null;          // try again next turn
+        this.toolNames = null;
         return [];
       });
     this.toolsFor = { url, key, list };
     return list;
   }
 
-  async runTool(call, signal) {
+  // Runs this round's tool calls. Resolves to { outputs: [text per call], images: [data URL] }:
+  // a look's picture can't go in a tool result (text only), so it follows as a user message.
+  async runTools(calls, signal) {
+    const images = [];
+    const outputs = await Promise.all(calls.map(async (c) => {
+      if (c.function?.name !== LOOK_TOOL.function.name || !this.eyes) return this.runTool(c, signal, images);
+      let args = {};
+      try { args = JSON.parse(c.function.arguments || "{}") || {}; } catch { /* no choice made */ }
+      const many = this.eyeNames.length > 1;
+      const name = many ? (this.eyeNames.includes(args.camera) ? args.camera : this.eyeNames[0]) : undefined;
+      this.emit("tool", { name: c.function.name, args: name ? { camera: name } : {} });
+      this.emit("state", "looking");
+      try {
+        const url = await this.eyes(name);
+        // Who's in it, from the tool server's face catalog (the model can't tell people apart).
+        const who = this.identify ? await this.identify(url).catch(() => "") : "";
+        images.push({ url, text: who ? `${seenText(name, many).replace(/\)$/, "")} ${who})` : seenText(name, many) });
+        return who ? `Done: the picture follows. ${who}` : "Done: the picture follows.";
+      } catch (e) {
+        return `The camera isn't working (${e.message}). Say you can't see right now.`;
+      } finally {
+        if (!signal.aborted) this.emit("state", "thinking");
+      }
+    }));
+    return { outputs, images };
+  }
+
+  // A tool on the tool server. Pictures it answers with (camera_look) go into images, to follow
+  // as a user message, when the chat model can see them.
+  async runTool(call, signal, images = null) {
     const cfg = this.pack.settings.tools || {};
     const name = call.function?.name;
     let args = {};
     try { args = JSON.parse(call.function?.arguments || "{}"); } catch { /* model sent junk */ }
     this.emit("tool", { name, args });
+    if (!this.mcp) return `Tool error: no tool server for ${name}`;
     try {
-      const out = await this.mcp.callTool(name, args, signal);
-      console.debug(`MCP ${name}`, args, "->", out);
-      if (/^memory_(remember|forget)$/.test(name)) this.memo = null;   // re-read before the next turn
+      const { text: out, images: pics } = this.mcp.callToolParts
+        ? await this.mcp.callToolParts(name, args, signal) : { text: await this.mcp.callTool(name, args, signal), images: [] };
+      console.debug(`MCP ${name}`, args, "->", out, pics.length ? `+${pics.length} picture(s)` : "");
       const max = cfg.max_result_chars || 20000;
-      return out.length > max ? out.slice(0, max) + "\n[truncated]" : out;
+      let text = out.length > max ? out.slice(0, max) + "\n[truncated]" : out;
+      if (pics.length && images && this.servers.vision(this.chatModel()) !== false) {
+        for (const url of pics) images.push({ url, text: `(The picture from ${name}.)` });
+        text += "\nThe picture follows.";
+      } else if (pics.length) text += "\n(A picture came back, but this chat model can't see pictures.)";
+      return text;
     } catch (e) {
       if (e.name === "AbortError") throw e;
       return `Tool error: ${e.message}`;
@@ -168,9 +218,43 @@ export class Brain extends EventTarget {
     return send(body);
   }
 
-  async synth(text, signal) {
-    const req = speechBody(this.persona, text, this.ttsModels,
-      { model: this.settings.ttsModel, voice: this.pack.settings.tts?.voice });
+  // The /audio/speech request for a line in a persona's voice. Throws when there's no speech model.
+  speechReq(persona, text) {
+    return speechBody(persona, text, this.ttsModels, { model: this.settings.ttsModel, voice: this.pack.settings.tts?.voice });
+  }
+
+  // cache: a line known ahead (greeting, idle line): played from the speech cache when it's
+  // there, and kept there once made.
+  async synth(text, signal, { cache = false } = {}) {
+    const req = this.speechReq(this.persona, text);
+    if (cache) {
+      const hit = await this.speechCache.get(req);
+      if (hit) return hit;
+    }
+    const pcm = await this.fetchSpeech(req, signal);
+    if (cache) this.speechCache.put(req, pcm);
+    return pcm;
+  }
+
+  // A line from the speech cache only, never made now: null when it isn't there.
+  async cachedSpeech(text) {
+    try { return await this.speechCache.get(this.speechReq(this.persona, text)); } catch { return null; }
+  }
+
+  // One speech request at a time, in the order asked. omlx shares the GPU between requests it
+  // gets together, so sending sentence 2 while sentence 1 is being made delays sentence 1: on
+  // the M5 Air the first sentence of a reply was ready after ~3.7 s that way, ~2.2 s in turn
+  // (sentence 2 still finished at the same time, and it's made while sentence 1 plays).
+  fetchSpeech(req, signal) {
+    const run = this.ttsQueue.then(() => {
+      if (signal?.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
+      return this.postSpeech(req, signal);
+    });
+    this.ttsQueue = run.catch(() => {});
+    return run;
+  }
+
+  async postSpeech(req, signal) {
     const body = JSON.stringify(req);
     const post = () => fetch(this.url(req.model, "/audio/speech", "tts"), {
       method: "POST", signal, headers: this.headers(req.model, "tts", { "Content-Type": "application/json" }), body,
@@ -211,7 +295,12 @@ export class Brain extends EventTarget {
     const ctl = (this.abortCtl = new AbortController());
     this.emit("state", "thinking");
     try {
+      // Who's speaking, by voice (the app's identifyVoice), alongside the speech-to-text: waited
+      // for at most VOICE_WAIT once the words are in, so it never holds up the reply for long.
+      const who = this.identifyVoice ? this.identifyVoice(wavBlob).catch(() => null) : Promise.resolve(null);
       const text = await this.transcribe(wavBlob, ctl.signal);
+      this.speaker = text ? await Promise.race([who, new Promise((r) => setTimeout(() => r(null), VOICE_WAIT))]) : null;
+      if (this.speaker) this.emit("speaker", this.speaker);
       this.emit("stt", text);
       if (!text) { this.emit("face", "thinking"); this.emit("state", "idle"); return; }
       await this.run(text, ctl);
@@ -220,6 +309,7 @@ export class Brain extends EventTarget {
 
   async textTurn(text) {
     this.abort();
+    this.speaker = null;                          // typed: nobody's voice to go by
     const ctl = (this.abortCtl = new AbortController());
     try { await this.run(text, ctl); } catch (e) { this.fail(e); }
   }
@@ -232,9 +322,9 @@ export class Brain extends EventTarget {
     this.emit("state", "idle");
   }
 
-  // Handles an utterance in the order it was said: "What time is it? Switch to Victor."
-  // gets an answer from the current persona, then the switch; "Switch to Victor, what
-  // time is it?" switches first and Victor answers (instead of greeting).
+  // Handles an utterance in the order it was said: "What time is it? Switch to Ada."
+  // gets an answer from the current persona, then the switch; "Switch to Ada, what
+  // time is it?" switches first and Ada answers (instead of greeting).
   async run(text, ctl) {
     text = text.trim();
     if (!text) return;
@@ -256,32 +346,55 @@ export class Brain extends EventTarget {
     while (this.isPlaying?.() && !ctl.signal.aborted) await new Promise((r) => setTimeout(r, 80));
   }
 
-  async answer(text, ctl) {
+  async answer(text, ctl, { relayed = false } = {}) {
     this.emit("state", "thinking");
     const p = this.persona;
     const cfg = this.pack.settings.tools || {};
-    const tools = p.tools === false ? [] : await this.tools();
+    // A relayed message gets no tools: asked to pass it on, a persona with tools passes it on again.
+    let tools = p.tools === false || relayed ? [] : await this.tools();
+    // The facts from memory and the date and time come with every turn (below): offered
+    // memory_recall or get_current_datetime as well, the model spends a tool round looking up
+    // what it was just told, and often still doesn't use it.
+    tools = tools.filter((t) => !TOLD_ALREADY.has(t.function.name));
+    const see = p.tools !== false && !relayed && this.canSee();
+    if (see) tools = [...tools, lookTool(this.eyeNames)];
     const history = (this.histories[p.id] ||= []);
     history.push({ role: "user", content: text });
-    // The date and time first, so "tomorrow" and "Friday" never need a lookup (or a guess).
-    let system = `${p.system_prompt.trim()}\n\n${nowLine()}\n\n${this.pack.settings.style_rules}`;
+    // The system prompt stays the same turn after turn (the date changes once a day), so the
+    // model server reuses its cache of it and of the whole conversation after it. What changes
+    // every turn, the time and the facts from memory, comes as a note with the new message.
+    // The date is here, so "tomorrow" and "Friday" never need a lookup (or a guess).
+    let system = `${p.system_prompt.trim()}\n\n${dateLine()}\n\n${this.pack.settings.style_rules}`;
     if (tools.length && cfg.rules) system += `\n\n${cfg.rules.trim()}`;
-    const memory = tools.length ? await this.memory(p) : "";
-    if (memory) system += `\n\n${memory}`;
+    if (see) system += `\n\n${(this.pack.settings.vision?.rules || VISION_RULES).trim()}`;
+    if (this.autoSave()) system += `\n\n${AUTO_SAVE_NOTE}`;
+    if (this.summaries[p.id]) system += `\n\n${summaryNote(this.summaries[p.id])}`;
+    const memory = p.tools === false ? "" : await this.memory(p, text);
+    const note = [timeLine(), hereLine(typeof this.here === "function" ? this.here() : this.here), othersLine(this.others), speakerLine(this.speaker), ...(this.extraNotes?.() || []), memory].filter(Boolean).join("\n\n");
     const chunker = new SentenceChunker(this.pack.settings.expressions);
     const speech = [];        // ordered TTS promises: sentence N+1 synthesizes while N plays
     const turn = {
-      system, tools, history, ctl, reply: "",
+      system, note, tools, history, ctl, reply: "",
       rounds: cfg.max_rounds ?? 3,
       // Text streams straight to the chunker, and into `reply` as it arrives, so an
       // interrupted reply is still remembered.
       say: (delta) => {
         turn.reply += delta;
+        turn.round += delta;
         for (const seg of chunker.feed(delta)) speech.push(this.segment(seg, ctl));
       },
-      // Before a tool lookup: speak any "one moment" line now, show the thinking face.
+      round: "",
+      // Before a tool lookup: speak any "one moment" line now, show the thinking face. When the
+      // model said nothing first, a ready-made lookup line fills the wait, but only one that's
+      // in the speech cache: it must never hold up the answer behind it. Not part of the reply.
       lookup: () => {
         for (const seg of chunker.flush()) speech.push(this.segment(seg, ctl));
+        if (!turn.round.trim() && !turn.filled) {
+          turn.filled = true;
+          const line = this.lookupLine();
+          if (line) speech.push({ text: line, expr: null, pcm: this.cachedSpeech(line) });
+        }
+        turn.round = "";
         this.emit("state", "thinking");
       },
     };
@@ -298,10 +411,11 @@ export class Brain extends EventTarget {
       for (const seg of chunker.flush()) speech.push(this.segment(seg, ctl));
       speech.push(null);
       await player;
+      if (!ctl.signal.aborted) this.noteFacts(text, turn.reply, ctl);   // in the background, once it's said
     } finally {
       if (turn.reply.trim()) history.push({ role: "assistant", content: turn.reply.trim() });
-      const keep = this.pack.settings.llm.history_turns * 2;
-      history.splice(0, Math.max(0, history.length - keep));
+      const cut = cutPoint(history, this.pack.settings.llm.history_turns * 2);
+      if (cut) this.summarize(p, history.splice(0, cut));
     }
   }
 
@@ -312,7 +426,9 @@ export class Brain extends EventTarget {
   // Chat completions: the history plus this turn's tool calls go with every request.
   async chatTurn(turn) {
     // Tool calls and results live only in this turn's messages; history keeps the spoken reply.
-    const messages = [{ role: "system", content: turn.system }, ...turn.history];
+    const last = turn.history[turn.history.length - 1];
+    const messages = [{ role: "system", content: turn.system }, ...turn.history.slice(0, -1),
+      { role: "user", content: withNote(turn.note, last.content) }];
     for (let round = 0; ; round++) {
       // On the last round, offer no tools so the model has to answer.
       const stream = this.chat(messages, turn.ctl.signal, round < turn.rounds ? turn.tools : []);
@@ -322,8 +438,10 @@ export class Brain extends EventTarget {
       if (!calls.length) return;
       turn.lookup();
       messages.push({ role: "assistant", content: said || null, tool_calls: calls });
-      const results = await Promise.all(calls.map((c) => this.runTool(c, turn.ctl.signal)));
-      calls.forEach((c, i) => messages.push({ role: "tool", tool_call_id: c.id, content: results[i] }));
+      const { outputs, images } = await this.runTools(calls, turn.ctl.signal);
+      calls.forEach((c, i) => messages.push({ role: "tool", tool_call_id: c.id, content: outputs[i] }));
+      if (images.length) messages.push({ role: "user", content: images.flatMap(({ url, text }) =>
+        [{ type: "text", text }, { type: "image_url", image_url: { url } }]) });
     }
   }
 
@@ -335,11 +453,12 @@ export class Brain extends EventTarget {
     const p = this.persona;
     const thread = ((this.threads ||= {})[p.id] ||= { id: null, unsynced: [], turns: 0 });
     const user = turn.history[turn.history.length - 1];
+    const now = { role: "user", content: withNote(turn.note, user.content) };   // only this turn has the note
     const tools = turn.tools.map((t) => ({ type: "function", ...t.function }));   // flat format
     if (thread.turns >= this.pack.settings.llm.history_turns) thread.id = null;   // reseed
-    const seed = () => turn.history.map(({ role, content }) => ({ role, content }));
+    const seed = () => [...turn.history.slice(0, -1).map(({ role, content }) => ({ role, content })), now];
     let prev = thread.id;
-    let input = prev ? [...thread.unsynced, user] : seed();
+    let input = prev ? [...thread.unsynced, now] : seed();
     let reseeded = !prev;
     try {
       for (let round = 0; ; round++) {
@@ -355,9 +474,11 @@ export class Brain extends EventTarget {
         prev = result.id;
         if (!result.calls.length) break;
         turn.lookup();
-        const outputs = await Promise.all(result.calls.map((c) =>
-          this.runTool({ id: c.call_id, function: { name: c.name, arguments: c.arguments } }, turn.ctl.signal)));
+        const { outputs, images } = await this.runTools(result.calls.map((c) =>
+          ({ id: c.call_id, function: { name: c.name, arguments: c.arguments } })), turn.ctl.signal);
         input = result.calls.map((c, i) => ({ type: "function_call_output", call_id: c.call_id, output: outputs[i] }));
+        if (images.length) input.push({ role: "user", content: images.flatMap(({ url, text }) =>
+          [{ type: "input_text", text }, { type: "input_image", image_url: url }]) });
       }
       thread.id = prev;
       thread.unsynced = [];
@@ -413,23 +534,128 @@ export class Brain extends EventTarget {
   }
 
   // Long-term memory (the tool server's memory_* tools), added to the system prompt so every
-  // persona knows what the user told any of them, without a lookup. Re-read at most once a
-  // minute, and right after a memory changes. Empty when the server has no memory tools.
-  async memory(p) {
+  // persona knows what the user told any of them, without a lookup: the facts closest in meaning
+  // to what was just said (the server ranks them; one without an embedding model matches words,
+  // and when nothing matches, the latest facts come instead). A slow or missing server never
+  // holds up the reply: after 2.5 s it answers with what it had last time.
+  // Who's here, by name: whoever is speaking (known by voice) first, then the camera's people.
+  whoIsHere() {
+    const names = [...(this.speaker ? [this.speaker] : []), ...(this.present?.() || [])];
+    return names.filter((n, i) => names.findIndex((m) => m.toLowerCase() === n.toLowerCase()) === i);
+  }
+
+  async memory(p, query) {
     if (!this.toolNames?.has("memory_recall")) return "";
-    if (this.memo && this.memo.persona === p.id && Date.now() - this.memo.at < 60000) return this.memo.text;
-    let text = "";
+    // The people in the room (this.present, from the app's camera): their facts come first.
+    const about = this.whoIsHere().join(", ");
+    const recall = (args) => this.mcp.callTool("memory_recall", { persona: p.id, limit: 10, ...(about ? { about } : {}), ...args },
+      AbortSignal.timeout(2500));
+    let out;
     try {
-      const out = await this.mcp.callTool("memory_recall", { persona: p.id, limit: 25 });
-      if (out && !/^Nothing/.test(out)) {
-        text = "What you remember about the user from earlier conversations (use memory_forget with the " +
-          `number to remove one):\n${out}`;
-      }
+      out = await recall({ query });
+      if (/^Nothing in memory matches/.test(out)) out = await recall({});
     } catch (e) {
       console.warn("Couldn't read long-term memory:", e.message);
+      return this.memo?.persona === p.id ? this.memo.text : "";
     }
-    this.memo = { persona: p.id, at: Date.now(), text };
+    const facts = /^Nothing/.test(out || "") ? [] : recalledFacts(out);
+    const text = facts.length ? "What you remember from earlier conversations, about the people here first, then the facts closest to " +
+      `what they just said (use memory_forget with the number to remove one):\n${out.trim()}` : "";
+    this.memo = { persona: p.id, text, facts };
     return text;
+  }
+
+  // The older half of a long conversation, folded into its summary (in the background; the
+  // summary goes into the system prompt from the next turn). Until it's done, or if it fails,
+  // those messages are simply gone, as they were before summaries.
+  async summarize(p, dropped) {
+    if (this.threads?.[p.id]) this.threads[p.id].id = null;   // reseed with the shorter history
+    try {
+      const model = this.chatModel();
+      const body = { model, stream: false, temperature: 0, max_tokens: 250,
+        messages: summaryMessages(this.summaries[p.id], dropped, this.pack.settings.llm.summary_prompt || undefined) };
+      const r = await this.postChat(model, "/chat/completions", body, AbortSignal.timeout(30000));
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const text = String((await r.json()).choices?.[0]?.message?.content || "").replace(/<think>[\s\S]*?<\/think>/g, "").trim();
+      if (text) this.summaries[p.id] = text.slice(0, 1200);
+    } catch (e) { console.warn("Couldn't summarize the conversation:", e.message); }
+  }
+
+  // Memory saves itself (memory.auto_save in the pack, on unless false) when the tool server has it.
+  autoSave() {
+    return this.pack.settings.memory?.auto_save !== false && !!this.toolNames?.has("memory_remember");
+  }
+
+  // After a reply has been said: ask the chat model for any lasting facts in that exchange and
+  // save them. Skipped for turns that aren't about the user; a new turn (ctl) cancels it.
+  async noteFacts(userText, reply, ctl) {
+    if (!this.autoSave() || !reply.trim() || !worthChecking(userText)) return;
+    const speaker = this.speaker;             // this turn's, before the next one changes it
+    await this.drained(ctl);                 // never competing with the reply's own speech
+    if (ctl.signal.aborted) return;
+    try {
+      const model = this.chatModel(), cfg = this.pack.settings.memory || {};
+      const body = {
+        model, stream: false, temperature: 0, max_tokens: 200,
+        messages: extractMessages(userText, reply, this.memo?.facts || [], nowLine(), cfg.extract_prompt || EXTRACT_PROMPT),
+      };
+      const r = await this.postChat(model, "/chat/completions", body, ctl.signal);
+      if (!r.ok) throw new Error(`HTTP ${r.status}: ${(await r.text()).slice(0, 120)}`);
+      const saved = [];
+      for (const fact of parseFacts((await r.json()).choices?.[0]?.message?.content)) {
+        // About whoever said it (known by voice), else the one person known to be here, when there
+        // is just one (else the server finds a name in it).
+        const here = this.present?.() || [], by = speaker || (here.length === 1 ? here[0] : "");
+        const out = await this.mcp.callTool("memory_remember", by ? { fact, about: by } : { fact }, ctl.signal);
+        if (/^Remembered/.test(out)) saved.push(fact);
+      }
+      if (saved.length) {
+        console.info("Remembered:", saved);
+        this.emit("remembered", saved);
+      }
+    } catch (e) {
+      if (e.name !== "AbortError") console.warn("Couldn't save to memory:", e.message);
+    }
+  }
+
+  // One of the lookup lines (the persona's own, else the pack's), never the same twice running.
+  lookupLine() {
+    const lines = readyLines({ lookup_lines: this.persona.lookup_lines }, this.pack.settings.lookup_lines);
+    if (!lines.length) return null;
+    const pick = lines.length > 1 ? lines.filter((l) => l !== this.lastLookup) : lines;
+    return (this.lastLookup = pick[Math.floor(Math.random() * pick.length)]);
+  }
+
+  // Makes every persona's ready-made lines (readyLines) that aren't in the speech cache yet, the
+  // current persona first, one at a time, and only while isIdle() says the face has nothing to
+  // do. Any turn (abort()) stops it; call it again when things are quiet. After a full pass,
+  // recordings of lines no persona has any more are cleared.
+  async warmSpeech(isIdle) {
+    if (this.warming || !this.speechCache.ok || !this.ttsModel()) return;
+    this.warming = true;
+    const ctl = (this.warmCtl = new AbortController());
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    try {
+      const keep = new Set();
+      let made = 0;
+      for (const p of [this.persona, ...this.personas.filter((x) => x !== this.persona)]) {
+        for (const text of readyLines(p, this.pack.settings.lookup_lines)) {
+          const req = this.speechReq(p, text);
+          keep.add(await this.speechCache.key(req));
+          if (await this.speechCache.get(req)) continue;
+          while (!isIdle()) { if (ctl.signal.aborted) return; await wait(1000); }
+          if (ctl.signal.aborted) return;
+          await this.speechCache.put(req, await this.fetchSpeech(req, ctl.signal));
+          made++;
+        }
+      }
+      const cleared = await this.speechCache.keepOnly(keep);
+      if (made || cleared) console.info(`Ready-made speech: ${made} made, ${cleared} cleared, ${keep.size} kept.`);
+    } catch (e) {
+      if (e.name !== "AbortError") console.warn("Ready-made speech:", e.message);
+    } finally {
+      this.warming = false;
+    }
   }
 
   // Reminders that came due (app.js asks the tool server). Spoken in the current persona's
@@ -451,12 +677,27 @@ export class Brain extends EventTarget {
     }
   }
 
+  // Something the persona should say of its own accord (someone came in): a turn with no tools.
+  async notice(text) {
+    this.abort();
+    const ctl = (this.abortCtl = new AbortController());
+    try { await this.answer(text, ctl, { relayed: true }); } catch (e) { this.fail(e); }
+  }
+
+  // A message another Facet's persona asked this one to pass on (the tool server's facet_tell,
+  // collected by app.js): said by this persona, in its own words, as a turn of its own.
+  async relay(from, message) {
+    this.abort();
+    const ctl = (this.abortCtl = new AbortController());
+    try { await this.answer(relayText(from, message), ctl, { relayed: true }); } catch (e) { this.fail(e); }
+  }
+
   // An idle line (idle.js): said in the persona's voice, but not part of the conversation.
   async idle(line) {
     this.abort();
     const ctl = (this.abortCtl = new AbortController());
     try {
-      await this.play([this.segment({ text: line, expr: this.persona.face?.rest || "neutral" }, ctl), null], ctl);
+      await this.play([this.segment({ text: line, expr: this.persona.face?.rest || "neutral" }, ctl, { cache: true }), null], ctl);
     } catch (e) { if (e.name !== "AbortError") console.warn("idle line:", e.message); this.emit("state", "idle"); }
   }
 
@@ -467,12 +708,12 @@ export class Brain extends EventTarget {
     const p = this.setPersona(id);
     if (!p?.greeting) { this.emit("state", "idle"); return; }
     try {
-      await this.play([this.segment({ text: p.greeting, expr: "happy" }, ctl), null], ctl);
+      await this.play([this.segment({ text: p.greeting, expr: "happy" }, ctl, { cache: true }), null], ctl);
     } catch (e) { this.fail(e); }
   }
 
-  segment(seg, ctl) {
-    const pcm = seg.text ? this.synth(seg.text, ctl.signal) : Promise.resolve(null);
+  segment(seg, ctl, opts) {
+    const pcm = seg.text ? this.synth(seg.text, ctl.signal, opts) : Promise.resolve(null);
     pcm.catch(() => {});      // surfaced when awaited in play()
     return { ...seg, pcm };
   }
@@ -497,6 +738,42 @@ export class Brain extends EventTarget {
     }
     this.emit("done", started);
   }
+}
+
+// Tools the brain makes unneeded by telling the model already (see answer()).
+// And the ones for Settings, not personas: adding a camera points the tool server at any
+// address, so only the person at Settings does that.
+// Like firmware/main/brain.c brain_relay.
+export function relayText(from, message) {
+  return `[Not said aloud: ${from || "Someone"}, on another Facet in the house, asks you to pass this on to whoever is `
+    + `with you: "${message}" It is for the person here with you. Say it to them now, briefly, in your own words and as yourself.]`;
+}
+
+// For each turn's note: where this face is, so "turn on the lights" or "what's the weather"
+// needs no question back. here: { room, device, home } from Settings. Like brain.c's.
+// Who's speaking this turn, known by their voice (the tool server's voice catalog).
+export function speakerLine(name) {
+  return name ? `${name} is the one speaking to you now (you know their voice).` : "";
+}
+
+export function hereLine(here) {
+  const { room, device, home } = here || {};
+  const at = [room && `in the ${room.replace(/^the /i, "")}`, device && `on ${device}`].filter(Boolean).join(", ");
+  return [at && `You're ${at}.`, home && `Home is ${home}.`].filter(Boolean).join(" ");
+}
+
+// For each turn's note: who else is on, so "where's Ada?" needs no lookup.
+export function othersLine(others) {
+  return others?.length ? `Other Facets on now: ${others.join("; ")}.` : "";
+}
+
+const VOICE_WAIT = 1500;   // ms to wait for the voice check once the words are in
+const TOLD_ALREADY = new Set(["memory_recall", "get_current_datetime", "camera_register", "camera_forget"]);
+
+// The user's message with this turn's note (the time, facts from memory) ahead of it, marked
+// so the model doesn't take it for something the user said.
+export function withNote(note, text) {
+  return note ? `[For you, not said aloud: ${note}]\n\n${text}` : text;
 }
 
 // A quarter second of 16 kHz silence: enough to make omlx load the speech-to-text model.

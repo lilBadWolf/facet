@@ -72,6 +72,13 @@ def build(local: bool = True) -> dict:
         if not isinstance(lines, list) or not all(isinstance(x, str) and x.strip() for x in lines):
             raise SystemExit(f"{path.name}: idle_lines must be a list of sentences")
         p["idle_lines"] = [x.strip() for x in lines]
+        look = p.get("lookup_lines", [])
+        if not isinstance(look, list) or not all(isinstance(x, str) and x.strip() for x in look):
+            raise SystemExit(f"{path.name}: lookup_lines must be a list of short sentences")
+        if look:
+            p["lookup_lines"] = [x.strip() for x in look]
+        else:
+            p.pop("lookup_lines", None)
         personas.append(p)
 
     order = settings.get("order", [])

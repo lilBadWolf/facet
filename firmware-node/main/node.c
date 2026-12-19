@@ -75,7 +75,7 @@ static void on_command(cJSON *cmd)
         outputs_stop();
     } else if (!strcmp(what, "state")) {           // face broadcast: idle/listening/thinking/speaking
         s_speaking = !strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(cmd, "s")) ?: "", "speaking");
-    } else if (!strcmp(what, "persona")) {         // face broadcast: {"do":"persona","id":"house"}
+    } else if (!strcmp(what, "persona")) {         // face broadcast: {"do":"persona","id":"atlas"}
         ESP_LOGI(TAG, "persona: %s", cJSON_GetStringValue(cJSON_GetObjectItem(cmd, "id")) ?: "?");
     } else if (!strcmp(what, "blink")) {
         for (int i = 0; i < 3; i++) { led(true); vTaskDelay(pdMS_TO_TICKS(120)); led(false); vTaskDelay(pdMS_TO_TICKS(120)); }

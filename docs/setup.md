@@ -41,6 +41,22 @@ tools:
   url: http://192.168.1.60:8282/sse
 ```
 
+## Tool server (optional)
+
+Personas answer without one. With an [MCP tool server](tools.md) on the LAN they can look things
+up, and with ours they also get memory, reminders, the house's cameras, rooms, and the people
+they know by face and voice. [What we run locally](stack.md) lists its parts.
+
+- Put its address in **⚙ Settings → Tools → MCP server** (and a key, if it wants one).
+- Give each Facet a name and a room in **⚙ Settings → Identity** (the board's room is set in
+  Studio's *Send to device*), so rooms and arrivals know where each one is.
+- **Integrations** and **People** (⚙ Settings → Admin) need the server's admin key: paste it into
+  Integrations once. There, *This computer's camera* turns on Look, Always On and sharing, and
+  *Home Assistant* takes its address and a long-lived token (made under your Home Assistant
+  profile → Security), then the cameras and motion sensors to use, each with its room.
+- Voices need the voiceprint helper beside the tool server; faces need OpenCV's YuNet and SFace
+  models in its data folder. Without them the rest works, and the People page says what's off.
+
 ## Web face
 
 ```bash

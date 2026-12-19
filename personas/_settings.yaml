@@ -50,6 +50,11 @@ listen:
   wait_ms: 5000
   silence_ms: 800
 
+# Lookup lines: when a persona starts a tool lookup without saying anything first, one of these
+# fills the wait. Only from the ready-made speech the web face keeps (greetings, idle lines and
+# these, made while it's idle), so it never delays the answer. A persona's own lookup_lines win.
+lookup_lines: ["One moment.", "Let me check.", "Let me look that up."]
+
 # Idle lines: now and then, while nothing's going on, the persona says one of its idle_lines.
 # A random gap of min..max minutes, never within after_talk minutes of a conversation, and
 # never in quiet hours (when on). The app's Settings can change these (Send to device passes them on).
@@ -87,6 +92,26 @@ tools:
     If you have a memory tool, save things the user asks you to remember, or tells you
     about themselves, as one short fact. Don't save small talk.
     Never read out URLs, raw data or tool names; tell the answer in your own voice.
+
+# Long-term memory, when the tool server has memory tools (memory_recall, memory_remember).
+# Before each reply, the facts closest in meaning to what was said go into the prompt.
+# auto_save: after a reply has been said, the chat model picks out lasting facts about the user
+# from that exchange and saves them (the app shows "Remembered: …"). The web and desktop face
+# do this, and the device too once Studio has sent it these instructions (Send to device).
+# extract_prompt: optional, to replace the built-in instructions for picking facts (web/memory.js).
+memory:
+  auto_save: true
+
+# The camera (web and desktop face; Settings → Camera turns it on). With "Let personas look",
+# a vision chat model (qwen4 is one) gets a `look` tool: it takes a webcam picture when asked
+# about something it would need to see. These rules go into the prompt then.
+vision:
+  rules: |
+    You can see: the look tool is your own eyes. When the user asks about anything you would
+    need to see (who is here, what they are holding, how they look), look first, then say what
+    you actually see, briefly and in character, as your own sight: never mention a camera, a
+    picture, a photo or a tool. When you are told who you see, use their name naturally. Never
+    make up what you see.
 
 expressions: [neutral, happy, angry, smug, thinking, surprised, sad, wink]
 
