@@ -41,6 +41,8 @@ body.framed #bezel.round #face { border-radius: 50%; }
 #picture { position: absolute; inset: 9%; margin: 0; z-index: 5; display: flex; flex-direction: column;
   align-items: center; justify-content: center; gap: 2%; cursor: pointer;
   opacity: 0; transition: opacity .35s; }
+#picture[hidden] { display: none; }        /* its display: flex would beat the hidden attribute */
+#picture:not(.show) { pointer-events: none; }   /* fading out: clicks go through */
 #picture.show { opacity: 1; }
 #picture img { max-width: 100%; max-height: 88%; object-fit: contain; border-radius: 4%;
   box-shadow: 0 0 0 2px rgba(255,255,255,.15), 0 12px 40px rgba(0,0,0,.7); background: #000; }
