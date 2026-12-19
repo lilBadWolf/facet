@@ -53,3 +53,14 @@ test("someone new is greeted and may be asked who they are", () => {
   assert.equal(p.note(T0 + 6000), "In the room with you: Sam, someone you don't know (for a moment).");
   assert.equal(span(90 * 60000), "2 hours");
 });
+
+test("a stay that never ended (movement all night): the morning's first face is greeted", () => {
+  const p = new Presence();
+  p.faces(["Sam"], 0, T0);                                   // last night
+  assert.equal(p.faces(["Sam"], 0, T0 + 20 * 60000), null, "seen again soon: same visit");
+  const e = p.faces(["Sam"], 0, T0 + 20 * 60000 + 9 * 3600000);   // next morning, same stay
+  assert.equal(e?.type, "arrive");
+  assert.deepEqual(e.people, ["Sam"]);
+  assert.ok(e.back.Sam >= 9 * 3600000);
+  assert.match(arrivalText(e), /Sam \(back after 9 hours\)/);
+});

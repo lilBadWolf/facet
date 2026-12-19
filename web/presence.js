@@ -15,6 +15,10 @@ export const PRESENCE = {
   need: 4,
   leaveMs: 3 * 60000,     // no sign of anyone this long: they left
   lookEveryMs: 90000,     // while someone's here, look this often (who, and still here?)
+  // A face not seen this long is someone coming back, even if the stay never ended: a camera
+  // in the dark (or a screen in its view) can show "movement" all night, so the morning's
+  // first look would otherwise count as last night's stay and nobody would be greeted.
+  awayMs: 30 * 60000,
 };
 
 export class Presence {
@@ -56,13 +60,16 @@ export class Presence {
     if (!names.length && !strangers) return null;
     this.lastSign = now;
     if (!this.here) this.arrive(now);
-    const fresh = names.filter((n) => !this.people.has(n));
+    const fresh = names.filter((n) => !this.people.has(n) || now - this.people.get(n) > this.o.awayMs);
+    const back = {};
+    for (const n of fresh) {
+      const last = this.people.get(n) ?? this.left.get(n);
+      if (last !== undefined) back[n] = now - last;
+    }
     for (const n of names) this.people.set(n, now);
     const newStrangers = Math.max(0, strangers - this.strangers);
     this.strangers = strangers;
     if (!fresh.length && !newStrangers) return null;
-    const back = {};
-    for (const n of fresh) if (this.left.has(n)) back[n] = now - this.left.get(n);
     return { type: "arrive", people: fresh, strangers: newStrangers, back };
   }
 
