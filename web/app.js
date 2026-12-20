@@ -317,7 +317,8 @@ async function checkServers() {
 // On a fallback server: look again now and then, to go back to the primary once it answers.
 let fellBackFrom = null;
 setInterval(() => {
-  if (powered && servers.onFallback && !checking) checkServers().then(noteServer);
+  // back on the primary: it reads the prompt and tools ahead of the next question
+  if (powered && servers.onFallback && !checking) checkServers().then(() => { noteServer(); brain.warmChat(); });
 }, 60000);
 // Says so when the server in use changes (a fallback, or back to the primary).
 function noteServer() {
@@ -326,6 +327,7 @@ function noteServer() {
   fellBackFrom = servers.onFallback ? servers.inUse[0].url : null;
 }
 brain.addEventListener("server", (e) => {
+  if (powered) brain.warmChat();
   status(`${hostOf(e.detail.from)} isn't answering: using ${hostOf(e.detail.to)}.`);
   fellBackFrom = servers.inUse[0]?.url || null;
   renderServers();
@@ -358,6 +360,8 @@ async function followMoved() {
 
 // ---- power on: waking (the hidden #power button is what wakes it, by tap or by code) ------------
 let powered = false, waking = false;
+// Another persona: the chat model reads its prompt and tools ahead of its first question.
+brain.addEventListener("persona", () => { if (powered) setTimeout(() => brain.warmChat(), 1500); });   // after its greeting starts
 $("power").onclick = async () => {
   if (waking) return;
   waking = true;
@@ -388,7 +392,9 @@ async function powerOn() {
   else status("Hold the button or Space to talk.");
   noteServer();
   brain.startKeepalive(120000, hasStt);
-  checkTools().then(() => brain.tools());   // the tool server in use, connected now so the first question doesn't wait
+  // The tool server in use, connected now; then the chat model reads the persona's prompt and
+  // tools ahead of the first question (on a Pi that's most of the wait).
+  checkTools().then(() => brain.tools()).then(() => powered && brain.warmChat());
   if (wakeQuietly) { wakeQuietly = false; sayArrival(); }   // woken by someone coming in: greet them, not a hello to the room
   else brain.greet(brain.persona.id);
   sayReminders();          // any that arrived just before it went to sleep
@@ -594,7 +600,7 @@ function pickers(entry, s) {
     if (entry[job] && !(ids || []).includes(entry[job])) sel.append(new Option(`${entry[job]}${ids ? ": not on this server" : ""}`, entry[job]));
     sel.value = entry[job] || "";
     sel.disabled = !!shared;
-    sel.onchange = () => { entry[job] = sel.value; persist(); renderServers(); };
+    sel.onchange = () => { entry[job] = sel.value; persist(); renderServers(); if (powered) brain.warmChat(); };
     box.append(el("span", "", label), sel);
   }
   return box;
@@ -844,6 +850,7 @@ const LOCAL = {
     showCaptions = localStorage.getItem("facet.captions") !== "0";
     if (!showCaptions) $("caption").classList.remove("show");
   },
+  "facet.toolsMode": () => { if (powered) brain.warmChat(); },   // set on the Devices page: the new tools read ahead
   "facet.switch": () => { face.switchFx = localStorage.getItem("facet.switch") === "fade" ? "fade" : "swipe"; },
   "facet.idle": () => { Object.assign(idleCfg, idleConfig(pack.settings.idle, idleMine())); idleTimer.line(); },
   "facet.followup": () => {

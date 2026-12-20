@@ -111,6 +111,22 @@ don't have most of them: they're what ours adds ([what we run](stack.md#the-tool
   reminders as `[{"text": "…"}]`, each handed out once. Every Facet that's on (desktop app,
   browser, the device) asks every 20 seconds while idle, so whichever asks first says it.
 
+## Fewer tools on a slow model server
+
+Every tool's description goes with every question: our 49 voice tools are about 6,000 tokens.
+A Mac reads that in a second or two; a Raspberry Pi takes minutes, and a small model picks badly
+from so many. Each device has a **Tools** choice on the **Devices** page, under Tool servers:
+**All tools**, **Short list** (`tools.few` in `personas/_settings.yaml`: web search, weather,
+calculator, Wikipedia, news, remember, reminders, lights on and off), or **None**. This computer
+keeps its own; a board gets its choice at once (`tools_mode` in `POST /api/device`, kept in its
+NVS). Until set, a device follows `tools.mode` in the pack. A board with a pack from before the
+short list uses the same list, built in.
+
+The app also has the model server read the persona's prompt and tools as soon as the face wakes,
+the persona changes or the server in use changes (a one-token request), so the first question
+only costs its own words. On the Pi with the short list: 40 s at waking, then about 5 to 9 s a
+question instead of 4 minutes.
+
 ## A key or passphrase
 
 If a tool server needs one, set it with the key button on its card in **⚙ Settings → Tool servers**. It's read the same

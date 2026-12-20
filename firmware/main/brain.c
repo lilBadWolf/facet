@@ -827,7 +827,7 @@ static int completion(const char *json, chunker_t *ch, char **reply, size_t *rep
 
 // ---- one-off questions to the chat model (memory, summaries) --------------------------------
 // Not streamed, temperature 0. The answer's text (malloc'd, any <think> part removed) or NULL.
-static char *chat_once_on(cJSON *messages, int max_tokens, const target_t *t, bool *down)
+static char *chat_once_on(cJSON *messages, int max_tokens, const target_t *t, bool *down, const cJSON *tools)
 {
     const cJSON *llm = cJSON_GetObjectItem(pack_settings(), "llm");
     cJSON *body = cJSON_CreateObject();
@@ -838,6 +838,7 @@ static char *chat_once_on(cJSON *messages, int max_tokens, const target_t *t, bo
     const cJSON *extra = s_no_extra ? NULL : cJSON_GetObjectItem(llm, "extra_body"), *e;
     cJSON_ArrayForEach(e, extra) cJSON_AddItemToObject(body, e->string, cJSON_Duplicate(e, true));
     cJSON_AddItemReferenceToObject(body, "messages", messages);
+    if (cJSON_GetArraySize(tools)) cJSON_AddItemReferenceToObject(body, "tools", (cJSON *)tools);
     char *json = cJSON_PrintUnformatted(body);
     cJSON_Delete(body);
     if (!json) return NULL;
@@ -880,10 +881,10 @@ static char *chat_once(cJSON *messages, int max_tokens)
     target_t t;
     bool down;
     target(SRV_CHAT, &t);
-    char *text = chat_once_on(messages, max_tokens, &t, &down);
+    char *text = chat_once_on(messages, max_tokens, &t, &down, NULL);
     if (!text && down && failover(t.idx)) {
         target(SRV_CHAT, &t);
-        text = chat_once_on(messages, max_tokens, &t, &down);
+        text = chat_once_on(messages, max_tokens, &t, &down, NULL);
     }
     return text;
 }
@@ -1089,10 +1090,119 @@ static void say_lookup(uint32_t gen)
 // Tools the brain makes unneeded by telling the model already, and the ones for Studio and
 // Settings, not personas: adding a camera points the tool server at any address (like
 // web/brain.js TOLD_ALREADY).
+// The short list (tools_mode 1): the pack's tools.few, or, from a pack sent before it had one,
+// the same list as personas/_settings.yaml ships.
+static const cJSON *few_list(void)
+{
+    static cJSON *dflt;
+    const cJSON *few = cJSON_GetObjectItem(cJSON_GetObjectItem(pack_settings(), "tools"), "few");
+    if (cJSON_IsArray(few)) return few;
+    if (!dflt) dflt = cJSON_Parse("[\"web_search\",\"get_weather\",\"calculate\",\"wikipedia_lookup\",\"news_headlines\","
+                                  "\"memory_remember\",\"reminder_set\",\"intent__HassTurnOn\",\"intent__HassTurnOff\"]");
+    return dflt;
+}
+
+static bool told_already(const char *name);
+
+// Which tools the chat model gets: 2 all, 1 the short list (few_list), 0 none. A slow model
+// server (a Pi) reads a short list far faster, and a small model picks from it better.
+// This board's own choice (Devices page), else the pack's tools.mode.
+int tools_mode(void)
+{
+    int own = dev_tools_mode();
+    if (own >= 0) return own;
+    const char *m = cJSON_GetStringValue(setting("tools", "mode")) ?: "";
+    return !strcmp(m, "none") ? 0 : !strcmp(m, "few") ? 1 : 2;
+}
+
+static bool in_list(const cJSON *list, const char *name)
+{
+    const cJSON *e;
+    cJSON_ArrayForEach(e, list) if (cJSON_IsString(e) && !strcmp(e->valuestring, name)) return true;
+    return false;
+}
+
 static bool told_already(const char *name)
 {
     return !strcmp(name, "memory_recall") || !strcmp(name, "get_current_datetime")
         || !strcmp(name, "camera_register") || !strcmp(name, "camera_forget");
+}
+
+// This turn's tools: the tool server's, as many as the model server in use takes (tools_mode),
+// and show_picture. *see: the camera_look rules go in the system prompt.
+static cJSON *turn_tools(bool *see)
+{
+    int mode = tools_mode();
+    const cJSON *few = few_list();
+    const cJSON *all = s_persona->tools && !s_relaying && mode ? mcp_tools() : NULL, *t;
+    *see = s_persona->tools && !s_relaying && sees() && (mode == 2 || in_list(few, "camera_look"));
+    cJSON *tools = cJSON_CreateArray();
+    cJSON_ArrayForEach(t, all) {
+        const char *nm = cJSON_GetStringValue(cJSON_GetObjectItem(cJSON_GetObjectItem(t, "function"), "name"));
+        if (nm && !told_already(nm) && (mode == 2 || in_list(few, nm))) cJSON_AddItemToArray(tools, cJSON_Duplicate(t, true));
+    }
+    if (all && (mode == 2 || in_list(few, "show_picture"))) cJSON_AddItemToArray(tools, cJSON_Parse(SHOW_TOOL));
+    return tools;
+}
+
+// System prompt (malloc'd): persona, today's date, style rules, tool rules, camera_look rules, the
+// auto-save note, and the summary of the conversation so far. The same turn after turn.
+static char *system_prompt(const cJSON *tools, bool see)
+{
+    const cJSON *tcfg = cJSON_GetObjectItem(pack_settings(), "tools"), *t;
+    bool use_tools = cJSON_GetArraySize(tools) > 0;
+    char *sp = calloc(1, 1);
+    size_t sl = 0;
+    append(&sp, &sl, s_persona->system_prompt);
+    char line[160];
+    if (date_line(line, sizeof(line))) { append(&sp, &sl, "\n\n"); append(&sp, &sl, line); }
+    append(&sp, &sl, "\n\n");
+    append(&sp, &sl, pack_style_rules());
+    const char *rules = cJSON_GetStringValue(cJSON_GetObjectItem(tcfg, "rules"));
+    if (use_tools && rules && *rules) { append(&sp, &sl, "\n\n"); append(&sp, &sl, rules); }
+    bool cams = false;
+    cJSON_ArrayForEach(t, tools) if (!strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(cJSON_GetObjectItem(t, "function"), "name")) ?: "", "camera_look")) cams = true;
+    if (see && cams) { append(&sp, &sl, "\n\n"); append(&sp, &sl, "You can look through the house's cameras with camera_look. When the user asks about anything you would need to see, look first, then say what you actually see, briefly and in character. Never make up what you see."); }
+    const char *asn = cJSON_GetStringValue(setting("memory", "auto_save_note"));
+    if (auto_save() && asn) { append(&sp, &sl, "\n\n"); append(&sp, &sl, asn); }
+    if (s_summary) { append(&sp, &sl, "\n\nEarlier in this conversation (a summary; those messages are gone):\n"); append(&sp, &sl, s_summary); }
+    return sp;
+}
+
+// Has the chat model read this persona's system prompt and tools ahead of the first question
+// (like web/brain.js warmChat): a one-token request. On a Pi that's most of a turn's wait.
+// Sent again only when the prompt, the tools or the server changed. Brain task, when idle.
+static uint32_t s_warmed;
+static void warm_chat(void)
+{
+    if (s_summary && s_summary_of != s_persona) return;     // the next turn starts a new conversation
+    bool see;
+    cJSON *tools = turn_tools(&see);
+    char *sp = system_prompt(tools, see);
+    target_t t;
+    target(SRV_CHAT, &t);
+    char *names = cJSON_PrintUnformatted(tools);
+    uint32_t key = 5381;
+    for (const char *parts[] = { sp, names ? names : "", t.base, t.model }, **q = parts; q < parts + 4; q++)
+        for (const unsigned char *c = (const unsigned char *)*q; *c; c++) key = key * 33 + *c;
+    free(names);
+    if (key != s_warmed) {
+        cJSON *msgs = cJSON_CreateArray(), *m = cJSON_CreateObject(), *u = cJSON_CreateObject();
+        cJSON_AddStringToObject(m, "role", "system"); cJSON_AddStringToObject(m, "content", sp);
+        cJSON_AddStringToObject(u, "role", "user"); cJSON_AddStringToObject(u, "content", ".");
+        cJSON_AddItemToArray(msgs, m); cJSON_AddItemToArray(msgs, u);
+        int64_t t0 = esp_timer_get_time();
+        bool down;
+        char *r = chat_once_on(msgs, 1, &t, &down, tools);
+        if (r || !down) {                // not again until something changes (a slow server may be still reading)
+            s_warmed = key;
+            ESP_LOGI(TAG, "chat %s (%d tools) in %.1f s", r ? "warmed" : "warm-up unanswered", cJSON_GetArraySize(tools), (esp_timer_get_time() - t0) / 1e6);
+        }
+        free(r);
+        cJSON_Delete(msgs);
+    }
+    free(sp);
+    cJSON_Delete(tools);
 }
 
 // One reply, like web/brain.js chatTurn: the model may call tools (MCP, mcp.c) for up
@@ -1112,35 +1222,13 @@ static char *chat(const char *user_text, uint32_t gen)
 
     const cJSON *llm = cJSON_GetObjectItem(pack_settings(), "llm");
     const cJSON *tcfg = cJSON_GetObjectItem(pack_settings(), "tools");
-    const cJSON *all = s_persona->tools && !s_relaying ? mcp_tools() : NULL, *t;
-    bool see = s_persona->tools && !s_relaying && sees();
-    cJSON *tools = cJSON_CreateArray();
-    cJSON_ArrayForEach(t, all) {
-        const char *nm = cJSON_GetStringValue(cJSON_GetObjectItem(cJSON_GetObjectItem(t, "function"), "name"));
-        if (nm && !told_already(nm)) cJSON_AddItemToArray(tools, cJSON_Duplicate(t, true));
-    }
-    if (s_persona->tools && !s_relaying && mcp_tools()) cJSON_AddItemToArray(tools, cJSON_Parse(SHOW_TOOL));
+    bool see;
+    cJSON *tools = turn_tools(&see);
     bool use_tools = cJSON_GetArraySize(tools) > 0;
     const cJSON *mr = cJSON_GetObjectItem(tcfg, "max_rounds");
     int rounds = cJSON_IsNumber(mr) ? mr->valueint : 3;
-
-    // System prompt: persona, today's date, style rules, tool rules, camera_look rules, the auto-save
-    // note, and the summary of the conversation so far.
-    char *sp = calloc(1, 1);
-    size_t sl = 0;
-    append(&sp, &sl, s_persona->system_prompt);
+    char *sp = system_prompt(tools, see);
     char line[160];
-    if (date_line(line, sizeof(line))) { append(&sp, &sl, "\n\n"); append(&sp, &sl, line); }
-    append(&sp, &sl, "\n\n");
-    append(&sp, &sl, pack_style_rules());
-    const char *rules = cJSON_GetStringValue(cJSON_GetObjectItem(tcfg, "rules"));
-    if (use_tools && rules && *rules) { append(&sp, &sl, "\n\n"); append(&sp, &sl, rules); }
-    bool cams = false;
-    cJSON_ArrayForEach(t, tools) if (!strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(cJSON_GetObjectItem(t, "function"), "name")) ?: "", "camera_look")) cams = true;
-    if (see && cams) { append(&sp, &sl, "\n\n"); append(&sp, &sl, "You can look through the house's cameras with camera_look. When the user asks about anything you would need to see, look first, then say what you actually see, briefly and in character. Never make up what you see."); }
-    const char *asn = cJSON_GetStringValue(setting("memory", "auto_save_note"));
-    if (auto_save() && asn) { append(&sp, &sl, "\n\n"); append(&sp, &sl, asn); }
-    if (s_summary) { append(&sp, &sl, "\n\nEarlier in this conversation (a summary; those messages are gone):\n"); append(&sp, &sl, s_summary); }
 
     // This turn's note: the time, and the facts closest to what was said.
     cJSON_Delete(s_known);
@@ -1356,7 +1444,10 @@ static void brain_task(void *arg)
 {
     job_t job;
     for (;;) {
-        xQueueReceive(s_jobs, &job, portMAX_DELAY);
+        if (!xQueueReceive(s_jobs, &job, pdMS_TO_TICKS(30000))) {   // nothing to do: have the model ready
+            if (net_connected() && !ui_asleep() && s_persona) warm_chat();
+            continue;
+        }
         uint32_t gen = s_gen;
         if (s_forget) {                    // woken after bedtime or a long sleep: a fresh conversation
             s_forget = false;

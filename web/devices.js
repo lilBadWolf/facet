@@ -8,7 +8,7 @@
 //   keeps its list on the board (POST /api/device {"servers": [...]}), this computer in its settings.
 // Every section folds by its heading, remembered.
 import "./keys.js";   // first: moves saved data from older key names
-import { hostOf, deviceSettings, boardServers, sameServers } from "./servers.js";
+import { hostOf, deviceSettings, boardServers, sameServers, toolsMode, TOOLS_MODE_KEY } from "./servers.js";
 import { boardTools, sameTools } from "./toolservers.js";
 import { loadPack, loadSettings, saveSettings } from "./store.js";
 import { sharedServers } from "./share.js";
@@ -623,7 +623,36 @@ const toolChoice = serverChoice({
   hub: () => brain.toolServers, board: boardTools, same: sameTools,
   order: "toolOrder", fallback: "toolFallback", list: "tools", index: "tool",
 });
-function showChoices(info) { modelChoice.show(info); toolChoice.show(info); }
+function showChoices(info) { modelChoice.show(info); toolChoice.show(info); showToolsMode(info); }
+
+// Which tools the chat model gets on this device: all, the short list, or none. This computer
+// keeps it here (the face page takes it at once); a board keeps its own, set at once.
+let modeInfo = null;
+function showToolsMode(info) {
+  modeInfo = info;
+  const few = pack.settings.tools?.few || [];
+  $("tsc-mode-few").textContent = `Short list (${few.length}): faster on a slow server`;
+  $("tsc-mode-few").title = few.join(", ");
+  $("tsc-mode-row").hidden = !!info && !info.tools_mode;   // firmware from before it
+  $("tsc-mode").value = info ? info.tools_mode || "all" : toolsMode(pack.settings);
+}
+$("tsc-mode").onchange = async () => {
+  const v = $("tsc-mode").value;
+  const said = v === "all" ? "every tool" : v === "few" ? "the short list of tools" : "no tools";
+  if (!modeInfo) {
+    localStorage.setItem(TOOLS_MODE_KEY, v);
+    say(`Saved. This computer's chat model gets ${said}.`);
+    return;
+  }
+  try {
+    await deviceLevels(addr(), { tools_mode: v });
+    modeInfo.tools_mode = v;
+    say(`This Facet's chat model gets ${said}.`);
+  } catch (e) {
+    $("tsc-mode").value = modeInfo.tools_mode || "all";
+    say(e.needsPin ? "Unlock this Facet with its PIN first." : `Couldn't change its tools: ${e.message || e}`, true);
+  }
+};
 
 // ---- every section folds by its heading ----
 const FOLDS = "facet.devices-folds";

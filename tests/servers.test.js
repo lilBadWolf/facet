@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ModelServers, kindOf, movedTo, deviceSettings, withoutKeys, defaultModel, ordered, boardServers,
-  sameServers, renameServer } from "../web/servers.js";
+  sameServers, renameServer, toolsFor, toolsMode, serverEntry } from "../web/servers.js";
 import { authHeaders } from "../web/auth.js";
 import { settingsFrom, settingsToSave, packServers, adoptLegacyPicks } from "../web/store.js";
 
@@ -107,6 +107,21 @@ test("a board's list: its order, keys, and the defaults spelled out; compared wi
   assert.ok(!sameServers(reported.slice().reverse(), both));
   assert.ok(!sameServers([{ ...reported[0], tts: "kokoro" }, reported[1]], both));
   assert.ok(!sameServers(undefined, both));
+});
+
+test("a device's tools: all, the short list, or none", () => {
+  const tools = ["web_search", "get_weather", "plex_on_deck"].map((name) => ({ type: "function", function: { name } }));
+  const few = ["get_weather", "web_search"];
+  assert.equal(toolsFor("all", tools, few).length, 3);
+  assert.deepEqual(toolsFor("few", tools, few).map((t) => t.function.name), ["web_search", "get_weather"]);
+  assert.deepEqual(toolsFor("none", tools, few), []);
+  assert.equal(toolsFor("few", tools, undefined).length, 3);   // a pack without the list
+  // This computer's choice, else the pack's tools.mode, else all.
+  assert.equal(toolsMode({ tools: { mode: "few" } }, null), "few");
+  assert.equal(toolsMode({ tools: { mode: "few" } }, "all"), "all");
+  assert.equal(toolsMode({}, null), "all");
+  assert.equal(toolsMode({}, "bogus"), "all");
+  assert.equal(serverEntry({ url: "x", tools: "few" }).tools, undefined);
 });
 
 test("a moved server keeps its picks and its place in the order", () => {

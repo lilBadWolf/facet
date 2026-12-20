@@ -164,6 +164,32 @@ esp_err_t dev_set_flag(dev_flag_t f, bool on)
     return ESP_OK;
 }
 
+// Which tools the chat model gets (brain.c tools_mode): 0 none, 1 the short list, 2 all; -1
+// until set on this board (Devices page), when the pack's tools.mode rules. A u8 in NVS.
+static int s_tmode = -2;
+
+int dev_tools_mode(void)
+{
+    if (s_tmode == -2) { int v = load("tmode", 255, 0, 2); s_tmode = v > 2 ? -1 : v; }
+    return s_tmode;
+}
+
+esp_err_t dev_set_tools_mode(int mode)
+{
+    if (mode < 0 || mode > 2) return ESP_ERR_INVALID_ARG;
+    if (dev_tools_mode() == mode) return ESP_OK;
+    nvs_handle_t h;
+    esp_err_t err = nvs_open("dev", NVS_READWRITE, &h);
+    if (err != ESP_OK) return err;
+    err = nvs_set_u8(h, "tmode", mode);
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    if (err != ESP_OK) return err;
+    s_tmode = mode;
+    ESP_LOGI(TAG, "tools: %s", mode == 2 ? "all" : mode == 1 ? "short list" : "none");
+    return ESP_OK;
+}
+
 // The room it's in ("Kitchen"; "" for none): other Facets and the tool server see it (net.c's
 // announcement, /api/info), so a persona knows where the others are. Same characters as a name.
 static char s_room[DEVICE_NAME_MAX + 1];

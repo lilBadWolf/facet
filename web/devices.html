@@ -173,6 +173,14 @@
     <div id="tsc-fallback-more"><div id="tsc-order"></div></div>
     <p class="hint" id="tsc-state"></p>
     <div class="buttons" id="tsc-update-row" hidden><button class="btn primary" id="tsc-update" type="button">Update this Facet</button></div>
+    <div id="tsc-mode-row">
+      <label class="f">Tools <select id="tsc-mode">
+        <option value="all">All tools</option>
+        <option value="few" id="tsc-mode-few">Short list</option>
+        <option value="none">None</option>
+      </select></label>
+      <p class="hint">What the chat model is offered with each question. A slow model server (a Pi) reads every tool's description first, minutes for all of them; the short list takes seconds.</p>
+    </div>
   </section>
 
   <section class="card" id="sec-send" hidden aria-labelledby="send-title">

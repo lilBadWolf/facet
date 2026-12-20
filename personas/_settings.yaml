@@ -79,6 +79,13 @@ stt:
 tools:
   url: ""                  # e.g. http://192.168.1.50:8282/sse; set yours in Settings
   allow: []
+  # The short list: what a device set to "Short list" (Devices page → Tool servers → Tools)
+  # offers its chat model instead of every tool. A slow server (a Pi) reads 9 tools in a few
+  # seconds instead of minutes, and a small model picks the right one far more often.
+  # Facet's own look and show_picture count too, when named here.
+  few: [web_search, get_weather, calculate, wikipedia_lookup, news_headlines, memory_remember,
+        reminder_set, intent__HassTurnOn, intent__HassTurnOff]
+  mode: ""                 # until a device sets its own: "" all, "few", "none"
   max_rounds: 3            # tool-call rounds per reply before the model must answer
   max_result_chars: 20000  # tool output is trimmed to this before it goes back to the model
                            # (Home Assistant's live context is ~15 KB)

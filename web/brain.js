@@ -7,7 +7,7 @@ import { SentenceChunker, splitPersonaSwitch, isSleepCommand } from "./text.js";
 import { McpClient, toOpenAiTools } from "./mcp.js";
 import { nowLine, dateLine, timeLine } from "./clock.js";
 import { speechBody, modelFor } from "./voices.js";
-import { ModelServers } from "./servers.js";
+import { ModelServers, toolsFor, toolsMode } from "./servers.js";
 import { ToolServers } from "./toolservers.js";
 import { LOOK_TOOL, lookTool, seenText, VISION_RULES } from "./camera.js";
 import { SHOW_TOOL } from "./picture.js";
@@ -421,9 +421,10 @@ export class Brain extends EventTarget {
     while (this.isPlaying?.() && !ctl.signal.aborted) await new Promise((r) => setTimeout(r, 80));
   }
 
-  async answer(text, ctl, { relayed = false } = {}) {
-    this.emit("state", "thinking");
-    const p = this.persona;
+  // A turn's system prompt and tools: the start of every request in it, the same turn after turn
+  // (the date changes once a day), so the model server reuses its cache of them. warmChat sends
+  // just this, so a slow server has read it before the first question.
+  async turnPrompt(p, relayed = false) {
     const cfg = this.pack.settings.tools || {};
     // A relayed message gets no tools: asked to pass it on, a persona with tools passes it on again.
     let tools = p.tools === false || relayed ? [] : await this.tools();
@@ -431,20 +432,58 @@ export class Brain extends EventTarget {
     // memory_recall or get_current_datetime as well, the model spends a tool round looking up
     // what it was just told, and often still doesn't use it.
     tools = tools.filter((t) => !TOLD_ALREADY.has(t.function.name));
-    const see = p.tools !== false && !relayed && this.canSee();
+    let see = p.tools !== false && !relayed && this.canSee();
     if (see) tools = [...tools, lookTool(this.eyeNames)];
     if (p.tools !== false && !relayed && this.show) tools = [...tools, SHOW_TOOL];
-    const history = (this.histories[p.id] ||= []);
-    history.push({ role: "user", content: text });
-    // The system prompt stays the same turn after turn (the date changes once a day), so the
-    // model server reuses its cache of it and of the whole conversation after it. What changes
-    // every turn, the time and the facts from memory, comes as a note with the new message.
-    // The date is here, so "tomorrow" and "Friday" never need a lookup (or a guess).
+    // All of them, the short list, or none: as this device is set (Devices page, servers.js).
+    tools = toolsFor(toolsMode(this.pack.settings), tools, cfg.few || []);
+    see &&= tools.some((t) => t.function.name === "look");
+    // What changes every turn, the time and the facts from memory, comes as a note with the new
+    // message. The date is here, so "tomorrow" and "Friday" never need a lookup (or a guess).
     let system = `${p.system_prompt.trim()}\n\n${dateLine()}\n\n${this.pack.settings.style_rules}`;
     if (tools.length && cfg.rules) system += `\n\n${cfg.rules.trim()}`;
     if (see) system += `\n\n${(this.pack.settings.vision?.rules || VISION_RULES).trim()}`;
     if (this.autoSave()) system += `\n\n${AUTO_SAVE_NOTE}`;
     if (this.summaries[p.id]) system += `\n\n${summaryNote(this.summaries[p.id])}`;
+    return { system, tools };
+  }
+
+  // Has the model server read this persona's system prompt and tools now, with a one-token
+  // answer, so the first question only costs its own words. On a Pi that's most of the wait.
+  // Once per persona, server, model and prompt; never during a turn.
+  async warmChat() {
+    if (this.api() !== "chat" || this.answering) return;
+    const p = this.persona;
+    try {
+      const { system, tools } = await this.turnPrompt(p);
+      const model = this.chatModel();
+      const key = JSON.stringify([this.servers.active?.url, model, system, tools.map((t) => t.function.name)]);
+      if (key === this.warmedChat || this.answering) return;
+      this.warmedChat = key;
+      const body = { model, messages: [{ role: "system", content: system }, { role: "user", content: "." }],
+        max_tokens: 1, stream: false, ...(tools.length ? { tools } : {}) };
+      const t = performance.now();
+      const r = await this.postChat(model, "/chat/completions", body);
+      await r.text();
+      console.info(`Chat warmed (${tools.length} tools) in ${((performance.now() - t) / 1000).toFixed(1)} s`);
+    } catch (e) {
+      this.warmedChat = null;
+      console.info("Chat warm-up failed:", e.message || e);
+    }
+  }
+
+  async answer(text, ctl, { relayed = false } = {}) {
+    this.emit("state", "thinking");
+    const p = this.persona;
+    this.answering = true;
+    try { await this.answerAs(p, text, ctl, relayed); } finally { this.answering = false; }
+  }
+
+  async answerAs(p, text, ctl, relayed) {
+    const cfg = this.pack.settings.tools || {};
+    const { system, tools } = await this.turnPrompt(p, relayed);
+    const history = (this.histories[p.id] ||= []);
+    history.push({ role: "user", content: text });
     const memory = p.tools === false ? "" : await this.memory(p, text);
     const note = [timeLine(), hereLine(typeof this.here === "function" ? this.here() : this.here), othersLine(this.others), speakerLine(this.speaker), ...(this.extraNotes?.() || []), memory].filter(Boolean).join("\n\n");
     const chunker = new SentenceChunker(this.pack.settings.expressions);

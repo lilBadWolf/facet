@@ -160,6 +160,8 @@ static esp_err_t on_info(httpd_req_t *req)
     cJSON_AddBoolToObject(o, "follow_up", dev_follow_up());
     cJSON_AddStringToObject(o, "transition", dev_fade() ? "fade" : "swipe");
     cJSON_AddStringToObject(o, "gifs", dev_gifs());
+    int tm = tools_mode();
+    cJSON_AddStringToObject(o, "tools_mode", tm == 2 ? "all" : tm == 1 ? "few" : "none");   // this board's, else the pack's
     cJSON_AddBoolToObject(o, "pin", *dev_pin() != 0);
     brain_servers_info(o);
     mcp_servers_info(o);
@@ -537,7 +539,8 @@ static esp_err_t on_name(httpd_req_t *req)
 // "transition": "swipe" | "fade", "room": "Kitchen", "gifs": "g" | "pg" | "pg-13" | "r" | "off",
 // "idle": {idle lines' schedule, as set_idle takes it}, "captions": bool, "follow_up": bool,
 // "servers": [{url, key, chat, stt, tts}, …] (its model servers in order; [] for the pack's),
-// "tools": [{url, key}, …] (its tool servers in order; [] for the pack's)}, any of
+// "tools": [{url, key}, …] (its tool servers in order; [] for the pack's),
+// "tools_mode": "all" | "few" | "none" (what the chat model gets: the short list is faster on a slow server)}, any of
 // them. Applied at once.
 static esp_err_t on_device(httpd_req_t *req)
 {
@@ -547,9 +550,9 @@ static esp_err_t on_device(httpd_req_t *req)
                 *gf = cJSON_GetObjectItem(j, "gifs"), *iv = cJSON_GetObjectItem(j, "idle_volume"),
                 *il = cJSON_GetObjectItem(j, "idle"), *cp = cJSON_GetObjectItem(j, "captions"),
                 *fu = cJSON_GetObjectItem(j, "follow_up"), *sv = cJSON_GetObjectItem(j, "servers"),
-                *tl = cJSON_GetObjectItem(j, "tools");
+                *tl = cJSON_GetObjectItem(j, "tools"), *tm = cJSON_GetObjectItem(j, "tools_mode");
     int fade = !t ? -1 : !cJSON_IsString(t) ? 2 : !strcmp(t->valuestring, "fade") ? 1 : !strcmp(t->valuestring, "swipe") ? 0 : 2;
-    esp_err_t err = !j || (!cJSON_IsNumber(v) && !cJSON_IsNumber(b) && !t && !rm && !gf && !iv && !il && !cp && !fu && !sv && !tl) ? ESP_ERR_INVALID_ARG
+    esp_err_t err = !j || (!cJSON_IsNumber(v) && !cJSON_IsNumber(b) && !t && !rm && !gf && !iv && !il && !cp && !fu && !sv && !tl && !tm) ? ESP_ERR_INVALID_ARG
         : (cJSON_IsNumber(v) || cJSON_IsNumber(b) || t) ? dev_set(cJSON_IsNumber(v) ? v->valueint : -1, cJSON_IsNumber(b) ? b->valueint : -1, fade)
         : ESP_OK;
     if (err == ESP_OK && rm) err = cJSON_IsString(rm) ? dev_set_room(rm->valuestring) : ESP_ERR_INVALID_ARG;
@@ -560,9 +563,13 @@ static esp_err_t on_device(httpd_req_t *req)
     if (err == ESP_OK && fu) err = cJSON_IsBool(fu) ? dev_set_flag(DEV_FOLLOW_UP, cJSON_IsTrue(fu)) : ESP_ERR_INVALID_ARG;
     if (err == ESP_OK && sv) err = brain_set_servers(sv);
     if (err == ESP_OK && tl) err = mcp_set_servers(tl);
+    if (err == ESP_OK && tm) {
+        const char *m = cJSON_GetStringValue(tm) ?: "";
+        err = dev_set_tools_mode(!strcmp(m, "all") ? 2 : !strcmp(m, "few") ? 1 : !strcmp(m, "none") ? 0 : -1);
+    }
     cJSON_Delete(j);
     if (err == ESP_ERR_INVALID_ARG)
-        return reply(req, "400 Bad Request", "{\"error\":\"volume and idle_volume are 0..100, brightness 10..100, transition swipe or fade, room up to 24 letters, digits, spaces and . _ ' -, gifs g, pg, pg-13, r or off, idle lines every 1..240 minutes with quiet hours as HH:MM, captions and follow_up true or false, servers up to 4 of {url: http(s)://…, key, chat, stt, tts}, tools up to 4 of {url: http(s)://…, key}\"}");
+        return reply(req, "400 Bad Request", "{\"error\":\"volume and idle_volume are 0..100, brightness 10..100, transition swipe or fade, room up to 24 letters, digits, spaces and . _ ' -, gifs g, pg, pg-13, r or off, idle lines every 1..240 minutes with quiet hours as HH:MM, captions and follow_up true or false, servers up to 4 of {url: http(s)://…, key, chat, stt, tts}, tools up to 4 of {url: http(s)://…, key}, tools_mode all, few or none\"}");
     if (err != ESP_OK) return reply(req, "500 Internal Server Error", "{\"error\":\"couldn't save it\"}");
     char out[224];
     snprintf(out, sizeof(out), "{\"volume\":%d,\"idle_volume\":%d,\"brightness\":%d,\"transition\":\"%s\",\"room\":\"%s\",\"gifs\":\"%s\"}",
@@ -697,6 +704,10 @@ esp_err_t server_start(void)
     // task with a PSRAM stack can't do.
     cfg.max_uri_handlers = 24;
     cfg.recv_wait_timeout = 15;
+    // Studio's idle connections: at most 5, the oldest closed for a new one, so the sockets the
+    // brain needs for the model and tool servers are never all taken.
+    cfg.max_open_sockets = 5;
+    cfg.lru_purge_enable = true;
     httpd_handle_t h;
     esp_err_t err = httpd_start(&h, &cfg);
     if (err != ESP_OK) { ESP_LOGE(TAG, "httpd: %s", esp_err_to_name(err)); return err; }

@@ -39,6 +39,23 @@ export const hostOf = (url) => { try { return new URL(url).host; } catch { retur
 // A server as Settings keeps it: every field there, picks "" when unset.
 export const serverEntry = (s) => ({ url: s.url, key: s.key || "", chat: s.chat || "", stt: s.stt || "", tts: s.tts || "" });
 
+// Which tools a device's chat model gets, set per device on the Devices page: "all", "few" (the
+// pack's short list, tools.few) or "none". A slow model server (a Pi) reads a short list in
+// seconds instead of minutes. This computer keeps its choice in localStorage; until set, the
+// pack's tools.mode.
+export const TOOLS_MODE_KEY = "facet.toolsMode";
+export function toolsMode(settings, stored = globalThis.localStorage?.getItem(TOOLS_MODE_KEY)) {
+  const m = ["all", "few", "none"].includes(stored) ? stored : settings?.tools?.mode;
+  return m === "few" || m === "none" ? m : "all";
+}
+
+// The tools for that mode, from all of them (OpenAI tool definitions). No short list: all.
+export function toolsFor(mode, tools, few = []) {
+  if (mode === "none") return [];
+  if (mode === "few" && few?.length) return tools.filter((t) => few.includes(t.function?.name));
+  return tools;
+}
+
 // The servers a device uses, in its order (no order: all of them, as listed); without fallback,
 // just the first.
 export function ordered(servers, order, fallback = true) {
