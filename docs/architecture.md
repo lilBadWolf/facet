@@ -332,7 +332,7 @@ The device runs a small HTTP API on port 80 (`firmware/main/server.c`):
 
 | Endpoint | Does |
 |---|---|
-| `GET /api/info` | `{device: "facet", name, host, firmware, volume, idle_volume, brightness, transition, pin, …}`, including the personas it has, `ram` (internal free, lowest, largest block, PSRAM free) and `sd` (`card`, `free`, `total`; `unreadable` for a card that isn't FAT32). Always open. The desktop app's **Find** scans the LAN for it |
+| `GET /api/info` | `{device: "facet", name, host, firmware, volume, idle_volume, idle, captions, follow_up, brightness, transition, pin, …}`, including the personas it has, `ram` (internal free, lowest, largest block, PSRAM free) and `sd` (`card`, `free`, `total`; `unreadable` for a card that isn't FAT32). Always open (`idle`: the idle lines schedule in effect, `own` when the board has its own; `captions`, `follow_up`: in effect). The desktop app's **Find** scans the LAN for it |
 | `POST /api/name` | `{"name": "Kitchen"}` (`""` clears it): renames the device at once (mDNS host `kitchen-facet`, Home Assistant, boot screen); kept in NVS `dev`/`name` |
 | `POST /api/progress` | `pct upto` as plain text (no CORS preflight), `-1` to end: the screen shows RECEIVING with a progress bar during a send |
 | `POST /api/wipe` | clears what was sent before (and the remembered persona, and the card's ready-made lines) |
@@ -344,7 +344,7 @@ The device runs a small HTTP API on port 80 (`firmware/main/server.c`):
 | `POST /api/restart` | restarts with the new files |
 | `GET`/`PUT /api/wifi`, `POST /api/wifi/forget` | the known Wi-Fi networks (names only come back) |
 | `POST /api/check` | tests the board's model servers ([setup](setup.md#servers-over-https-over-the-internet)) |
-| `POST /api/device` | `{"volume": 0..100, "idle_volume": 0..100 (idle lines, % of volume), "brightness": 10..100, "transition": "swipe" \| "fade", "room": "Kitchen"}`, any of them; applied at once, kept in NVS `dev` |
+| `POST /api/device` | `{"volume": 0..100, "idle_volume": 0..100 (idle lines, % of volume), "brightness": 10..100, "transition": "swipe" \| "fade", "room": "Kitchen", "gifs": "g" \| "pg" \| "pg-13" \| "r" \| "off", "idle": {"enabled", "min_minutes", "max_minutes", "quiet_hours": {"enabled", "start": "HH:MM", "end"}}, "captions": bool, "follow_up": bool}`, any of them; applied at once, no restart, kept in NVS `dev`. Idle, captions and follow-up, once set, win over what Send personas brings |
 | `POST /api/ota` | the app image (`facet-app.bin`) as the body: checked (Facet, ESP32-S3, every segment inside what was sent, then its hash), written to the spare OTA slot, then it restarts into it. The new firmware marks itself good once its server is up (or after 60 s); if it never does, the bootloader goes back to the old one |
 | `POST /api/pin` | `{"pin": "1234"}` (4–8 digits) sets the PIN, `""` removes it; kept in NVS `dev`/`pin` |
 
