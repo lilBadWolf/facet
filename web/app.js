@@ -1,6 +1,7 @@
 // Wires the face, the brain (model servers) and browser audio together.
 
 import "./keys.js";   // first: moves saved data from older key names
+import { PLACE_KEY, LOOKUP_EVERY, lookUpPlace, placeOf } from "./place.js";
 import { Face, EXPRESSIONS } from "./face.js";
 import { Brain } from "./brain.js";
 import { toolLabel } from "./mcp.js";
@@ -1224,8 +1225,18 @@ brain.identifyVoice = async (wav) => {
   return j.known && j.name ? j.name : null;
 };
 // Where this face is (the note's "You're in the Office, on the desktop computer."): brain.js hereLine.
-brain.here = () => ({ room: settings.facetRoom, home: settings.home,
+brain.here = () => ({ room: settings.facetRoom, ...placeOf(settings, storedPlace()),
   device: shared ? "" : invokeAvailable() ? "the desktop computer" : "a web browser" });
+// Where in the world, while not set on the Devices page: looked up now and every 6 hours.
+function storedPlace() { try { return JSON.parse(localStorage.getItem(PLACE_KEY) || "null"); } catch { return null; } }
+async function refreshPlace() {
+  const had = storedPlace();
+  if (shared || settings.home || (had && Date.now() - had.at < LOOKUP_EVERY)) return;
+  const place = await lookUpPlace();
+  if (place) localStorage.setItem(PLACE_KEY, JSON.stringify({ place, at: Date.now() }));
+}
+refreshPlace();
+setInterval(refreshPlace, 15 * 60 * 1000);
 let peopleElsewhere = [];
 function peopleLine() { return peopleElsewhere.length ? `Elsewhere in the house: ${peopleElsewhere.join("; ")}.` : ""; }
 

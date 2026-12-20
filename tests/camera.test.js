@@ -244,8 +244,9 @@ test("a message from another Facet is said with no tools, and the note says who 
 
 test("each turn's note says where this face is", async () => {
   const { hereLine } = await import("../web/brain.js");
-  assert.equal(hereLine({ room: "the Office", device: "the desktop computer", home: "Springfield" }),
-    "You're in the Office, on the desktop computer. Home is Springfield.");
+  assert.equal(hereLine({ room: "the Office", device: "the desktop computer", place: "Springfield, IL" }),
+    "You're in the Office, on the desktop computer, in Springfield, IL.");
+  assert.equal(hereLine({ place: "Decatur, Illinois", approx: true }), "You're around Decatur, Illinois.");
   assert.equal(hereLine({ room: "Kitchen" }), "You're in the Kitchen.");
   assert.equal(hereLine({}), "");
 });

@@ -175,6 +175,11 @@ static esp_err_t on_info(httpd_req_t *req)
     // Who's here and what it can do (also in the _facet._tcp announcement).
     cJSON_AddStringToObject(o, "kind", "face");
     cJSON_AddStringToObject(o, "room", dev_room());
+    char place[DEV_PLACE_MAX + 1], psrc[4];
+    dev_place(place, sizeof(place), psrc, sizeof(psrc));
+    cJSON *loc = cJSON_AddObjectToObject(o, "location");   // where it is: set here, or looked up
+    cJSON_AddStringToObject(loc, "place", place);
+    cJSON_AddStringToObject(loc, "source", psrc);
     cJSON_AddBoolToObject(o, "asleep", ui_asleep());   // the tool server keeps messages for waking
     const persona_t *cur = brain_persona();
     if (cur) {
@@ -536,7 +541,7 @@ static esp_err_t on_name(httpd_req_t *req)
 }
 
 // Volume, brightness, persona change: {"volume": 0..100, "idle_volume": 0..100 (% of volume), "brightness": 10..100,
-// "transition": "swipe" | "fade", "room": "Kitchen", "gifs": "g" | "pg" | "pg-13" | "r" | "off",
+// "transition": "swipe" | "fade", "room": "Kitchen", "location": "Springfield, IL" ("" to look it up), "gifs": "g" | "pg" | "pg-13" | "r" | "off",
 // "idle": {idle lines' schedule, as set_idle takes it}, "captions": bool, "follow_up": bool,
 // "servers": [{url, key, chat, stt, tts}, …] (its model servers in order; [] for the pack's),
 // "tools": [{url, key}, …] (its tool servers in order; [] for the pack's),
@@ -546,16 +551,17 @@ static esp_err_t on_device(httpd_req_t *req)
 {
     cJSON *j = read_json(req);
     const cJSON *v = cJSON_GetObjectItem(j, "volume"), *b = cJSON_GetObjectItem(j, "brightness"),
-                *t = cJSON_GetObjectItem(j, "transition"), *rm = cJSON_GetObjectItem(j, "room"),
+                *t = cJSON_GetObjectItem(j, "transition"), *rm = cJSON_GetObjectItem(j, "room"), *lc = cJSON_GetObjectItem(j, "location"),
                 *gf = cJSON_GetObjectItem(j, "gifs"), *iv = cJSON_GetObjectItem(j, "idle_volume"),
                 *il = cJSON_GetObjectItem(j, "idle"), *cp = cJSON_GetObjectItem(j, "captions"),
                 *fu = cJSON_GetObjectItem(j, "follow_up"), *sv = cJSON_GetObjectItem(j, "servers"),
                 *tl = cJSON_GetObjectItem(j, "tools"), *tm = cJSON_GetObjectItem(j, "tools_mode");
     int fade = !t ? -1 : !cJSON_IsString(t) ? 2 : !strcmp(t->valuestring, "fade") ? 1 : !strcmp(t->valuestring, "swipe") ? 0 : 2;
-    esp_err_t err = !j || (!cJSON_IsNumber(v) && !cJSON_IsNumber(b) && !t && !rm && !gf && !iv && !il && !cp && !fu && !sv && !tl && !tm) ? ESP_ERR_INVALID_ARG
+    esp_err_t err = !j || (!cJSON_IsNumber(v) && !cJSON_IsNumber(b) && !t && !rm && !lc && !gf && !iv && !il && !cp && !fu && !sv && !tl && !tm) ? ESP_ERR_INVALID_ARG
         : (cJSON_IsNumber(v) || cJSON_IsNumber(b) || t) ? dev_set(cJSON_IsNumber(v) ? v->valueint : -1, cJSON_IsNumber(b) ? b->valueint : -1, fade)
         : ESP_OK;
     if (err == ESP_OK && rm) err = cJSON_IsString(rm) ? dev_set_room(rm->valuestring) : ESP_ERR_INVALID_ARG;
+    if (err == ESP_OK && lc) err = cJSON_IsString(lc) ? dev_set_place(lc->valuestring, "set") : ESP_ERR_INVALID_ARG;
     if (err == ESP_OK && iv) err = cJSON_IsNumber(iv) ? dev_set_idle_volume(iv->valueint) : ESP_ERR_INVALID_ARG;
     if (err == ESP_OK && gf) err = cJSON_IsString(gf) ? dev_set_gifs(gf->valuestring) : ESP_ERR_INVALID_ARG;
     if (err == ESP_OK && il) err = set_idle(il);
@@ -569,7 +575,7 @@ static esp_err_t on_device(httpd_req_t *req)
     }
     cJSON_Delete(j);
     if (err == ESP_ERR_INVALID_ARG)
-        return reply(req, "400 Bad Request", "{\"error\":\"volume and idle_volume are 0..100, brightness 10..100, transition swipe or fade, room up to 24 letters, digits, spaces and . _ ' -, gifs g, pg, pg-13, r or off, idle lines every 1..240 minutes with quiet hours as HH:MM, captions and follow_up true or false, servers up to 4 of {url: http(s)://…, key, chat, stt, tts}, tools up to 4 of {url: http(s)://…, key}, tools_mode all, few or none\"}");
+        return reply(req, "400 Bad Request", "{\"error\":\"volume and idle_volume are 0..100, brightness 10..100, transition swipe or fade, room up to 24 letters, digits, spaces and . _ ' -, location up to 63 characters, gifs g, pg, pg-13, r or off, idle lines every 1..240 minutes with quiet hours as HH:MM, captions and follow_up true or false, servers up to 4 of {url: http(s)://…, key, chat, stt, tts}, tools up to 4 of {url: http(s)://…, key}, tools_mode all, few or none\"}");
     if (err != ESP_OK) return reply(req, "500 Internal Server Error", "{\"error\":\"couldn't save it\"}");
     char out[224];
     snprintf(out, sizeof(out), "{\"volume\":%d,\"idle_volume\":%d,\"brightness\":%d,\"transition\":\"%s\",\"room\":\"%s\",\"gifs\":\"%s\"}",

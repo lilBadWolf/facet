@@ -4,6 +4,8 @@
 #include <string.h>
 #include <stdlib.h>
 #include "nvs.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "esp_log.h"
 #include "sdkconfig.h"
 #include "facet.h"
@@ -223,6 +225,66 @@ esp_err_t dev_set_room(const char *room)
     strlcpy(s_room, room, sizeof(s_room));
     ESP_LOGI(TAG, "room: %s", *room ? room : "(none)");
     net_announce();
+    return ESP_OK;
+}
+
+// Where it is in the world ("Springfield, IL"): set by hand (Devices page), else looked up from
+// its internet address (brain.c: city-level, often a town or two off); GPS someday. Each turn's
+// note tells the model, and a tool's location defaults to it. Kept in NVS ("place", "psrc":
+// "set" or "ip"), so a board that starts offline still knows its last. One set by hand wins
+// until cleared.
+static char s_place[DEV_PLACE_MAX + 1], s_psrc[4];
+static bool s_place_read;
+static portMUX_TYPE s_place_mux = portMUX_INITIALIZER_UNLOCKED;
+
+void dev_place(char *place, size_t n, char *src, size_t sn)
+{
+    if (!s_place_read) {
+        char p[sizeof(s_place)] = "", s[sizeof(s_psrc)] = "";
+        nvs_handle_t h;
+        if (nvs_open("dev", NVS_READONLY, &h) == ESP_OK) {
+            size_t pl = sizeof(p), sl = sizeof(s);
+            if (nvs_get_str(h, "place", p, &pl) != ESP_OK || nvs_get_str(h, "psrc", s, &sl) != ESP_OK) p[0] = s[0] = 0;
+            nvs_close(h);
+        }
+        taskENTER_CRITICAL(&s_place_mux);
+        strlcpy(s_place, p, sizeof(s_place)); strlcpy(s_psrc, s, sizeof(s_psrc));
+        s_place_read = true;
+        taskEXIT_CRITICAL(&s_place_mux);
+    }
+    taskENTER_CRITICAL(&s_place_mux);
+    if (place) strlcpy(place, s_place, n);
+    if (src) strlcpy(src, s_psrc, sn);
+    taskEXIT_CRITICAL(&s_place_mux);
+}
+
+static bool place_valid(const char *p)
+{
+    if (strlen(p) > DEV_PLACE_MAX) return false;
+    for (const unsigned char *c = (const unsigned char *)p; *c; c++) if (*c < 0x20 || *c == 0x7f) return false;
+    return true;
+}
+
+esp_err_t dev_set_place(const char *place, const char *src)
+{
+    if (!place_valid(place) || (strcmp(src, "set") && strcmp(src, "ip"))) return ESP_ERR_INVALID_ARG;
+    char was[DEV_PLACE_MAX + 1], wsrc[4];
+    dev_place(was, sizeof(was), wsrc, sizeof(wsrc));
+    if (!strcmp(src, "ip") && !strcmp(wsrc, "set")) return ESP_OK;    // set by hand: that stays
+    if (!*place) src = "";                                            // cleared: looked up again
+    if (!strcmp(place, was) && !strcmp(src, wsrc)) return ESP_OK;
+    nvs_handle_t h;
+    esp_err_t err = nvs_open("dev", NVS_READWRITE, &h);
+    if (err != ESP_OK) return err;
+    if (*place) { err = nvs_set_str(h, "place", place); if (err == ESP_OK) err = nvs_set_str(h, "psrc", src); }
+    else { nvs_erase_key(h, "place"); nvs_erase_key(h, "psrc"); }
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    if (err != ESP_OK) return err;
+    taskENTER_CRITICAL(&s_place_mux);
+    strlcpy(s_place, place, sizeof(s_place)); strlcpy(s_psrc, src, sizeof(s_psrc));
+    taskEXIT_CRITICAL(&s_place_mux);
+    ESP_LOGI(TAG, "place: %s%s", *place ? place : "(none: looked up)", !strcmp(src, "ip") ? " (by internet address)" : "");
     return ESP_OK;
 }
 

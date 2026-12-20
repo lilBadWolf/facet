@@ -117,7 +117,7 @@ Every tool's description goes with every question: our 49 voice tools are about 
 A Mac reads that in a second or two; a Raspberry Pi takes minutes, and a small model picks badly
 from so many. Each device has a **Tools** choice on the **Devices** page, under Tool servers:
 **All tools**, **Short list** (`tools.few` in `personas/_settings.yaml`: web search, weather,
-calculator, Wikipedia, news, remember, reminders, lights on and off), or **None**. This computer
+calculator, Wikipedia, news, remember, reminders, lights on and off, and showing a picture or a GIF), or **None**. This computer
 keeps its own; a board gets its choice at once (`tools_mode` in `POST /api/device`, kept in its
 NVS). Until set, a device follows `tools.mode` in the pack. A board with a pack from before the
 short list uses the same list, built in.
@@ -126,6 +126,20 @@ The app also has the model server read the persona's prompt and tools as soon as
 the persona changes or the server in use changes (a one-token request), so the first question
 only costs its own words. On the Pi with the short list: 40 s at waking, then about 5 to 9 s a
 question instead of 4 minutes.
+
+## Where a Facet is
+
+Each Facet knows the town it's in, so "what's the weather?" needs no question back. On the
+**Devices** page, **Where it is** sets it by hand (this computer and each board); left blank, it
+is looked up from the internet address (geojs.io, else ipwho.is; no key) when the Facet comes
+online and every 6 hours. That lookup is city-level and often a town or two off, so it counts as
+"around" there, and one set by hand always wins. It changes at once, no restart, so a Facet that
+moves (GPS someday) just gets a new place.
+
+Each turn's note says it ("You're in the Office, in Springfield, IL."), outside the cached
+prompt start. And when a tool gets a `location` the user didn't name in their last three
+messages, that's the model's guess (a small model often says New York): Facet puts its own
+place there instead (`web/place.js`, `brain.c fix_location`).
 
 ## A key or passphrase
 

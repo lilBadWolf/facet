@@ -8,6 +8,7 @@ import { McpClient, toOpenAiTools } from "./mcp.js";
 import { nowLine, dateLine, timeLine } from "./clock.js";
 import { speechBody, modelFor } from "./voices.js";
 import { ModelServers, toolsFor, toolsMode } from "./servers.js";
+import { fixLocation } from "./place.js";
 import { ToolServers } from "./toolservers.js";
 import { LOOK_TOOL, lookTool, seenText, VISION_RULES } from "./camera.js";
 import { SHOW_TOOL } from "./picture.js";
@@ -182,6 +183,11 @@ export class Brain extends EventTarget {
     const name = call.function?.name;
     let args = {};
     try { args = JSON.parse(call.function?.arguments || "{}"); } catch { /* model sent junk */ }
+    // A place the user didn't name: where this face is, not the model's guess.
+    const here = typeof this.here === "function" ? this.here() : this.here;
+    const said = (this.histories[this.persona.id] || []).filter((m) => m.role === "user").slice(-3).map((m) => String(m.content));
+    const fixed = fixLocation(args, here?.place, said);
+    if (fixed !== args) { console.info(`location ${args.location} -> ${fixed.location} (not said)`); args = fixed; }
     this.emit("tool", { name, args });
     if (!this.mcp) return `Tool error: no tool server for ${name}`;
     try {
@@ -865,16 +871,18 @@ export function relayText(from, message) {
 }
 
 // For each turn's note: where this face is, so "turn on the lights" or "what's the weather"
-// needs no question back. here: { room, device, home } from Settings. Like brain.c's.
+// needs no question back. here: { room, device, place, approx } (approx: looked up from the
+// internet address, so "around" there). Like brain.c's.
 // Who's speaking this turn, known by their voice (the tool server's voice catalog).
 export function speakerLine(name) {
   return name ? `${name} is the one speaking to you now (you know their voice).` : "";
 }
 
 export function hereLine(here) {
-  const { room, device, home } = here || {};
-  const at = [room && `in the ${room.replace(/^the /i, "")}`, device && `on ${device}`].filter(Boolean).join(", ");
-  return [at && `You're ${at}.`, home && `Home is ${home}.`].filter(Boolean).join(" ");
+  const { room, device, place, approx } = here || {};
+  const at = [room && `in the ${room.replace(/^the /i, "")}`, device && `on ${device}`,
+    place && `${approx ? "around" : "in"} ${place}`].filter(Boolean).join(", ");
+  return at ? `You're ${at}.` : "";
 }
 
 // For each turn's note: who else is on, so "where's Ada?" needs no lookup.

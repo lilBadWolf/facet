@@ -9,6 +9,7 @@
 // Every section folds by its heading, remembered.
 import "./keys.js";   // first: moves saved data from older key names
 import { hostOf, deviceSettings, boardServers, sameServers, toolsMode, TOOLS_MODE_KEY } from "./servers.js";
+import { PLACE_KEY } from "./place.js";
 import { boardTools, sameTools } from "./toolservers.js";
 import { loadPack, loadSettings, saveSettings } from "./store.js";
 import { sharedServers } from "./share.js";
@@ -52,6 +53,7 @@ async function refresh() {
     $("dev-name").value = info.name && info.name !== "Facet" ? info.name : "";
     $("dev-room-row").hidden = info.room === undefined;   // firmware from before rooms
     $("dev-room").value = info.room || "";
+    showPlace(info.location);
     $("sec-name").hidden = false;
     if (typeof info.volume === "number") {             // firmware from before these: no sliders
       $("dev-vol").value = info.volume; $("dev-bright").value = info.brightness;
@@ -106,6 +108,32 @@ $("dev-room-set").onclick = async () => {
   } finally { $("dev-room-set").disabled = false; }
 };
 $("dev-room").addEventListener("keydown", (e) => { if (e.key === "Enter") $("dev-room-set").click(); });
+// Where in the world: set here, or (blank) looked up from its internet address.
+function placeHint(loc) {
+  return loc?.source === "set" ? "Set here. Clear it to have it looked up from its internet address."
+    : loc?.place ? `Looked up from its internet address: around ${loc.place} (often a town or two off). Set it to be exact.`
+    : "Not known yet: it's looked up from its internet address once it's online.";
+}
+function showPlace(loc) {
+  $("dev-place-row").hidden = $("dev-place-hint").hidden = !loc;   // firmware from before it
+  if (!loc) return;
+  $("dev-place").value = loc.source === "set" ? loc.place : "";
+  $("dev-place").placeholder = loc.source === "set" || !loc.place ? "e.g. Springfield, IL" : `around ${loc.place}`;
+  $("dev-place-hint").textContent = placeHint(loc);
+}
+$("dev-place-set").onclick = async () => {
+  const a = addr(), place = $("dev-place").value.replace(/[\u0000-\u001f]/g, "").trim();
+  $("dev-place-set").disabled = true;
+  try {
+    await deviceLevels(a, { location: place });
+    say(place ? `This Facet is in ${place}.` : "Cleared: it looks up where it is from its internet address.");
+    const info = await deviceInfo(a);
+    if (addr() === a) showPlace(info.location);
+  } catch (e) {
+    say(e.needsPin ? "Unlock this Facet with its PIN first." : `Couldn't set where it is: ${e.message || e}`, true);
+  } finally { $("dev-place-set").disabled = false; }
+};
+$("dev-place").addEventListener("keydown", (e) => { if (e.key === "Enter") $("dev-place-set").click(); });
 
 // ---- screen and sound ----
 // Sliders: sent a moment after you stop moving them, so the device writes its flash once.
@@ -358,6 +386,9 @@ function showIdentity() {
   const s = loadSettings(pack);
   $("l-name").value = s.facetName || ""; $("l-name").placeholder = defaultName;
   $("l-room").value = s.facetRoom || ""; $("l-home").value = s.home || "";
+  const looked = (() => { try { return JSON.parse(localStorage.getItem(PLACE_KEY) || "null"); } catch { return null; } })();
+  $("l-home").placeholder = !s.home && looked?.place ? `around ${looked.place}` : "e.g. Springfield, IL";
+  $("l-home-hint").textContent = placeHint(s.home ? { source: "set", place: s.home } : looked ? { source: "ip", place: looked.place } : null);
   $("this-pc-name").textContent = s.facetName ? `${s.facetName} (this computer)` : "This computer";
 }
 const clean = (id) => $(id).value.replace(/["\n]/g, "").trim();
@@ -366,7 +397,7 @@ for (const id of ["l-name", "l-room", "l-home"]) $(id).onchange = () => {
   Object.assign(s, { facetName: clean("l-name"), facetRoom: clean("l-room"), home: clean("l-home") });
   saveSettings(s, pack);
   showIdentity();
-  say(`Saved. ${s.facetName || defaultName} is ${s.facetRoom ? `in the ${s.facetRoom}` : "in no room"}.`);
+  say(`Saved. ${s.facetName || defaultName} is ${s.facetRoom ? `in the ${s.facetRoom}` : "in no room"}${s.home ? `, in ${s.home}` : ""}.`);
 };
 showIdentity();
 function showLocal() {

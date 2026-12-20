@@ -170,6 +170,11 @@ bool dev_follow_up(void);             // main.c: listen for the answer to a ques
 int dev_tools_mode(void);             // tools the chat model gets: 2 all, 1 the short list, 0 none, -1 not set on this board
 esp_err_t dev_set_tools_mode(int mode);
 int tools_mode(void);                 // brain.c: this board's choice, else the pack's tools.mode
+#define DEV_PLACE_MAX 63
+// Where it is in the world ("Springfield, IL", "" unknown) and how it knows: "set" (Devices page)
+// or "ip" (looked up from its internet address, roughly). Copies; any task.
+void dev_place(char *place, size_t n, char *src, size_t sn);
+esp_err_t dev_set_place(const char *place, const char *src);   // "" with "set": back to looking it up
 const char *dev_room(void);           // the room it's in, "" when none is set
 esp_err_t dev_set_room(const char *room);
 const char *dev_gifs(void);           // GIFs it may show: "g", "pg", "pg-13", "r" (GIPHY's ratings) or "off"

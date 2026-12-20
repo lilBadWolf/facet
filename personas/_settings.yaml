@@ -84,7 +84,7 @@ tools:
   # seconds instead of minutes, and a small model picks the right one far more often.
   # Facet's own look and show_picture count too, when named here.
   few: [web_search, get_weather, calculate, wikipedia_lookup, news_headlines, memory_remember,
-        reminder_set, intent__HassTurnOn, intent__HassTurnOff]
+        reminder_set, intent__HassTurnOn, intent__HassTurnOff, show_picture]
   mode: ""                 # until a device sets its own: "" all, "few", "none"
   max_rounds: 3            # tool-call rounds per reply before the model must answer
   max_result_chars: 20000  # tool output is trimmed to this before it goes back to the model

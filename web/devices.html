@@ -113,13 +113,14 @@
   </section>
 
   <section class="card" id="sec-local-id" hidden aria-labelledby="local-id-title">
-    <h2 id="local-id-title">Name, room and home</h2>
+    <h2 id="local-id-title">Name, room and location</h2>
     <label class="f" title="How the other Facets in the house know this one (for messages and reminders)">This Facet's name
       <input id="l-name" maxlength="40" spellcheck="false" autocomplete="off"></label>
     <label class="f" title="Where it is: personas pass messages and reminders to the Facet in a room">Room
       <input id="l-room" maxlength="40" placeholder="e.g. Office" spellcheck="false" autocomplete="off"></label>
-    <label class="f" title="The town or area the house is in: for the weather and places nearby, without asking">Home
-      <input id="l-home" maxlength="60" placeholder="e.g. Springfield" spellcheck="false" autocomplete="off"></label>
+    <label class="f" title="The town it's in: for the weather and places nearby, without asking">Where it is
+      <input id="l-home" maxlength="60" placeholder="e.g. Springfield, IL" spellcheck="false" autocomplete="off"></label>
+    <p class="hint" id="l-home-hint"></p>
   </section>
 
   <section class="card" id="sec-local" hidden aria-labelledby="local-title">
@@ -202,7 +203,7 @@
   </section>
 
   <section class="card" id="sec-name" hidden aria-labelledby="name-title">
-    <h2 id="name-title">Name and room</h2>
+    <h2 id="name-title">Name, room and location</h2>
     <div class="dev-row">
       <label class="f">This Facet's name
         <input id="dev-name" placeholder="Facet" maxlength="24" spellcheck="false" autocomplete="off"
@@ -215,6 +216,13 @@
           title="Where this Facet is. Other Facets' personas see it, so one persona can know another is in the kitchen."></label>
       <button class="btn" id="dev-room-set" type="button">Set room</button>
     </div>
+    <div class="dev-row" id="dev-place-row" hidden>
+      <label class="f">Where it is
+        <input id="dev-place" placeholder="e.g. Springfield, IL" maxlength="63" spellcheck="false" autocomplete="off"
+          title="The town it's in: for the weather and places nearby, without asking. Blank: looked up from its internet address."></label>
+      <button class="btn" id="dev-place-set" type="button">Set</button>
+    </div>
+    <p class="hint" id="dev-place-hint" hidden></p>
   </section>
 
   <section class="card" id="sec-levels" hidden aria-labelledby="levels-title">

@@ -1098,7 +1098,7 @@ static const cJSON *few_list(void)
     const cJSON *few = cJSON_GetObjectItem(cJSON_GetObjectItem(pack_settings(), "tools"), "few");
     if (cJSON_IsArray(few)) return few;
     if (!dflt) dflt = cJSON_Parse("[\"web_search\",\"get_weather\",\"calculate\",\"wikipedia_lookup\",\"news_headlines\","
-                                  "\"memory_remember\",\"reminder_set\",\"intent__HassTurnOn\",\"intent__HassTurnOff\"]");
+                                  "\"memory_remember\",\"reminder_set\",\"intent__HassTurnOn\",\"intent__HassTurnOff\",\"show_picture\"]");
     return dflt;
 }
 
@@ -1126,6 +1126,51 @@ static bool told_already(const char *name)
 {
     return !strcmp(name, "memory_recall") || !strcmp(name, "get_current_datetime")
         || !strcmp(name, "camera_register") || !strcmp(name, "camera_forget");
+}
+
+// Was this place named by the user lately (any word of it, 4 letters or digits or more, in the
+// last three things they said)? If not, it's the model's guess.
+static bool named_lately(const char *loc)
+{
+    static const char *const VAGUE[] = { "here", "there", "your", "where", "wherever", "current", "location",
+                                         "home", "local", "city", "town", "area", "near", "place", "default" };
+    char w[48];
+    for (const char *p = loc; *p;) {
+        size_t n = 0;
+        while (*p && !isalnum((unsigned char)*p)) p++;
+        while (*p && isalnum((unsigned char)*p)) { if (n < sizeof(w) - 1) w[n++] = *p; p++; }
+        w[n] = 0;
+        bool vague = n < 4;
+        for (size_t i = 0; !vague && i < sizeof(VAGUE) / sizeof(*VAGUE); i++) vague = !strcasecmp(w, VAGUE[i]);
+        if (vague) continue;
+        int seen = 0;
+        for (int i = cJSON_GetArraySize(s_history) - 1; i >= 0 && seen < 3; i--) {
+            const cJSON *m = cJSON_GetArrayItem(s_history, i);
+            if (strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(m, "role")) ?: "", "user")) continue;
+            seen++;
+            const char *c = cJSON_GetStringValue(cJSON_GetObjectItem(m, "content"));
+            if (c && strcasestr(c, w)) return true;
+        }
+    }
+    return false;
+}
+
+// A tool's "location" the user didn't name (weather, sunrise, "near here"): where this Facet is
+// instead, when it knows. A small model guesses a city otherwise, often New York.
+static void fix_location(char **args)
+{
+    char place[DEV_PLACE_MAX + 1];
+    dev_place(place, sizeof(place), NULL, 0);
+    if (!place[0] || !*args) return;
+    cJSON *a = cJSON_Parse(*args);
+    const cJSON *l = cJSON_GetObjectItem(a, "location");
+    if (cJSON_IsString(l) && strcasecmp(l->valuestring, place) && !named_lately(l->valuestring)) {
+        ESP_LOGI(TAG, "location %s -> %s (not said)", l->valuestring, place);
+        cJSON_ReplaceItemInObject(a, "location", cJSON_CreateString(place));
+        char *fixed = cJSON_PrintUnformatted(a);
+        if (fixed) { free(*args); *args = fixed; }
+    }
+    cJSON_Delete(a);
 }
 
 // This turn's tools: the tool server's, as many as the model server in use takes (tools_mode),
@@ -1240,10 +1285,15 @@ static char *chat(const char *user_text, uint32_t gen)
     size_t nl = 0;
     if (time_line(line, sizeof(line))) append(&note, &nl, line);
     const char *room = dev_room();   // where it is, like web/brain.js hereLine
-    if (room && *room) {
-        if (!strncasecmp(room, "the ", 4)) room += 4;
+    char place[DEV_PLACE_MAX + 1], psrc[4];
+    dev_place(place, sizeof(place), psrc, sizeof(psrc));
+    if ((room && *room) || place[0]) {
+        if (room && !strncasecmp(room, "the ", 4)) room += 4;
         if (nl) append(&note, &nl, "\n\n");
-        append(&note, &nl, "You're in the "); append(&note, &nl, room); append(&note, &nl, ".");
+        append(&note, &nl, "You're");
+        if (room && *room) { append(&note, &nl, " in the "); append(&note, &nl, room); if (place[0]) append(&note, &nl, ","); }
+        if (place[0]) { append(&note, &nl, !strcmp(psrc, "ip") ? " around " : " in "); append(&note, &nl, place); }
+        append(&note, &nl, ".");
     }
     char others[sizeof(s_others)];
     others_copy(others, sizeof(others));
@@ -1348,6 +1398,7 @@ static char *chat(const char *user_text, uint32_t gen)
         cJSON *seen = NULL;                      // pictures: a user message after the tool results
         for (int k = 0; k < n; k++) {
             cJSON *pics = see ? cJSON_CreateArray() : NULL;
+            fix_location(&calls[k].args);
             char *out = !calls[k].name[0] || gen != s_gen ? strdup("Tool error: no tool named")
                       : !strcmp(calls[k].name, "show_picture") ? show_picture(calls[k].args)
                       : mcp_call_seen(calls[k].name, calls[k].args, pics);
@@ -1544,6 +1595,36 @@ static bool client_url(const char *path, char *out, size_t n)
     return server_url(q, out, n);
 }
 
+// Where it is, roughly, from its internet address: a city and region from a free lookup service
+// (no key), the second when the first doesn't answer. Often a town or two off, so a place set by
+// hand (Devices page) always wins. True once it has one.
+static bool look_up_place(void)
+{
+    static const char *const URLS[] = { "https://get.geojs.io/v1/ip/geo.json", "https://ipwho.is/" };
+    EXT_RAM_BSS_ATTR static char buf[2048];
+    for (size_t i = 0; i < sizeof(URLS) / sizeof(*URLS); i++) {
+        esp_http_client_config_t cfg = { .crt_bundle_attach = esp_crt_bundle_attach, .url = URLS[i], .timeout_ms = 5000 };
+        esp_http_client_handle_t h = esp_http_client_init(&cfg);
+        if (!h) continue;
+        int n = -1;
+        if (esp_http_client_open(h, 0) == ESP_OK && esp_http_client_fetch_headers(h) >= 0 && esp_http_client_get_status_code(h) == 200) {
+            n = 0;
+            for (int r; n < (int)sizeof(buf) - 1 && (r = esp_http_client_read(h, buf + n, sizeof(buf) - 1 - n)) > 0;) n += r;
+        }
+        esp_http_client_cleanup(h);
+        if (n <= 0) continue;
+        buf[n] = 0;
+        cJSON *j = cJSON_Parse(buf);
+        const char *city = cJSON_GetStringValue(cJSON_GetObjectItem(j, "city")), *region = cJSON_GetStringValue(cJSON_GetObjectItem(j, "region"));
+        char place[DEV_PLACE_MAX + 1] = "";
+        if (city && *city) snprintf(place, sizeof(place), region && *region && strcmp(region, city) ? "%s, %s" : "%s", city, region);
+        cJSON_Delete(j);
+        if (place[0] && dev_set_place(place, "ip") == ESP_OK) return true;
+    }
+    ESP_LOGW(TAG, "couldn't look up where it is");
+    return false;
+}
+
 // POST to the tool server; the answer in resp (n bytes, or -1).
 static int server_post(const char *url, char *resp, size_t cap)
 {
@@ -1594,9 +1675,21 @@ static void reminder_task(void *arg)
     const persona_t *said_hello = NULL;
     bool was_asleep = true;
     int next_try = 0;                           // after a failed check-in, try again in 20 s
+    int place_due = 5, place_tried = -600;
     for (int tick = 1;; tick++) {
         vTaskDelay(pdMS_TO_TICKS(1000));
         bool asleep = ui_asleep();
+        // Where it is, while not set by hand: soon after it joins a network (it may have moved),
+        // then every 6 hours; unknown (cleared on the Devices page), within a minute.
+        if (!net_connected()) place_due = tick + 5;
+        else {
+            char place[DEV_PLACE_MAX + 1], src[4];
+            dev_place(place, sizeof(place), src, sizeof(src));
+            if (strcmp(src, "set") && (tick >= place_due || (!place[0] && tick - place_tried >= 60))) {
+                place_tried = tick;
+                place_due = tick + (look_up_place() ? 6 * 3600 : 600);
+            }
+        }
         if (tick % 20 == 0 && net_connected()) mcp_check();   // a list from Devices; back to the first server
         // Check in when it comes on, wakes or changes persona (messages kept for this persona
         // come at once), then every 20 s (who else is on).
