@@ -78,3 +78,11 @@ test("tool servers: the pack's, the primary, and origins", () => {
   assert.equal(originOf("http://toolbox.local:8282/voice/sse"), "http://toolbox.local:8282");
   assert.equal(originOf(""), "");
 });
+
+test("tool servers: a JSON-RPC result from a JSON or an SSE body", async () => {
+  const { rpcResult } = await import("../web/toolservers.js");
+  assert.deepEqual(rpcResult('{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"a"}]}}'), { tools: [{ name: "a" }] });
+  assert.deepEqual(rpcResult('event: message\ndata: {"jsonrpc":"2.0","id":2,"result":{"tools":[]}}\n\n'), { tools: [] });
+  assert.equal(rpcResult('{"jsonrpc":"2.0","id":2,"error":{"message":"no"}}'), null);
+  assert.equal(rpcResult(""), null);
+});

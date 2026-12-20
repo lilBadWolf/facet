@@ -747,7 +747,8 @@ function renderTools() {
     }
     li.append(acts);
     li.append(el("div", "models" + (s.ok === false ? " err" : ""),
-      s.ok ? (s.url === active && brain.toolNames ? `${brain.toolNames.size} tools.` : "Answering.")
+      s.ok ? (s.url === active && brain.toolNames ? `${brain.toolNames.size} tools${s.tools != null && s.tools !== brain.toolNames.size ? ` (of ${s.tools})` : ""}.`
+        : s.tools != null ? `${s.tools} tools.` : "Answering.")
         : s.ok === false ? `Not answering (${s.error}).` : toolHub.checked ? "" : "Checking…"));
     return li;
   }));
