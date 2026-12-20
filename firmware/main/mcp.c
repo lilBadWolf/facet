@@ -5,6 +5,12 @@
 // The app's pack names the legacy SSE endpoint (…/voice/sse); the same tools are served over
 // Streamable HTTP at …/voice/mcp (the tool server offers both), so a URL ending in /sse is
 // rewritten to /mcp here.
+//
+// Tool servers: the board's own list (Devices page, POST /api/device {"tools": [...]}, kept in
+// NVS) in order, or with none, the pack's tools.url. One is in use at a time: the first, until it
+// stops answering; then the next that answers, and back to the first once it answers again (checked
+// every minute). A list of one never falls back. The session (s_lock) is shared by the brain task
+// and the reminder task; other tasks copy the URL and key in use (snap) and go straight to it.
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -13,6 +19,9 @@
 #include "esp_crt_bundle.h"   // https:// servers: certificates checked against the public CAs
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
+#include "esp_attr.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "mbedtls/base64.h"
 #include "facet.h"
 #include "mcp.h"
@@ -23,13 +32,43 @@ static const char *TAG = "mcp";
 #define BODY_MAX (256 * 1024)            // a tool result is trimmed far below this anyway
 #define TOOLS_TTL_US (5LL * 60 * 1000000) // re-list now and then: Home Assistant's tools come and go
 
-static char s_url[192];
+#define LIST_MAX 4
+#define BACK_US (60LL * 1000000)          // how often a board on a later server tries its first again
+#define PROBE_MS 4000                     // a server that may be away gets this long to answer
+
+typedef struct { char url[192]; char key[160]; } tsrv_t;
+static tsrv_t s_pack;                     // the pack's tools.url and tools.api_key
+EXT_RAM_BSS_ATTR static tsrv_t s_list[LIST_MAX], s_pend[LIST_MAX];
+static int s_n, s_active;                 // s_n 0: the pack's server
+static int s_pend_n = -1;                 // a list from POST /api/device, taken at the next request
+static int64_t s_back_at;
+static char s_url[192], s_key[160];       // the server in use: written under s_mux (use)
+static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
+static SemaphoreHandle_t s_lock;          // the session: requests and moving between servers
+static int s_timeout_ms = 30000;
 static char s_session[96];
-static const char *s_key;                // tools.api_key, in the pack (kept for good): see http_auth
 static int s_next_id = 1;
-static cJSON *s_tools;                   // OpenAI-format tool definitions, allowed ones only
+static cJSON *s_tools;                    // OpenAI-format tool definitions, allowed ones only
 static int64_t s_tools_at;
+static volatile bool s_relist;            // moved to another server: list its tools again
 static bool s_has_memory, s_can_remember;
+
+// The server in use, copied (either may be NULL).
+static void snap(char *url, char *key)
+{
+    taskENTER_CRITICAL(&s_mux);
+    if (url) strcpy(url, s_url);
+    if (key) strcpy(key, s_key);
+    taskEXIT_CRITICAL(&s_mux);
+}
+
+// Where the path starts in a URL (its origin's length).
+static size_t origin_len(const char *u)
+{
+    const char *scheme = strstr(u, "://");
+    const char *path = scheme ? strchr(scheme + 3, '/') : NULL;
+    return path ? (size_t)(path - u) : strlen(u);
+}
 
 typedef struct { char *buf; size_t len, cap; char session[96]; } resp_t;
 
@@ -91,7 +130,7 @@ static cJSON *post(const char *method, cJSON *params, int id, int *status, char 
     cJSON_Delete(msg);
 
     resp_t r = {0};
-    esp_http_client_config_t cfg = { .crt_bundle_attach = esp_crt_bundle_attach, .url = s_url, .method = HTTP_METHOD_POST, .timeout_ms = 30000,
+    esp_http_client_config_t cfg = { .crt_bundle_attach = esp_crt_bundle_attach, .url = s_url, .method = HTTP_METHOD_POST, .timeout_ms = s_timeout_ms,
                                      .buffer_size = 2048, .event_handler = on_event, .user_data = &r };
     esp_http_client_handle_t h = esp_http_client_init(&cfg);
     esp_http_client_set_header(h, "Content-Type", "application/json");
@@ -118,7 +157,7 @@ static cJSON *post(const char *method, cJSON *params, int id, int *status, char 
     return result;
 }
 
-static bool initialize(void)
+static bool initialize(int *status)
 {
     s_session[0] = 0;
     cJSON *p = cJSON_CreateObject();
@@ -127,49 +166,228 @@ static bool initialize(void)
     cJSON *ci = cJSON_AddObjectToObject(p, "clientInfo");
     cJSON_AddStringToObject(ci, "name", "facet-device");
     cJSON_AddStringToObject(ci, "version", "1.0");
-    int st;
-    cJSON *res = post("initialize", p, s_next_id++, &st, NULL);
-    if (!res) { ESP_LOGW(TAG, "initialize failed (HTTP %d) at %s", st, s_url); return false; }
+    cJSON *res = post("initialize", p, s_next_id++, status, NULL);
+    if (!res) { ESP_LOGW(TAG, "initialize failed (HTTP %d) at %s", *status, s_url); return false; }
     cJSON_Delete(res);
+    int st;
     post("notifications/initialized", NULL, 0, &st, NULL);
     return true;
 }
 
+// Puts a server in use (a new session starts at the next request).
+static void use(const tsrv_t *t)
+{
+    char raw[192], url[192];
+    strlcpy(raw, t->url, sizeof(raw));
+    size_t n = strlen(raw);
+    if (n > 4 && !strcmp(raw + n - 4, "/sse")) strcpy(raw + n - 4, "/mcp");
+    url[0] = 0;
+    if (raw[0]) net_resolve_url(raw, url, sizeof(url));
+    taskENTER_CRITICAL(&s_mux);
+    strcpy(s_url, url);
+    strcpy(s_key, t->key);
+    taskEXIT_CRITICAL(&s_mux);
+    s_session[0] = 0;
+    s_relist = true;
+}
+
+// Whether server i answers now (it's left in use when it does).
+static bool try_server(int i)
+{
+    use(&s_list[i]);
+    s_timeout_ms = PROBE_MS;
+    int st;
+    bool ok = initialize(&st);
+    s_timeout_ms = 30000;
+    return ok;
+}
+
+// A failed request's status that means the server is away, not that it said no.
+static bool away(int st) { return st <= 0 || (st >= 502 && st <= 504); }
+
+// The server in use stopped answering: the next one in the list that answers. Under s_lock.
+static bool failover(void)
+{
+    if (s_n < 2) return false;
+    int was = s_active;
+    for (int k = 1; k < s_n; k++) {
+        int i = (was + k) % s_n;
+        if (try_server(i)) {
+            s_active = i;
+            s_back_at = esp_timer_get_time() + BACK_US;
+            ESP_LOGW(TAG, "tool server %s isn't answering: on %s", s_list[was].url, s_list[i].url);
+            return true;
+        }
+    }
+    use(&s_list[was]);
+    return false;
+}
+
+// A list sent from the Devices page, and back to the first server when it answers again. Under s_lock.
+static void settle(void)
+{
+    if (s_pend_n >= 0) {
+        taskENTER_CRITICAL(&s_mux);
+        int n = s_pend_n;
+        memcpy(s_list, s_pend, sizeof(tsrv_t) * n);
+        s_pend_n = -1;
+        taskEXIT_CRITICAL(&s_mux);
+        s_n = n;
+        s_active = 0;
+        use(n ? &s_list[0] : &s_pack);
+    }
+    if (s_active > 0 && esp_timer_get_time() >= s_back_at) {
+        if (try_server(0)) { ESP_LOGI(TAG, "tool server %s answers again: back on it", s_list[0].url); s_active = 0; }
+        else { use(&s_list[s_active]); s_back_at = esp_timer_get_time() + BACK_US; }
+    }
+}
+
 // A request in the session, starting one if needed, and once more after a lost session (the
 // server restarted: it answers 404 to an unknown session id).
-static cJSON *request(const char *method, cJSON *params, char **error)
+static cJSON *attempt(const char *method, cJSON *params, char **error, int *st)
 {
+    *st = 0;
     if (!s_url[0]) { cJSON_Delete(params); return NULL; }
-    if (!s_session[0] && !initialize()) { cJSON_Delete(params); return NULL; }
+    if (!s_session[0] && !initialize(st)) { cJSON_Delete(params); return NULL; }
     cJSON *again = params ? cJSON_Duplicate(params, true) : NULL;
-    int st;
-    cJSON *res = post(method, params, s_next_id++, &st, error);
-    if (!res && (st == 404 || st == 400) && initialize()) res = post(method, again, s_next_id++, &st, error);
+    cJSON *res = post(method, params, s_next_id++, st, error);
+    if (!res && (*st == 404 || *st == 400) && initialize(st)) res = post(method, again, s_next_id++, st, error);
     else cJSON_Delete(again);
     return res;
 }
 
-void mcp_init(void)
+// The same on the next server that answers when this one is away.
+static cJSON *request(const char *method, cJSON *params, char **error)
 {
-    const cJSON *tools = cJSON_GetObjectItem(pack_settings(), "tools");
-    const char *u = cJSON_GetStringValue(cJSON_GetObjectItem(tools, "url"));
-    if (!u || !*u) { ESP_LOGI(TAG, "no tool server set"); return; }
-    char raw[192];
-    strlcpy(raw, u, sizeof(raw));
-    size_t n = strlen(raw);
-    if (n > 4 && !strcmp(raw + n - 4, "/sse")) strcpy(raw + n - 4, "/mcp");
-    net_resolve_url(raw, s_url, sizeof(s_url));
-    s_key = cJSON_GetStringValue(cJSON_GetObjectItem(tools, "api_key"));
-    ESP_LOGI(TAG, "tool server: %s%s", s_url, s_key && *s_key ? " (with a key)" : "");
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    settle();
+    cJSON *again = params ? cJSON_Duplicate(params, true) : NULL;
+    int st;
+    cJSON *res = attempt(method, params, error, &st);
+    if (!res && away(st) && failover()) res = attempt(method, again, error, &st);
+    else cJSON_Delete(again);
+    xSemaphoreGive(s_lock);
+    return res;
 }
 
-void mcp_auth(esp_http_client_handle_t h) { http_auth(h, s_key); }
+// A list as POST /api/device {"tools": [...]} sends it, or as kept in NVS: up to LIST_MAX of
+// {"url": "http(s)://…", "key"}. The count, or -1 when it isn't one.
+static int parse_list(const cJSON *list, tsrv_t *out)
+{
+    if (!cJSON_IsArray(list) || cJSON_GetArraySize(list) > LIST_MAX) return -1;
+    int n = 0;
+    const cJSON *e;
+    cJSON_ArrayForEach(e, list) {
+        const char *u = cJSON_GetStringValue(cJSON_GetObjectItem(e, "url"));
+        const cJSON *k = cJSON_GetObjectItem(e, "key");
+        if (!u || strlen(u) >= sizeof(out->url) || (strncmp(u, "http://", 7) && strncmp(u, "https://", 8))
+            || (k && (!cJSON_IsString(k) || strlen(k->valuestring) >= sizeof(out->key)))) return -1;
+        strlcpy(out[n].url, u, sizeof(out->url));
+        strlcpy(out[n].key, k ? k->valuestring : "", sizeof(out->key));
+        n++;
+    }
+    return n;
+}
+
+esp_err_t mcp_set_servers(const cJSON *list)
+{
+    EXT_RAM_BSS_ATTR static tsrv_t tmp[LIST_MAX];
+    int n = parse_list(list, tmp);
+    if (n < 0) return ESP_ERR_INVALID_ARG;
+    cJSON *clean = cJSON_CreateArray();
+    for (int i = 0; i < n; i++) {
+        cJSON *o = cJSON_CreateObject();
+        cJSON_AddStringToObject(o, "url", tmp[i].url);
+        cJSON_AddStringToObject(o, "key", tmp[i].key);
+        cJSON_AddItemToArray(clean, o);
+    }
+    char *json = n ? cJSON_PrintUnformatted(clean) : NULL;
+    cJSON_Delete(clean);
+    esp_err_t err = dev_set_tool_servers(json);
+    free(json);
+    if (err != ESP_OK) return err;
+    taskENTER_CRITICAL(&s_mux);
+    memcpy(s_pend, tmp, sizeof(tsrv_t) * n);
+    s_pend_n = n;
+    taskEXIT_CRITICAL(&s_mux);
+    if (n) ESP_LOGI(TAG, "tool servers: %d, first %s", n, tmp[0].url);
+    else ESP_LOGI(TAG, "tool servers: the pack's");
+    return ESP_OK;
+}
+
+void mcp_servers_info(cJSON *o)
+{
+    cJSON *a = cJSON_AddArrayToObject(o, "tools");
+    taskENTER_CRITICAL(&s_mux);
+    bool pend = s_pend_n >= 0;
+    int n = pend ? s_pend_n : s_n, active = pend ? 0 : s_active;
+    EXT_RAM_BSS_ATTR static tsrv_t copy[LIST_MAX];
+    memcpy(copy, pend ? s_pend : s_list, sizeof(tsrv_t) * n);
+    taskEXIT_CRITICAL(&s_mux);
+    for (int i = 0; i < n; i++) {
+        cJSON *v = cJSON_CreateObject();
+        cJSON_AddStringToObject(v, "url", copy[i].url);
+        cJSON_AddBoolToObject(v, "key", copy[i].key[0] != 0);
+        cJSON_AddItemToArray(a, v);
+    }
+    cJSON_AddNumberToObject(o, "tool", n ? active : -1);
+}
+
+void mcp_check(void)
+{
+    if (xSemaphoreTake(s_lock, 0) != pdTRUE) return;      // a request is under way: it does the same
+    settle();
+    xSemaphoreGive(s_lock);
+}
+
+void mcp_unreachable(void)
+{
+    if (xSemaphoreTake(s_lock, 0) != pdTRUE) return;
+    failover();
+    xSemaphoreGive(s_lock);
+}
+
+bool mcp_origin(const char *path, char *out, size_t n)
+{
+    char u[192];
+    snap(u, NULL);
+    if (!u[0]) return false;
+    snprintf(out, n, "%.*s%s", (int)origin_len(u), u, path);
+    return true;
+}
+
+void mcp_init(void)
+{
+    s_lock = xSemaphoreCreateMutex();
+    const cJSON *tools = cJSON_GetObjectItem(pack_settings(), "tools");
+    strlcpy(s_pack.url, cJSON_GetStringValue(cJSON_GetObjectItem(tools, "url")) ?: "", sizeof(s_pack.url));
+    strlcpy(s_pack.key, cJSON_GetStringValue(cJSON_GetObjectItem(tools, "api_key")) ?: "", sizeof(s_pack.key));
+    const char *kept = dev_tool_servers();
+    cJSON *list = kept ? cJSON_Parse(kept) : NULL;
+    int n = list ? parse_list(list, s_list) : -1;
+    cJSON_Delete(list);
+    s_n = n > 0 ? n : 0;
+    use(s_n ? &s_list[0] : &s_pack);
+    if (!s_url[0]) ESP_LOGI(TAG, "no tool server set");
+    else ESP_LOGI(TAG, "tool server: %s%s%s", s_url, s_key[0] ? " (with a key)" : "",
+                  s_n > 1 ? ", then others" : s_n ? " (this board's own)" : "");
+}
+
+void mcp_auth(esp_http_client_handle_t h)
+{
+    char k[160];
+    snap(NULL, k);
+    http_auth(h, k);
+}
 
 const cJSON *mcp_tools(void)
 {
-    if (!s_url[0]) return NULL;
+    char u[192];
+    snap(u, NULL);
+    if (!u[0] && s_pend_n < 0) return NULL;
     int64_t now = esp_timer_get_time();
-    if (s_tools && now - s_tools_at < TOOLS_TTL_US) return s_tools;
+    if (s_tools && !s_relist && now - s_tools_at < TOOLS_TTL_US) return s_tools;
+    s_relist = false;
 
     const cJSON *allow = cJSON_GetObjectItem(cJSON_GetObjectItem(pack_settings(), "tools"), "allow");
     bool any_allow = cJSON_GetArraySize(allow) > 0;
@@ -341,19 +559,18 @@ static void query_value(char *out, size_t n, const char *v)
 // Who said this, by voice (the tool server's POST /voices/identify): their name (malloc'd), or
 // NULL when the voice isn't known, there was too little speech, or the server has no voice
 // recognition. present: the people known to be in the room ("Sam, Ana"), which lets an unnamed
-// voice heard with one person, again and again, become theirs. Safe from any task: s_url is only
-// written by mcp_init.
+// voice heard with one person, again and again, become theirs. Safe from any task (snap).
 char *mcp_voice(const int16_t *pcm, size_t samples, int rate, const char *present)
 {
-    if (!s_url[0] || !samples) return NULL;
-    const char *scheme = strstr(s_url, "://");
-    const char *path = scheme ? strchr(scheme + 3, '/') : NULL;
-    size_t origin = path ? (size_t)(path - s_url) : strlen(s_url);
+    char su[192], sk[160];
+    snap(su, sk);
+    if (!su[0] || !samples) return NULL;
+    size_t origin = origin_len(su);
     char name[96], room[96], with[256], u[512];
     query_value(name, sizeof(name), net_name());
     query_value(room, sizeof(room), dev_room());
     query_value(with, sizeof(with), present);
-    snprintf(u, sizeof(u), "%.*s/voices/identify?client=%s&room=%s&present=%s", (int)origin, s_url, name, room, with);
+    snprintf(u, sizeof(u), "%.*s/voices/identify?client=%s&room=%s&present=%s", (int)origin, su, name, room, with);
 
     uint32_t data = samples * 2;
     uint8_t wav[44];
@@ -367,7 +584,7 @@ char *mcp_voice(const int16_t *pcm, size_t samples, int rate, const char *presen
     esp_http_client_handle_t h = esp_http_client_init(&cfg);
     if (!h) return NULL;
     esp_http_client_set_header(h, "Content-Type", "audio/wav");
-    http_auth(h, s_key);
+    http_auth(h, sk);
     char *who = NULL;
     if (esp_http_client_open(h, 44 + data) == ESP_OK) {
         esp_http_client_write(h, (const char *)wav, 44);
@@ -470,10 +687,10 @@ uint16_t *mcp_picture(const char *find, const char *url, const char *data, int m
                       int *w, int *h, char *title, size_t tl)
 {
     title[0] = 0;
-    if (!s_url[0]) { strlcpy(title, "There's no tool server to get pictures from.", tl); return NULL; }
-    const char *scheme = strstr(s_url, "://");
-    const char *path = scheme ? strchr(scheme + 3, '/') : NULL;
-    size_t origin = path ? (size_t)(path - s_url) : strlen(s_url);
+    char su[192], sk[160];
+    snap(su, sk);
+    if (!su[0]) { strlcpy(title, "There's no tool server to get pictures from.", tl); return NULL; }
+    size_t origin = origin_len(su);
     uint8_t *body = NULL;
     size_t body_len = 0;
     char q[640];
@@ -494,7 +711,7 @@ uint16_t *mcp_picture(const char *find, const char *url, const char *data, int m
         snprintf(q, sizeof(q), "&%s=%s", find ? "find" : "url", v);
     }
     char u[800];
-    snprintf(u, sizeof(u), "%.*s/picture?w=%d&h=%d%s", (int)origin, s_url, max_w, max_h, q);
+    snprintf(u, sizeof(u), "%.*s/picture?w=%d&h=%d%s", (int)origin, su, max_w, max_h, q);
     pic_head_t ph = {0};
     esp_http_client_config_t cfg = { .crt_bundle_attach = esp_crt_bundle_attach, .url = u,
                                      .method = body ? HTTP_METHOD_POST : HTTP_METHOD_GET, .timeout_ms = 15000, .buffer_size = 2048,
@@ -502,7 +719,7 @@ uint16_t *mcp_picture(const char *find, const char *url, const char *data, int m
     esp_http_client_handle_t hc = esp_http_client_init(&cfg);
     if (!hc) { free(body); return NULL; }
     if (body) esp_http_client_set_header(hc, "Content-Type", "image/jpeg");
-    http_auth(hc, s_key);
+    http_auth(hc, sk);
     uint16_t *px = NULL;
     if (esp_http_client_open(hc, body ? (int)body_len : 0) == ESP_OK) {
         for (size_t off = 0; body && off < body_len; ) {
@@ -539,20 +756,20 @@ uint16_t *mcp_picture(const char *find, const char *url, const char *data, int m
 bool mcp_gif(const char *find, int max, const char *path, char *title, size_t tl)
 {
     title[0] = 0;
-    if (!s_url[0]) { strlcpy(title, "There's no tool server to get GIFs from.", tl); return false; }
-    const char *scheme = strstr(s_url, "://");
-    const char *pth = scheme ? strchr(scheme + 3, '/') : NULL;
-    size_t origin = pth ? (size_t)(pth - s_url) : strlen(s_url);
+    char su[192], sk[160];
+    snap(su, sk);
+    if (!su[0]) { strlcpy(title, "There's no tool server to get GIFs from.", tl); return false; }
+    size_t origin = origin_len(su);
     char v[256], u[512];
     query_value(v, sizeof(v), find ? find : "");
     if (!v[0]) { strlcpy(title, "Say what GIF to show.", tl); return false; }
-    snprintf(u, sizeof(u), "%.*s/picture/gif?max=%d&rating=%s&find=%s", (int)origin, s_url, max, dev_gifs(), v);
+    snprintf(u, sizeof(u), "%.*s/picture/gif?max=%d&rating=%s&find=%s", (int)origin, su, max, dev_gifs(), v);
     pic_head_t ph = {0};
     esp_http_client_config_t cfg = { .crt_bundle_attach = esp_crt_bundle_attach, .url = u, .method = HTTP_METHOD_GET,
                                      .timeout_ms = 30000, .buffer_size = 2048, .event_handler = on_pic_header, .user_data = &ph };
     esp_http_client_handle_t hc = esp_http_client_init(&cfg);
     if (!hc) return false;
-    http_auth(hc, s_key);
+    http_auth(hc, sk);
     bool ok = false;
     if (esp_http_client_open(hc, 0) == ESP_OK) {
         int64_t len = esp_http_client_fetch_headers(hc);

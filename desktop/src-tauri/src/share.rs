@@ -42,7 +42,7 @@ pub const TAILSCALE_PORT: u16 = 47617;
 #[serde(rename_all = "camelCase", default)]
 pub struct ShareConfig {
     pub mode: String, // "off" | "lan" | "tailscale"
-    /// The model servers, in the page's order (chat on one, voices on another, …).
+    /// The model servers this computer uses, primary first (more than one: it falls back to them).
     pub servers: Vec<ModelServer>,
     pub mcp_url: String,
     /// The MCP server's key, added to every relayed MCP call (see `auth_header`).
@@ -59,13 +59,17 @@ pub struct ShareConfig {
 pub struct ModelServer {
     pub url: String,
     pub key: String,
+    /// The app's model picks on this server ("" = its default): a shared page uses the same.
+    pub chat: String,
+    pub stt: String,
+    pub tts: String,
 }
 
 impl ShareConfig {
     fn model_servers(&self) -> Vec<ModelServer> {
         let list: Vec<ModelServer> = self.servers.iter().filter(|s| !s.url.is_empty()).cloned().collect();
         if list.is_empty() && !self.model_url.is_empty() {
-            return vec![ModelServer { url: self.model_url.clone(), key: self.api_key.clone() }];
+            return vec![ModelServer { url: self.model_url.clone(), key: self.api_key.clone(), ..Default::default() }];
         }
         list
     }
@@ -362,9 +366,13 @@ async fn handle(State(ctx): State<Arc<Ctx>>, req: Request) -> Response {
             u if u.trim_end_matches('/').ends_with("/sse") => "/_api/mcp/sse",
             _ => "/_api/mcp",
         };
-        // "model" is for pages from before there could be several: it's server 0.
+        // "model" is for pages from before there could be several: it's server 0. "models" for
+        // pages from before per-server picks; "servers" carries each one's picks, in order.
         let models: Vec<String> = (0..up.servers.len()).map(|i| format!("/_api/model/{i}")).collect();
-        let body = serde_json::json!({ "model": "/_api/model", "models": models, "mcp": mcp }).to_string();
+        let servers: Vec<serde_json::Value> = up.servers.iter().enumerate()
+            .map(|(i, s)| serde_json::json!({ "url": format!("/_api/model/{i}"), "chat": s.chat, "stt": s.stt, "tts": s.tts }))
+            .collect();
+        let body = serde_json::json!({ "model": "/_api/model", "models": models, "servers": servers, "mcp": mcp }).to_string();
         return Response::builder()
             .header(header::CONTENT_TYPE, "application/json")
             .header(header::CACHE_CONTROL, "no-store")

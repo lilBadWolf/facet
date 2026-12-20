@@ -19,6 +19,7 @@
 #include "facet.h"
 #include "storage.h"
 #include "ready.h"
+#include "mcp.h"
 
 static const char *TAG = "server";
 
@@ -160,6 +161,8 @@ static esp_err_t on_info(httpd_req_t *req)
     cJSON_AddStringToObject(o, "transition", dev_fade() ? "fade" : "swipe");
     cJSON_AddStringToObject(o, "gifs", dev_gifs());
     cJSON_AddBoolToObject(o, "pin", *dev_pin() != 0);
+    brain_servers_info(o);
+    mcp_servers_info(o);
     // Why it last started (a surprise restart shows here: "panic", "brownout", "watchdog").
     static const char *const why[] = { [ESP_RST_POWERON] = "power on", [ESP_RST_SW] = "restart", [ESP_RST_PANIC] = "panic",
         [ESP_RST_INT_WDT] = "watchdog", [ESP_RST_TASK_WDT] = "watchdog", [ESP_RST_WDT] = "watchdog",
@@ -532,7 +535,9 @@ static esp_err_t on_name(httpd_req_t *req)
 
 // Volume, brightness, persona change: {"volume": 0..100, "idle_volume": 0..100 (% of volume), "brightness": 10..100,
 // "transition": "swipe" | "fade", "room": "Kitchen", "gifs": "g" | "pg" | "pg-13" | "r" | "off",
-// "idle": {idle lines' schedule, as set_idle takes it}, "captions": bool, "follow_up": bool}, any of
+// "idle": {idle lines' schedule, as set_idle takes it}, "captions": bool, "follow_up": bool,
+// "servers": [{url, key, chat, stt, tts}, …] (its model servers in order; [] for the pack's),
+// "tools": [{url, key}, …] (its tool servers in order; [] for the pack's)}, any of
 // them. Applied at once.
 static esp_err_t on_device(httpd_req_t *req)
 {
@@ -541,9 +546,10 @@ static esp_err_t on_device(httpd_req_t *req)
                 *t = cJSON_GetObjectItem(j, "transition"), *rm = cJSON_GetObjectItem(j, "room"),
                 *gf = cJSON_GetObjectItem(j, "gifs"), *iv = cJSON_GetObjectItem(j, "idle_volume"),
                 *il = cJSON_GetObjectItem(j, "idle"), *cp = cJSON_GetObjectItem(j, "captions"),
-                *fu = cJSON_GetObjectItem(j, "follow_up");
+                *fu = cJSON_GetObjectItem(j, "follow_up"), *sv = cJSON_GetObjectItem(j, "servers"),
+                *tl = cJSON_GetObjectItem(j, "tools");
     int fade = !t ? -1 : !cJSON_IsString(t) ? 2 : !strcmp(t->valuestring, "fade") ? 1 : !strcmp(t->valuestring, "swipe") ? 0 : 2;
-    esp_err_t err = !j || (!cJSON_IsNumber(v) && !cJSON_IsNumber(b) && !t && !rm && !gf && !iv && !il && !cp && !fu) ? ESP_ERR_INVALID_ARG
+    esp_err_t err = !j || (!cJSON_IsNumber(v) && !cJSON_IsNumber(b) && !t && !rm && !gf && !iv && !il && !cp && !fu && !sv && !tl) ? ESP_ERR_INVALID_ARG
         : (cJSON_IsNumber(v) || cJSON_IsNumber(b) || t) ? dev_set(cJSON_IsNumber(v) ? v->valueint : -1, cJSON_IsNumber(b) ? b->valueint : -1, fade)
         : ESP_OK;
     if (err == ESP_OK && rm) err = cJSON_IsString(rm) ? dev_set_room(rm->valuestring) : ESP_ERR_INVALID_ARG;
@@ -552,9 +558,11 @@ static esp_err_t on_device(httpd_req_t *req)
     if (err == ESP_OK && il) err = set_idle(il);
     if (err == ESP_OK && cp) err = cJSON_IsBool(cp) ? dev_set_flag(DEV_CAPTIONS, cJSON_IsTrue(cp)) : ESP_ERR_INVALID_ARG;
     if (err == ESP_OK && fu) err = cJSON_IsBool(fu) ? dev_set_flag(DEV_FOLLOW_UP, cJSON_IsTrue(fu)) : ESP_ERR_INVALID_ARG;
+    if (err == ESP_OK && sv) err = brain_set_servers(sv);
+    if (err == ESP_OK && tl) err = mcp_set_servers(tl);
     cJSON_Delete(j);
     if (err == ESP_ERR_INVALID_ARG)
-        return reply(req, "400 Bad Request", "{\"error\":\"volume and idle_volume are 0..100, brightness 10..100, transition swipe or fade, room up to 24 letters, digits, spaces and . _ ' -, gifs g, pg, pg-13, r or off, idle lines every 1..240 minutes with quiet hours as HH:MM, captions and follow_up true or false\"}");
+        return reply(req, "400 Bad Request", "{\"error\":\"volume and idle_volume are 0..100, brightness 10..100, transition swipe or fade, room up to 24 letters, digits, spaces and . _ ' -, gifs g, pg, pg-13, r or off, idle lines every 1..240 minutes with quiet hours as HH:MM, captions and follow_up true or false, servers up to 4 of {url: http(s)://…, key, chat, stt, tts}, tools up to 4 of {url: http(s)://…, key}\"}");
     if (err != ESP_OK) return reply(req, "500 Internal Server Error", "{\"error\":\"couldn't save it\"}");
     char out[224];
     snprintf(out, sizeof(out), "{\"volume\":%d,\"idle_volume\":%d,\"brightness\":%d,\"transition\":\"%s\",\"room\":\"%s\",\"gifs\":\"%s\"}",

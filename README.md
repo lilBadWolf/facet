@@ -17,8 +17,8 @@ It runs in two places, with the same personas and the same face engine:
 [omlx](docs/setup.md#omlx) on a Mac, but any OpenAI-compatible server works. It does speech-to-text (Parakeet), chat (qwen4, gemma4…) and speech
 (Qwen3-TTS, which clones each persona's voice from a short clip).
 Each face talks to it directly; there is no extra backend to run. Several servers work too
-(say chat on one machine, the voices on another): each request goes to the server holding
-its model. Optionally, personas can look things
+(say omlx on the Mac and a Raspberry Pi with offline models): each server has its own model
+picks, and each device uses one, optionally falling back to the next when it doesn't answer. Optionally, personas can look things
 up through an [MCP tool server](docs/tools.md) on the LAN, which also keeps the house's cameras,
 the people the Facets know by face and voice, and their memories. [What we run locally](docs/stack.md)
 lists the whole setup.

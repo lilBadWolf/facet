@@ -1,17 +1,23 @@
-// Model servers: one or more OpenAI-compatible servers (omlx, LM Studio, vLLM, Ollama…).
-// Each request goes to whichever server holds its model, so chat can live on one machine and
-// the voice models on another. Nobody assigns servers to roles: pick models, and the routing
-// follows.
+// Model servers: one or more OpenAI-compatible servers (omlx, LM Studio, vLLM, Ollama, piMCP…).
 //
-// settings.servers: [{ url: "http://192.168.1.50:1234/v1", key: "" }, …]; the first one is
-// where a request goes when no server is known to hold its model (e.g. before the first check).
-// settings.routes: { chat, stt, tts } -> a server url, when the same model is on more than one
-// server and Settings picked which (Qwen3-TTS on two machines, say).
+// Each server in Settings carries its own model picks:
+//   settings.servers: [{ url: "http://192.168.1.50:1234/v1", key: "", chat: "", stt: "", tts: "" }, …]
+// ("" = that job's default on that server, see defaultModel). Each device (this computer here,
+// each board on the Devices page) has an order: server urls, primary first; a server missing from
+// it is off for that device. No order = every server, in Settings' order. Fallback is optional:
+// without it a device uses its primary alone, and a board is sent just that one.
+//   settings.order: [url, …] | undefined      settings.fallback: true | false (off unless set)
+//
+// Everything goes to one server at a time: the primary, or with fallback on, the first in the
+// order that answers (the active one). When it stops answering, everything moves to the next;
+// when the first answers again, back to it.
+// Each server speaks with its own picks, so a server never holds two speech models at once.
 
 import { modelFor } from "./voices.js";
 import { authHeaders } from "./auth.js";
 
 const SEEN = "facet.server-models";   // url -> model ids, as last seen (finds a moved server)
+export const JOBS = ["chat", "stt", "tts"];
 
 // What a /models entry is for. omlx tags each one; other servers don't, so go by name.
 export function kindOf(m) {
@@ -30,13 +36,36 @@ export function visionOf(m) {
 
 export const hostOf = (url) => { try { return new URL(url).host; } catch { return url; } };
 
+// A server as Settings keeps it: every field there, picks "" when unset.
+export const serverEntry = (s) => ({ url: s.url, key: s.key || "", chat: s.chat || "", stt: s.stt || "", tts: s.tts || "" });
+
+// The servers a device uses, in its order (no order: all of them, as listed); without fallback,
+// just the first.
+export function ordered(servers, order, fallback = true) {
+  const list = Array.isArray(order) ? order.map((u) => servers.find((s) => s.url === u)).filter(Boolean) : servers;
+  return fallback ? list : list.slice(0, 1);
+}
+
+// The model a job uses on a server, given the ids of that kind the server holds (null: not
+// checked yet). Its pick when set. Otherwise: speech, the biggest Qwen3-TTS Base there (never
+// another speech model on its own, see voices.js); chat and speech-to-text, the pack's model when
+// the server has it, else the server's first of that kind.
+export function defaultModel(kind, ids, packDefault) {
+  if (kind === "tts") return modelFor(ids) || null;
+  if (!ids || !ids.length || ids.includes(packDefault)) return packDefault || null;
+  return ids[0];
+}
+
 export class ModelServers {
-  constructor(settings) {
+  constructor(settings, packDefaults = {}) {
     this.settings = settings;
-    this.state = new Map();              // url -> { ok, error, models: [{ id, kind }] }
+    this.defaults = packDefaults;       // { chat, stt }: the pack's models
+    this.state = new Map();             // url -> { ok, error, models: [{ id, kind, vision }] }
   }
 
   get list() { return this.settings.servers || []; }
+  // This device's servers, primary first (the primary alone without fallback).
+  get inUse() { return ordered(this.list, this.settings.order, !!this.settings.fallback); }
 
   headers(server, extra = {}) { return { ...authHeaders(server?.key), ...extra }; }
 
@@ -64,79 +93,99 @@ export class ModelServers {
     return this.list.map((s) => ({ ...s, ...(this.state.get(s.url) || { ok: null, models: [] }) }));
   }
 
-  get anyOk() { return this.report().some((s) => s.ok); }
+  get anyOk() { return this.inUse.some((s) => this.state.get(s.url)?.ok); }
 
-  // Models of one kind across all servers that answered: [{ id, url }], first server wins.
-  models(kind) {
-    const out = [], have = new Set();
-    for (const s of this.report()) {
-      for (const m of s.models) {
-        if (m.kind === kind && !have.has(m.id)) { have.add(m.id); out.push({ id: m.id, url: s.url }); }
-      }
-    }
-    return out;
+  // The server everything goes to: the first in this device's order that answers. Before any
+  // check, the first in the order; when none answers, still the first (its error says why).
+  get active() {
+    const use = this.inUse;
+    return use.find((s) => this.state.get(s.url)?.ok) || use[0] || null;
+  }
+  // Running on a fallback: the primary didn't answer at the last check.
+  get onFallback() { const a = this.active; return !!a && a !== this.inUse[0]; }
+
+  // The ids of one kind on a server (default: the active one); null before it's been checked.
+  modelsOn(server, kind) {
+    const st = server && this.state.get(server.url);
+    return st?.ok ? st.models.filter((m) => m.kind === kind).map((m) => m.id) : null;
+  }
+  ids(kind) { return this.checked ? this.modelsOn(this.active, kind) || [] : null; }
+
+  // The model a job uses on a server (default: the active one), or null when it has none.
+  modelFor(job, server = this.active) {
+    if (!server) return null;
+    if (server[job]) return server[job];
+    return defaultModel(job, this.modelsOn(server, job), this.defaults[job]);
   }
 
-  ids(kind) { return this.checked ? this.models(kind).map((m) => m.id) : null; }
-
-  // Whether a chat model takes pictures: true or false when its server says (omlx tags vision
-  // models "vlm"), null when no server says (worth a try).
+  // Whether a chat model takes pictures, by the active server's tags: true, false, or null when
+  // it doesn't say (worth a try).
   vision(model) {
-    for (const s of this.report()) {
-      const m = s.models.find((x) => x.id === model);
-      if (m && m.vision != null) return m.vision;
-    }
-    return null;
+    const m = this.state.get(this.active?.url)?.models.find((x) => x.id === model);
+    return m?.vision ?? null;
   }
 
-  has(model) { return this.report().some((s) => s.models.some((m) => m.id === model)); }
+  // Whether the active server holds this model.
+  has(model) { return !!this.state.get(this.active?.url)?.models.some((m) => m.id === model); }
 
-  // The server to send a request for this model to. role: "chat" | "stt" | "tts".
-  serverFor(model, role) {
-    const list = this.list;
-    const pin = list.find((s) => s.url === this.settings.routes?.[role]);
-    if (pin && (!this.state.get(pin.url)?.ok || this.state.get(pin.url).models.some((m) => m.id === model))) return pin;
-    const live = list.find((s) => this.state.get(s.url)?.models.some((m) => m.id === model));
-    if (live) return live;
-    const seen = loadSeen();             // not checked yet: where it was last time
-    return list.find((s) => seen[s.url]?.includes(model)) || list[0] || null;
+  // A request that failed on the active server: check them all again and move to the next one
+  // that answers. True when another server is active now (worth sending the request again).
+  async failover(url = this.active?.url) {
+    if (!url || this.inUse.length < 2) return false;
+    this.state.set(url, { ok: false, error: "stopped answering", models: [] });
+    await this.refresh(4000);
+    const now = this.active;
+    return !!now && now.url !== url && !!this.state.get(now.url)?.ok;
   }
 
-  url(model, path, role) {
-    const s = this.serverFor(model, role);
+  url(path) {
+    const s = this.active;
     if (!s) throw new Error("No model server is set. Add one in Settings ⚙.");
     return s.url.replace(/\/$/, "") + path;
   }
 }
 
-// ---- the device's share of it -------------------------------------------------------------
-// The firmware has no server list: one base_url, plus an optional base_url per job. From this
-// app's picks: the chat server is the main one; speech-to-text and voice get their own when
-// they live elsewhere. The voice model is the one this app speaks with (see voices.js).
-//
-// Keys go along: settings.<job>.api_key for a job with its own server, omlx.api_key for the
-// main one, tools.api_key for the MCP server. That's for the board only: export
-// withoutKeys(deviceSettings(…)), never the keys themselves.
-export function deviceSettings(base, settings, hub) {
+// ---- a board's share of it -----------------------------------------------------------------
+// A board keeps its own ordered list (Devices page, POST /api/device {"servers": [...]}): each
+// server with its key and this app's picks, a default pick spelled out where this app knows the
+// server's models. Keys go to the board itself, never into an exported pack.
+export function boardServers(hub, order, fallback = false) {
+  return ordered(hub.list, order, fallback).map((s) => {
+    const out = serverEntry(s);
+    for (const job of JOBS) if (!out[job]) out[job] = hub.modelFor(job, s) || "";
+    return out;
+  });
+}
+
+// What a board reports (GET /api/info "servers": no keys, "key": true when one is set) against
+// what this app would send it: the same servers, picks and keys present, in the same order.
+export function sameServers(reported, wanted) {
+  if (!Array.isArray(reported) || reported.length !== wanted.length) return false;
+  return wanted.every((w, i) => {
+    const r = reported[i] || {};
+    return r.url === w.url && !!r.key === !!w.key && JOBS.every((j) => (r[j] || "") === w[j]);
+  });
+}
+
+// The pack a board gets with its personas: one main server for boards without a list of their
+// own (firmware from before lists, or none set yet): this app's active server and its picks.
+// The tool server this app uses (toolservers.js; null = none) and its key go along, likewise for
+// boards without a tool list of their own. Export withoutKeys(deviceSettings(…)), never the keys.
+export function deviceSettings(base, hub, tool) {
   const s = structuredClone(base);
-  if (settings.mcpUrl !== undefined) s.tools = { ...s.tools, url: settings.mcpUrl };
-  if (settings.mcpKey && s.tools?.url) s.tools.api_key = settings.mcpKey;
-  else if (s.tools) delete s.tools.api_key;
-  if (!hub.anyOk) return s;                     // nothing known: leave the servers as they are
-  s.llm.model = settings.llmModel || s.llm.model;
-  s.stt.model = settings.sttModel || s.stt.model;
-  const tts = modelFor(hub.ids("tts"), settings.ttsModel);
-  if (tts) s.tts.model = tts;
-  const at = { llm: hub.serverFor(s.llm.model, "chat"), stt: hub.serverFor(s.stt.model, "stt"),
-    tts: tts ? hub.serverFor(tts, "tts") : null };
-  if (at.llm) s.omlx = { ...s.omlx, base_url: at.llm.url, api_key: at.llm.key || "" };
-  for (const job of ["llm", "stt", "tts"]) {
-    delete s[job].base_url; delete s[job].api_key;
-    if (at[job] && at[job].url !== s.omlx.base_url) {
-      s[job].base_url = at[job].url;
-      if (at[job].key) s[job].api_key = at[job].key;
-    }
+  if (tool !== undefined) {                     // null: no tool server, tools off
+    s.tools = { ...s.tools, url: tool?.url || "" };
+    if (tool?.key) s.tools.api_key = tool.key;
+    else delete s.tools.api_key;
   }
+  if (!hub.anyOk) return s;                     // nothing known: leave the servers as they are
+  const main = hub.active;
+  s.llm.model = hub.modelFor("chat", main) || s.llm.model;
+  s.stt.model = hub.modelFor("stt", main) || s.stt.model;
+  const tts = hub.modelFor("tts", main);
+  if (tts) s.tts.model = tts;
+  s.omlx = { ...s.omlx, base_url: main.url, api_key: main.key || "" };
+  for (const job of ["llm", "stt", "tts"]) { delete s[job].base_url; delete s[job].api_key; }
   return s;
 }
 
@@ -158,6 +207,13 @@ export function movedTo(lostUrl, found) {
   const want = before.filter(Boolean);
   const match = found.filter((f) => f.url !== lostUrl && want.every((id) => f.models.includes(id)));
   return match.length === 1 ? match[0].url : null;      // ambiguous: leave it to the user
+}
+
+// A server's new address, everywhere it's named: the list and this device's order.
+export function renameServer(settings, from, to) {
+  const s = settings.servers.find((x) => x.url === from);
+  if (s) s.url = to;
+  if (Array.isArray(settings.order)) settings.order = settings.order.map((u) => (u === from ? to : u));
 }
 
 function loadSeen() {

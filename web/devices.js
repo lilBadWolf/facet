@@ -4,8 +4,12 @@
 // - A board: its settings kept on the board (its /api endpoints, device.js): name and room, volume,
 //   captions, listening for the answer, idle lines (on, how often, quiet hours), brightness, how a persona change looks, which GIFs it may show, its PIN, firmware, Wi-Fi
 //   networks and microSD card; and Send personas, with the ones to send ticked (kept per board).
+// - Both: which model server it uses, and whether it falls back to others (servers.js); a board
+//   keeps its list on the board (POST /api/device {"servers": [...]}), this computer in its settings.
+// Every section folds by its heading, remembered.
 import "./keys.js";   // first: moves saved data from older key names
-import { hostOf, deviceSettings } from "./servers.js";
+import { hostOf, deviceSettings, boardServers, sameServers } from "./servers.js";
+import { boardTools, sameTools } from "./toolservers.js";
 import { loadPack, loadSettings, saveSettings } from "./store.js";
 import { sharedServers } from "./share.js";
 import { Brain } from "./brain.js";
@@ -18,12 +22,12 @@ import { devicePicker } from "./devicepick.js";
 const $ = (id) => document.getElementById(id);
 const addr = () => $("dev-addr").value.trim();
 function say(text, err = false) { $("dev-msg").textContent = text; $("dev-msg").classList.toggle("err", err); }
-const SECTIONS = ["sec-send", "sec-name", "sec-levels", "sec-pin", "sec-fw", "sec-wifi", "sec-sd"];
+const SECTIONS = ["sec-servers", "sec-tools", "sec-send", "sec-name", "sec-levels", "sec-pin", "sec-fw", "sec-wifi", "sec-sd"];
 
 const pack = await loadPack();
 const settings = loadSettings(pack);                         // the same settings as the face page
 const shared = await sharedServers();                       // opened via the desktop app's "Share on network"
-if (shared) Object.assign(settings, shared, { routes: {} });
+if (shared) Object.assign(settings, shared, { order: undefined, legacy: undefined, toolOrder: undefined, toolFallback: false });
 const brain = new Brain(pack, settings);                    // its servers and recorded lines, for sending
 
 const canFind = !!window.__TAURI__?.core?.invoke && !shared;
@@ -64,6 +68,7 @@ async function refresh() {
       if (info.gifs) $("dev-gifs").value = info.gifs;
       $("sec-levels").hidden = false;
     }
+    showChoices(info);
     await showPin(a, info);
     await showFirmware(info);
     showCard(info);
@@ -342,6 +347,7 @@ function pickLocal() {
   for (const id of SECTIONS) $(id).hidden = true;
   showLocal();
   $("sec-local").hidden = $("sec-local-id").hidden = false;
+  showChoices(null);
 }
 $("this-pc").onclick = pickLocal;
 const idleMine = () => JSON.parse(localStorage.getItem("facet.idle") || "{}");
@@ -459,9 +465,11 @@ $("dev-send").onclick = async () => {
   bar.hidden = false; bar.value = 0;
   try {
     if (!brain.servers.checked) await brain.servers.refresh();
+    if (!brain.toolServers.checked && brain.toolServers.inUse.length > 1) await brain.toolServers.refresh();
     const { builtinIds, ...rest } = pack;
-    // The device gets this app's model picks and servers (a shared page's relays mean nothing to it).
-    const s = shared ? rest.settings : deviceSettings(rest.settings, settings, brain.servers);
+    // The device gets this app's model picks, servers and tool server (a shared page's relays
+    // mean nothing to it).
+    const s = shared ? rest.settings : deviceSettings(rest.settings, brain.servers, brain.toolServers.active);
     // Whether the chat model takes pictures: the board then passes camera_look's pictures on
     // (the cameras themselves live on the tool server; this computer's webcams stay here).
     delete s.cameras;
@@ -483,6 +491,162 @@ $("dev-send").onclick = async () => {
   }
 };
 addEventListener("storage", (e) => { if (local && e.key?.startsWith("facet.")) showLocal(); });
+
+// ---- model servers and tool servers: which one, and fallback ----
+// One chooser each. The view: every server in Settings, primary first, then the others in
+// fallback order; which of those others are used; fallback on or off. For this computer, from its
+// settings; for a board, from the list it reports (GET /api/info "servers"/"server" for model
+// servers, "tools"/"tool" for tool servers: the list, and the one in use).
+function toolName(url) {
+  try { const u = new URL(url); return u.host + (/^\/voice\/(mcp|sse)$/.test(u.pathname) ? "" : u.pathname); } catch { return url; }
+}
+function serverChoice(c) {
+  const id = (x) => $(`${c.p}-${x}`);
+  let view = null, boardInfo = null;
+  const st = (u) => c.hub().state.get(u);
+  const label = (u) => c.name(u) + (st(u)?.ok === false ? " (not answering)" : "");
+  // The order this view stands for: the primary, then the others in use.
+  const chosenOrder = () => [view.order[0], ...view.order.slice(1).filter((u) => view.use.has(u))];
+  const wanted = () => c.board(c.hub(), chosenOrder(), view.fallback);
+  const say2 = (list) => `${c.name(list[0].url)}${list.length > 1 ? `, then ${list.slice(1).map((x) => c.name(x.url)).join(", ")}` : ""}`;
+
+  function show(info) {
+    boardInfo = info;
+    const hub = c.hub(), all = hub.list.map((s) => s.url);
+    const sec = $(c.sec);
+    sec.hidden = !!shared || !all.length;                   // a shared page's relays mean nothing here
+    if (sec.hidden) return;
+    if (!info) {
+      const s = loadSettings(pack), saved = s[c.order];
+      const chosen = (saved || all).filter((u) => all.includes(u));
+      view = { order: [...chosen, ...all.filter((u) => !chosen.includes(u))], use: new Set(chosen), fallback: !!s[c.fallback] };
+    } else {
+      const list = info[c.list];
+      const had = Array.isArray(list) ? list.map((x) => x.url).filter((u) => all.includes(u)) : [];
+      view = { order: [...had, ...all.filter((u) => !had.includes(u))], use: new Set(had), fallback: had.length > 1 };
+    }
+    render();
+    if (!hub.checked) hub.refresh().then(render);
+  }
+
+  function render() {
+    if (!view) return;
+    const hub = c.hub();
+    const old = boardInfo && !Array.isArray(boardInfo[c.list]);   // firmware from before lists
+    id("primary").replaceChildren(...view.order.map((u) => new Option(label(u), u)));
+    id("primary").value = view.order[0];
+    id("fallback").checked = view.fallback;
+    for (const x of ["primary", "fallback"]) id(x).disabled = old;
+    id("fallback-more").hidden = !view.fallback || view.order.length < 2;
+    id("order").replaceChildren(...view.order.slice(1).map((u, i, rest) => {
+      const row = document.createElement("div");
+      row.className = "srv-row";
+      const lab = document.createElement("label"), box = document.createElement("input"), name = document.createElement("span");
+      box.type = "checkbox"; box.checked = view.use.has(u);
+      box.onchange = () => { if (box.checked) view.use.add(u); else view.use.delete(u); save(); };
+      name.textContent = label(u);
+      lab.append(box, name);
+      const move = (d, text, title) => {
+        const b = document.createElement("button");
+        b.className = "btn"; b.type = "button"; b.textContent = text; b.title = b.ariaLabel = title;
+        b.disabled = d < 0 ? i === 0 : i === rest.length - 1;
+        b.onclick = () => { const k = i + 1, o = view.order; [o[k], o[k + d]] = [o[k + d], o[k]]; save(); };
+        return b;
+      };
+      row.append(lab, move(-1, "↑", `Try ${c.name(u)} sooner`), move(1, "↓", `Try ${c.name(u)} later`));
+      return row;
+    }));
+    // What's in use, and whether a board's copy is behind Settings.
+    const state = id("state");
+    state.classList.remove("err");
+    id("update-row").hidden = true;
+    if (old) { state.textContent = `This Facet's firmware can't choose a ${c.noun}: update it (Firmware, below) to choose here.`; return; }
+    if (!boardInfo) {
+      const a = hub.active;
+      state.textContent = !hub.checked || !a ? "" : !hub.anyOk
+        ? (state.classList.add("err"), `None of these is answering.`)
+        : `This computer uses ${c.name(a.url)}` + (hub.onFallback ? ` (${c.name(hub.inUse[0].url)} isn't answering).` : ".");
+      return;
+    }
+    const list = boardInfo[c.list], on = list[boardInfo[c.index]];
+    state.textContent = !list.length ? `This Facet uses the ${c.noun} sent with its personas. Pick one here to set its own.`
+      : on ? `This Facet uses ${c.name(on.url)}` + (boardInfo[c.index] > 0 ? ` (${c.name(list[0].url)} isn't answering).` : ".") : "";
+    if (list.length && hub.checked && !c.same(list, wanted())) {
+      state.textContent += ` Its copy is older than Settings (${c.changed} changed there).`;
+      id("update-row").hidden = false;
+    }
+  }
+
+  async function save() {
+    view.fallback = id("fallback").checked;
+    const primary = id("primary").value;
+    view.order = [primary, ...view.order.filter((u) => u !== primary)];
+    if (!boardInfo) {
+      const s = loadSettings(pack);
+      s[c.order] = chosenOrder();
+      s[c.fallback] = view.fallback;
+      saveSettings(s, pack);                                 // the face page takes it at once (storage event)
+      Object.assign(settings, { [c.order]: s[c.order], [c.fallback]: s[c.fallback] });
+      render();
+      say(`Saved. This computer uses ${c.name(primary)}${view.fallback && s[c.order].length > 1 ? `, then ${s[c.order].slice(1).map(c.name).join(", ")}` : ""}.`);
+      return;
+    }
+    render();
+    await send();
+  }
+
+  async function send() {
+    const a = addr();
+    try {
+      if (!c.hub().checked) await c.hub().refresh();
+      const list = wanted();
+      await deviceLevels(a, { [c.list]: list });
+      say(`This Facet now uses ${say2(list)}.`);
+      const info = await deviceInfo(a);
+      if (addr() === a) showChoices(info);
+    } catch (e) {
+      say(e.needsPin ? "Unlock this Facet with its PIN first." : `Couldn't set its ${c.noun}: ${e.message || e}`, true);
+    }
+  }
+  id("primary").onchange = id("fallback").onchange = save;
+  id("update").onclick = send;
+  return { show };
+}
+
+const modelChoice = serverChoice({
+  p: "srv", sec: "sec-servers", noun: "model server", changed: "a model or key", name: hostOf,
+  hub: () => brain.servers, board: boardServers, same: sameServers,
+  order: "order", fallback: "fallback", list: "servers", index: "server",
+});
+const toolChoice = serverChoice({
+  p: "tsc", sec: "sec-tools", noun: "tool server", changed: "a key", name: toolName,
+  hub: () => brain.toolServers, board: boardTools, same: sameTools,
+  order: "toolOrder", fallback: "toolFallback", list: "tools", index: "tool",
+});
+function showChoices(info) { modelChoice.show(info); toolChoice.show(info); }
+
+// ---- every section folds by its heading ----
+const FOLDS = "facet.devices-folds";
+const folded = new Set(JSON.parse(localStorage.getItem(FOLDS) || "[]"));
+for (const sec of document.querySelectorAll("main > section.card")) {
+  const h = sec.querySelector(":scope > h2");
+  if (!h || !sec.id) continue;
+  h.tabIndex = 0;
+  h.setAttribute("role", "button");
+  const set = (fold) => {
+    sec.classList.toggle("folded", fold);
+    h.setAttribute("aria-expanded", String(!fold));
+  };
+  set(folded.has(sec.id));
+  const toggle = () => {
+    const fold = !sec.classList.contains("folded");
+    set(fold);
+    if (fold) folded.add(sec.id); else folded.delete(sec.id);
+    localStorage.setItem(FOLDS, JSON.stringify([...folded]));
+  };
+  h.onclick = toggle;
+  h.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } };
+}
 
 // Start: from Studio's Send to device (#send), on a board (Find picks one); else on This computer,
 // with Find listing the boards around it.

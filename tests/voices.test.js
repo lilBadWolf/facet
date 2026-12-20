@@ -21,7 +21,7 @@ test("no clip: Base's default voice, never CustomVoice", () => {
 });
 
 test("no Base model, or the list unknown, is an error (no other engine to fall back to)", () => {
-  assert.throws(() => speechBody(voice, "hi", ["Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit"]), /isn't on any model server/);
+  assert.throws(() => speechBody(voice, "hi", ["Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit"]), /isn't on the model server/);
   assert.throws(() => speechBody(voice, "hi", null), /Couldn't check/);
   assert.equal(modelFor(null), null);
   assert.equal(modelFor(["Qwen3-TTS-12Hz-0.6B-Base-8bit"]), "Qwen3-TTS-12Hz-0.6B-Base-8bit");
@@ -66,11 +66,22 @@ test("a picked speech model that doesn't clone gets a voice name and no clip", (
 });
 
 test("a picked model that's missing is an error, never a switch to another", () => {
-  assert.throws(() => speechBody(voice, "hi", MODELS, { model: "kokoro" }), /kokoro isn't on any model server/);
+  assert.throws(() => speechBody(voice, "hi", MODELS, { model: "kokoro" }), /kokoro isn't on the model server/);
   assert.equal(modelFor(MODELS, "kokoro"), null);
   assert.equal(modelFor(null, "kokoro"), "kokoro");          // not checked yet: try the pick
   assert.ok(clones("Qwen3-TTS-12Hz-1.7B-Base-8bit"));
   assert.ok(!clones("Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit") && !clones("kokoro") && !clones(""));
+});
+
+test("Pocket TTS clones from the clip when picked, but is never the default", () => {
+  const all = [...MODELS, "pocket-tts", "pocket-tts-fast"];
+  assert.ok(clones("pocket-tts") && clones("pocket-tts-fast"));
+  const p = speechBody({ ...voice, voice: "af_heart" }, "hi", all, { model: "pocket-tts" });
+  assert.equal(p.model, "pocket-tts");
+  assert.equal(p.ref_audio, "UklGRg==");
+  assert.equal(p.voice, undefined);
+  assert.equal(modelFor(["pocket-tts", "pocket-tts-fast"]), null);           // not picked: no default
+  assert.match(modelFor(all), /Qwen3-TTS.*Base/);                             // Qwen stays the default
 });
 
 test("Kokoro-FastAPI's untagged models count as speech", () => {

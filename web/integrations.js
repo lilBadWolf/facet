@@ -12,6 +12,7 @@ import { loadPack, loadSettings, saveSettings } from "./store.js";
 import { authHeaders } from "./auth.js";
 import { McpClient } from "./mcp.js";
 import { Camera, cleanCameras, parseCameraList, DEFAULT_CAMERAS } from "./camera.js";
+import { ToolServers } from "./toolservers.js";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => Object.assign(document.createElement(tag), cls ? { className: cls } : {}, text != null ? { textContent: text } : {});
@@ -19,10 +20,13 @@ const button = (text, title) => Object.assign(el("button", "mini", text), { type
 
 const pack = await loadPack();
 const settings = loadSettings(pack);
-const mcpUrl = settings.mcpUrl ?? pack.settings.tools?.url ?? "";
-const base = (() => { try { return mcpUrl ? new URL(mcpUrl).origin : ""; } catch { return ""; } })();
+// The tool server this computer uses (toolservers.js): with fallback, the first that answers.
+const toolHub = new ToolServers(settings);
+if (toolHub.inUse.length > 1) await toolHub.refresh(3000);
+const mcpUrl = toolHub.url;
+const base = toolHub.origin;
 let mcp = null;
-const tools = () => (mcp ||= mcpUrl ? new McpClient(mcpUrl, { key: settings.mcpKey || "" }) : null);
+const tools = () => (mcp ||= mcpUrl ? new McpClient(mcpUrl, { key: toolHub.key }) : null);
 
 // ---- this computer's camera ------------------------------------------------------------------
 const camSupported = !!navigator.mediaDevices?.getUserMedia;

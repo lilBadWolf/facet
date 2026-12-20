@@ -8,20 +8,21 @@
 import { loadPack, loadSettings } from "./store.js";
 import { authHeaders } from "./auth.js";
 import { downsample, encodeWav } from "./audio.js";
+import { ToolServers } from "./toolservers.js";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => Object.assign(document.createElement(tag), cls ? { className: cls } : {}, text != null ? { textContent: text } : {});
 
 const pack = await loadPack();
 const settings = loadSettings(pack);
-const base = (() => {
-  const url = settings.mcpUrl ?? pack.settings.tools?.url ?? "";
-  try { return url ? new URL(url).origin : ""; } catch { return ""; }
-})();
+// The tool server this computer uses (toolservers.js): with fallback, the first that answers.
+const toolHub = new ToolServers(settings);
+if (toolHub.inUse.length > 1) await toolHub.refresh(3000);
+const base = toolHub.origin;
 // The catalog needs the tool server's admin key (set in Integrations): a header for the calls,
 // ?key= for the pictures and recordings the page shows (an img or audio tag sends no header).
 const adminKey = settings.adminKey || "";
-const headers = authHeaders(adminKey || settings.mcpKey);
+const headers = authHeaders(adminKey || toolHub.key);
 const keyed = (url) => (adminKey ? `${url}${url.includes("?") ? "&" : "?"}key=${encodeURIComponent(adminKey)}` : url);
 // Everyone, faces and voices: {key, id (face), name, shots, voice ({id, name, clips}), ...}.
 // key: the face id ("12"), or "v" + the voice id for a voice without a face.

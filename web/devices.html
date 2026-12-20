@@ -72,6 +72,22 @@
   #wifi-msg:empty, #check-out:empty { display: none; }
   #wifi-msg.err, #check-out.err { color: #ff8a80; }
   #check-out { white-space: pre-line; }
+  /* Every section folds by its heading; the page remembers which are folded. */
+  .card > h2 { display: flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; }
+  .card > h2::before { content: ""; flex: none; width: 7px; height: 7px; border-right: 2px solid currentColor;
+    border-bottom: 2px solid currentColor; transform: rotate(45deg) translate(-2px, -2px); transition: transform .15s; }
+  .card.folded > h2::before { transform: rotate(-45deg); }
+  .card.folded > h2 { margin-bottom: 0; }
+  .card.folded > :not(h2) { display: none !important; }
+  .card > h2:focus-visible { outline: 1px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+  #srv-order, #tsc-order { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+  .srv-row { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+  .srv-row label { flex: 1; display: flex; gap: 8px; align-items: center; min-width: 0; }
+  .srv-row label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .srv-row small { color: var(--muted); }
+  .srv-row .btn { padding: 3px 9px; }
+  #srv-fallback-more, #tsc-fallback-more { margin-left: 26px; }
+  #srv-state.err, #tsc-state.err { color: #ff8a80; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -135,6 +151,28 @@
     </select></label>
     <label class="check"><input type="checkbox" id="l-frame"> Device frame (preview the 2.16" screen)</label>
     <label class="check"><input type="checkbox" id="l-round"> Round display mask</label>
+  </section>
+
+  <section class="card" id="sec-servers" hidden aria-labelledby="servers-title">
+    <h2 id="servers-title">Model servers</h2>
+    <p class="hint">Which model server this Facet uses. Each server's models and key are set on the face page, in Settings ⚙ → Model servers.</p>
+    <label class="f">Server <select id="srv-primary"></select></label>
+    <label class="check"><input type="checkbox" id="srv-fallback"> <span>Fall back to other servers when it doesn't answer
+      <small>Everything moves to the next server that answers, and back once this one does.</small></span></label>
+    <div id="srv-fallback-more"><div id="srv-order"></div></div>
+    <p class="hint" id="srv-state"></p>
+    <div class="buttons" id="srv-update-row" hidden><button class="btn primary" id="srv-update" type="button">Update this Facet</button></div>
+  </section>
+
+  <section class="card" id="sec-tools" hidden aria-labelledby="tools-title">
+    <h2 id="tools-title">Tool servers</h2>
+    <p class="hint">Which MCP tool server this Facet uses for tools, memory, reminders and people. Each keeps its own memories. Servers and their keys are set on the face page, in Settings ⚙ → Tool servers.</p>
+    <label class="f">Server <select id="tsc-primary"></select></label>
+    <label class="check"><input type="checkbox" id="tsc-fallback"> <span>Fall back to other tool servers when it doesn't answer
+      <small>Everything moves to the next server that answers, and back once this one does.</small></span></label>
+    <div id="tsc-fallback-more"><div id="tsc-order"></div></div>
+    <p class="hint" id="tsc-state"></p>
+    <div class="buttons" id="tsc-update-row" hidden><button class="btn primary" id="tsc-update" type="button">Update this Facet</button></div>
   </section>
 
   <section class="card" id="sec-send" hidden aria-labelledby="send-title">

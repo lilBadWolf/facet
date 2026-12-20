@@ -4,8 +4,15 @@
 
 Every face carries its own brain and calls the model server (here omlx) directly over its
 OpenAI-compatible API. There's no middle server to install, keep running, or keep in sync.
-"The model server" may be several machines: each request goes to the one holding its model
-(`web/servers.js`; the device takes a `base_url` per job from the pack).
+"The model server" may be several machines (`web/servers.js`). Each server in **⚙ Settings →
+Model servers** has its own chat, speech-to-text and voice picks. Each device (this computer,
+and each board on the **Devices** page) picks one server, and optionally falls back to others
+in an order it keeps: everything goes to the first that answers, and back to the primary once it
+answers again. A board keeps its list in NVS (`POST /api/device {"servers": […]}`); with none,
+it uses the pack's main server, as before. Tool servers work the same way (`web/toolservers.js`,
+`firmware/main/mcp.c`): a list in **⚙ Settings → Tool servers**, each device's choice and optional
+fallback on **Devices**, a board's own list in NVS (`POST /api/device {"tools": […]}`), and with
+none, the pack's `tools.url`. Each tool server keeps its own memories, reminders and people.
 Two optional extras keep to the same rule: personas can call an **MCP tool server** on the
 LAN directly ([tools](tools.md)), and the device talks to **body nodes** over ESP-NOW with
 no router involved ([capabilities](capabilities.md#the-c3-super-minis-body-nodes)).
@@ -332,7 +339,7 @@ The device runs a small HTTP API on port 80 (`firmware/main/server.c`):
 
 | Endpoint | Does |
 |---|---|
-| `GET /api/info` | `{device: "facet", name, host, firmware, volume, idle_volume, idle, captions, follow_up, brightness, transition, pin, …}`, including the personas it has, `ram` (internal free, lowest, largest block, PSRAM free) and `sd` (`card`, `free`, `total`; `unreadable` for a card that isn't FAT32). Always open (`idle`: the idle lines schedule in effect, `own` when the board has its own; `captions`, `follow_up`: in effect). The desktop app's **Find** scans the LAN for it |
+| `GET /api/info` | `{device: "facet", name, host, firmware, volume, idle_volume, idle, captions, follow_up, brightness, transition, pin, servers, server, …}`, including the personas it has, `servers` (its model server list, keys left out: `key` is true when one is set; `[]` = the pack's) and `server` (the one in use, -1 for the pack's), `tools` and `tool` (the same for its tool servers), `ram` (internal free, lowest, largest block, PSRAM free) and `sd` (`card`, `free`, `total`; `unreadable` for a card that isn't FAT32). Always open (`idle`: the idle lines schedule in effect, `own` when the board has its own; `captions`, `follow_up`: in effect). The desktop app's **Find** scans the LAN for it |
 | `POST /api/name` | `{"name": "Kitchen"}` (`""` clears it): renames the device at once (mDNS host `kitchen-facet`, Home Assistant, boot screen); kept in NVS `dev`/`name` |
 | `POST /api/progress` | `pct upto` as plain text (no CORS preflight), `-1` to end: the screen shows RECEIVING with a progress bar during a send |
 | `POST /api/wipe` | clears what was sent before (and the remembered persona, and the card's ready-made lines) |
@@ -344,7 +351,7 @@ The device runs a small HTTP API on port 80 (`firmware/main/server.c`):
 | `POST /api/restart` | restarts with the new files |
 | `GET`/`PUT /api/wifi`, `POST /api/wifi/forget` | the known Wi-Fi networks (names only come back) |
 | `POST /api/check` | tests the board's model servers ([setup](setup.md#servers-over-https-over-the-internet)) |
-| `POST /api/device` | `{"volume": 0..100, "idle_volume": 0..100 (idle lines, % of volume), "brightness": 10..100, "transition": "swipe" \| "fade", "room": "Kitchen", "gifs": "g" \| "pg" \| "pg-13" \| "r" \| "off", "idle": {"enabled", "min_minutes", "max_minutes", "quiet_hours": {"enabled", "start": "HH:MM", "end"}}, "captions": bool, "follow_up": bool}`, any of them; applied at once, no restart, kept in NVS `dev`. Idle, captions and follow-up, once set, win over what Send personas brings |
+| `POST /api/device` | `{"volume": 0..100, "idle_volume": 0..100 (idle lines, % of volume), "brightness": 10..100, "transition": "swipe" \| "fade", "room": "Kitchen", "gifs": "g" \| "pg" \| "pg-13" \| "r" \| "off", "idle": {"enabled", "min_minutes", "max_minutes", "quiet_hours": {"enabled", "start": "HH:MM", "end"}}, "captions": bool, "follow_up": bool, "servers": [{"url", "key", "chat", "stt", "tts"}, …] (up to 4, primary first; `[]` for the pack's), "tools": [{"url", "key"}, …] (its tool servers, the same way)}`, any of them; applied at once, no restart, kept in NVS `dev`. Idle, captions and follow-up, once set, win over what Send personas brings |
 | `POST /api/ota` | the app image (`facet-app.bin`) as the body: checked (Facet, ESP32-S3, every segment inside what was sent, then its hash), written to the spare OTA slot, then it restarts into it. The new firmware marks itself good once its server is up (or after 60 s); if it never does, the bootloader goes back to the old one |
 | `POST /api/pin` | `{"pin": "1234"}` (4–8 digits) sets the PIN, `""` removes it; kept in NVS `dev`/`pin` |
 

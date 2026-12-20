@@ -15,8 +15,11 @@ directly, just as it calls the model server; there's still no server of our own.
 
 ## Configuration
 
-Set the server in **⚙ Settings → Tools → MCP server** (empty = no tools), or `?mcp=<url>` for
-one visit. Defaults live in `personas/_settings.yaml` (put your own in
+Add servers in **⚙ Settings → Tool servers** (none = no tools), or `?mcp=<url>` for one visit.
+With more than one, the **Devices** page picks which one each device uses (this computer, each
+board), and whether it falls back to the others in order when it stops answering, coming back
+once the first answers again. Each server keeps its own memories, reminders and people, so a
+device on a fallback server sees that server's. Defaults live in `personas/_settings.yaml` (put your own in
 `personas/_settings.local.yaml`, which is git-ignored):
 
 ```yaml
@@ -110,12 +113,12 @@ don't have most of them: they're what ours adds ([what we run](stack.md#the-tool
 
 ## A key or passphrase
 
-If the MCP server needs one, put it in **⚙ Settings → Tools → MCP key**. It's read the same
+If a tool server needs one, set it with the key button on its card in **⚙ Settings → Tool servers**. It's read the same
 way as a model server's key: a plain key goes out as `Authorization: Bearer <key>`, and
 `Name: value` sends that header instead (`X-API-Key: abc123`). It goes with every MCP request
 and with `/reminders/claim`, from the web face, through the desktop app's relay for shared
-pages (phones never see it), and from the board once Studio sends it (`tools.api_key` in the
-pack). On SSE servers the web face reads the stream with `fetch`, because `EventSource`
+pages (phones never see it), and from the board once it has it (its own list from the Devices page, or `tools.api_key` in
+the pack Studio sends). On SSE servers the web face reads the stream with `fetch`, because `EventSource`
 can't send headers.
 
 ## The server must allow the page's origin (CORS)

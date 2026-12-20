@@ -99,14 +99,17 @@ short and in character: they're heard out of nowhere.
 
 ## Voices: Qwen3-TTS cloning
 
-There is **one speech model** for every persona. By default it's Qwen3-TTS Base, which clones
-a voice from a short clip: the app uses the biggest Base model a server lists (so a 1.7B is
-used if loaded), and the device uses the model Studio sent it. Only that one speech model is
-ever called, so the model server never holds two at once. There's no fallback: if the model
-isn't on the server, the face says so instead of talking.
+There is **one speech model** per server for every persona. By default it's Qwen3-TTS Base,
+which clones a voice from a short clip: the app uses the biggest Base model the server lists (so
+a 1.7B is used if loaded). Only that one speech model is ever called on a server, so it never
+holds two at once. If it isn't there, the face says so instead of talking. A device that falls
+back to another server (Devices page) speaks with that server's pick there.
 
-**Other speech models.** **⚙ Settings → Voice** can pick any speech model a server lists
-instead (OpenAI's `tts-1`, Kokoro-FastAPI's `kokoro`…). Those get the standard OpenAI request
+**Kyutai Pocket TTS** (`pocket-tts`, e.g. on a piMCP Raspberry Pi) clones from the same clips
+when picked for a server; it is never the default.
+
+**Other speech models.** **⚙ Settings → Model servers** can pick any speech model a server lists
+for that server (OpenAI's `tts-1`, Kokoro-FastAPI's `kokoro`…). Those get the standard OpenAI request
 with a voice name and no clip: the persona's `voice` (the Studio's *Voice name*), else the
 pack's `tts.voice` (`alloy`). The clip stays with the persona, so going back to Qwen brings
 the cloned voice back.

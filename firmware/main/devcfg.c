@@ -2,6 +2,7 @@
 // volume, screen brightness and how a persona change looks (swipe or fade). (Its name lives beside them, in net.c.) Defaults: the
 // CONFIG_FACET_VOLUME build option and full brightness, as before these were settable.
 #include <string.h>
+#include <stdlib.h>
 #include "nvs.h"
 #include "esp_log.h"
 #include "sdkconfig.h"
@@ -272,3 +273,47 @@ esp_err_t dev_set_pin(const char *pin)
     ESP_LOGI(TAG, "PIN %s", *pin ? "set" : "cleared");
     return ESP_OK;
 }
+
+// The model servers and the tool servers this board uses, in order (Devices page): JSON lists
+// brain.c and mcp.c read and write (brain_set_servers and mcp_set_servers check them), each kept
+// as one string ("srv", "tsrv"). NULL when there's none: then the pack's servers.
+#define SRV_JSON_MAX 3000
+typedef struct { const char *key; char *json; bool read; } kept_t;
+static kept_t s_srv = { .key = "srv" }, s_tsrv = { .key = "tsrv" };
+
+static const char *kept(kept_t *k)
+{
+    if (!k->read) {
+        k->read = true;
+        nvs_handle_t h;
+        size_t n = 0;
+        if (nvs_open("dev", NVS_READONLY, &h) == ESP_OK) {
+            if (nvs_get_str(h, k->key, NULL, &n) == ESP_OK && n > 1 && n <= SRV_JSON_MAX && (k->json = malloc(n))
+                && nvs_get_str(h, k->key, k->json, &n) != ESP_OK) { free(k->json); k->json = NULL; }
+            nvs_close(h);
+        }
+    }
+    return k->json;
+}
+
+static esp_err_t keep(kept_t *k, const char *json)
+{
+    if (json && strlen(json) >= SRV_JSON_MAX) return ESP_ERR_INVALID_SIZE;
+    nvs_handle_t h;
+    esp_err_t err = nvs_open("dev", NVS_READWRITE, &h);
+    if (err != ESP_OK) return err;
+    err = json && *json ? nvs_set_str(h, k->key, json) : nvs_erase_key(h, k->key);
+    if (err == ESP_ERR_NVS_NOT_FOUND) err = ESP_OK;
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    if (err != ESP_OK) return err;
+    kept(k);
+    free(k->json);
+    k->json = json && *json ? strdup(json) : NULL;
+    return ESP_OK;
+}
+
+const char *dev_servers(void) { return kept(&s_srv); }
+esp_err_t dev_set_servers(const char *json) { return keep(&s_srv, json); }
+const char *dev_tool_servers(void) { return kept(&s_tsrv); }
+esp_err_t dev_set_tool_servers(const char *json) { return keep(&s_tsrv, json); }

@@ -7,11 +7,13 @@
 // A picked model that's missing is an error: never a quiet switch to another model.
 
 export const TTS_LABEL = "Qwen3-TTS";
-const MATCH = /qwen3-tts.*base/i;
+const MATCH = /qwen3-tts.*base/i;          // the default speech model
+const CLONING = /qwen3-tts.*base|pocket-tts/i;   // every model that takes a persona's clip
 export const DEFAULT_VOICE = "alloy";   // OpenAI's; Kokoro-FastAPI maps it too
 
-// Whether this speech model clones from a clip (Qwen3-TTS Base) or takes a voice name.
-export const clones = (model) => MATCH.test(model || "");
+// Whether this speech model clones from a clip (Qwen3-TTS Base, Kyutai Pocket TTS) or takes a
+// voice name. Only Qwen3-TTS Base is ever the default; Pocket clones when picked in Settings.
+export const clones = (model) => CLONING.test(model || "");
 
 // Bigger first: 1.7B clones better than 0.6B, when the server has it.
 const size = (id) => Number(/(\d+(?:\.\d+)?)B/i.exec(id)?.[1] || 0);
@@ -24,11 +26,12 @@ export function modelFor(models, picked = "") {
   return (models || []).filter((id) => MATCH.test(id)).sort((a, b) => size(b) - size(a))[0] || null;
 }
 
-// Why modelFor found nothing, for the status line.
-export function noModelMessage(models, picked = "") {
+// Why modelFor found nothing, for the status line. where: the server's name, when known.
+export function noModelMessage(models, picked = "", where = "") {
+  const on = where ? `on ${where}` : "on the model server";
   if (!models) return `Couldn't check the model servers for a speech model.`;
-  if (picked) return `The voice model ${picked} isn't on any model server. Load it, or pick another in Settings → Voice.`;
-  return `${TTS_LABEL} (a Base model) isn't on any model server. Load it on one, or pick another speech model in Settings → Voice.`;
+  if (picked) return `The voice model ${picked} isn't ${on}. Load it, or pick another for that server in Settings ⚙.`;
+  return `${TTS_LABEL} (a Base model) isn't ${on}. Load it there, or pick another voice for that server in Settings ⚙.`;
 }
 
 // Request body for /audio/speech. opts: { model: Settings' pick, voice: the pack's tts.voice }.

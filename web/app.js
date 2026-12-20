@@ -5,11 +5,12 @@ import { Face, EXPRESSIONS } from "./face.js";
 import { Brain } from "./brain.js";
 import { toolLabel } from "./mcp.js";
 import { AudioIO } from "./audio.js";
-import { loadPack, onlyAvailable, loadSettings, saveSettings } from "./store.js";
+import { loadPack, onlyAvailable, loadSettings, saveSettings, adoptLegacyPicks } from "./store.js";
 import { sharedServers } from "./share.js";
 import { TTS_LABEL, modelFor, clones, noModelMessage } from "./voices.js";
-import { kindOf, hostOf, movedTo } from "./servers.js";
+import { kindOf, hostOf, movedTo, renameServer, serverEntry, defaultModel } from "./servers.js";
 import { authHeaders } from "./auth.js";
+import { toolEntry, originOf } from "./toolservers.js";
 import { endsWithQuestion } from "./text.js";
 import { IdleTimer, idleConfig, pickLine, inQuietHours } from "./idle.js";
 import { Camera, Tracker, cleanCameras, DEFAULT_CAMERAS } from "./camera.js";
@@ -25,12 +26,11 @@ const settings = loadSettings(pack);
 // Opened from another device via the desktop app's "Share on network": use its relays.
 const shared = await sharedServers();
 const own = shared && { ...settings };          // this device's own choices, kept for saving
-if (shared) Object.assign(settings, shared, { routes: {}, mcpKey: "" });   // the relay adds keys
-// Remembered as soon as they change. A shared page saves only its model picks: the app
-// sharing it decides the servers.
+if (shared) Object.assign(settings, shared, { order: undefined, legacy: undefined, toolOrder: undefined, toolFallback: false });   // the relay adds keys
+// Remembered as soon as they change. A shared page saves nothing of the servers: the app
+// sharing it decides them, picks included.
 function persist() {
-  const { llmModel, sttModel, ttsModel } = settings;
-  saveSettings(shared ? { ...own, llmModel, sttModel, ttsModel } : settings, pack);
+  saveSettings(shared ? own : settings, pack);
   shareRefresh?.();
 }
 
@@ -113,7 +113,7 @@ brain.addEventListener("state", (e) => {
 brain.isPlaying = () => audio.playing;   // lets "answer, then switch" wait for the answer to finish
 brain.addEventListener("tools", (e) => {
   // Success stays quiet (it would cover the power-on hints); failures are worth a line.
-  if (e.detail.ok) console.info(`MCP: ${e.detail.count} tools from ${e.detail.url}`);
+  if (e.detail.ok) { console.info(`MCP: ${e.detail.count} tools from ${e.detail.url}`); renderTools(); }
   else status(`Tools unavailable (${e.detail.error}). Answering without them.`, true);
 });
 brain.addEventListener("tool", (e) => {
@@ -228,9 +228,8 @@ const defaultFacetName = invokeAvailable() ? "Desktop" : shared ? "Shared screen
 const facetName = () => settings.facetName || defaultFacetName;
 function invokeAvailable() { return !!window.__TAURI__?.core?.invoke; }
 function reminderBase() {
-  if (shared) return shared.mcpUrl ? location.origin + "/_api/mcp-origin" : "";
-  const url = settings.mcpUrl ?? pack.settings.tools?.url ?? "";
-  try { return url ? new URL(url).origin : ""; } catch { return ""; }
+  if (shared) return shared.toolServers.length ? location.origin + "/_api/mcp-origin" : "";
+  return brain.toolServers.origin;              // the tool server in use (toolservers.js)
 }
 const dueReminders = [];
 let reminderWait = null;
@@ -239,7 +238,7 @@ async function pollReminders() {
   const base = reminderBase();
   if (!base) return;
   // A shared page goes through the app's relay, which adds the key itself.
-  const headers = shared ? {} : authHeaders(settings.mcpKey);
+  const headers = toolHeaders();
   const client = encodeURIComponent(facetName());
   try {
     const q = new URLSearchParams({ client: facetName(), persona: brain.persona.id, pname: brain.persona.name || brain.persona.id,
@@ -251,7 +250,10 @@ async function pollReminders() {
       peopleElsewhere = Array.isArray(got.people) ? got.people : [];
       relayed.push(...(got.messages || []).filter((m) => m?.message));
     }
-  } catch { brain.others = []; /* an older tool server, or unreachable */ }
+  } catch (e) {
+    brain.others = [];                          // an older tool server, or unreachable
+    if (e instanceof TypeError && !shared) toolFailover(base);
+  }
   if (powered) {
     try {
       const r = await fetch(`${base}/reminders/claim?client=${client}`, { method: "POST", headers });
@@ -309,9 +311,25 @@ async function checkServers() {
   checking ||= servers.refresh().finally(() => { checking = null; });
   await checking;
   $("srv-check").classList.remove("busy");
+  if (!shared && adoptLegacyPicks(settings, servers)) persist();   // an old save's picks, onto their servers
   renderServers();
-  renderModels();
 }
+// On a fallback server: look again now and then, to go back to the primary once it answers.
+let fellBackFrom = null;
+setInterval(() => {
+  if (powered && servers.onFallback && !checking) checkServers().then(noteServer);
+}, 60000);
+// Says so when the server in use changes (a fallback, or back to the primary).
+function noteServer() {
+  const now = servers.active?.url || null;
+  if (fellBackFrom && now === servers.inUse[0]?.url) status(`Back on ${hostOf(now)}.`);
+  fellBackFrom = servers.onFallback ? servers.inUse[0].url : null;
+}
+brain.addEventListener("server", (e) => {
+  status(`${hostOf(e.detail.from)} isn't answering: using ${hostOf(e.detail.to)}.`);
+  fellBackFrom = servers.inUse[0]?.url || null;
+  renderServers();
+});
 
 // A server that stopped answering may only have a new address (DHCP gave it another one).
 // The desktop app can scan the network for the server with the same models, and follow it.
@@ -331,8 +349,7 @@ async function followMoved() {
   for (const url of lost) {
     const to = movedTo(url, found);
     if (!to || settings.servers.some((x) => x.url === to)) continue;
-    settings.servers.find((x) => x.url === url).url = to;
-    for (const job in settings.routes || {}) if (settings.routes[job] === url) settings.routes[job] = to;
+    renameServer(settings, url, to);
     moved.push(hostOf(to));
   }
   if (moved.length) { persist(); await checkServers(); }
@@ -351,7 +368,7 @@ async function powerOn() {
   await checkServers();
   const moved = await followMoved();
   if (!servers.anyOk) {
-    const where = settings.servers.map((s) => hostOf(s.url)).join(", ") || "none set";
+    const where = servers.inUse.map((s) => hostOf(s.url)).join(", ") || "none set";
     status(`Can't reach the model server (${where}). Check Settings ⚙.`, true);
     face.setState("asleep");          // still asleep: the next tap tries again
     return;
@@ -361,15 +378,17 @@ async function powerOn() {
   sleptAt = 0;
   $("sleep").hidden = false;
   face.setState("idle");
-  const chat = brain.chatModel(), stt = brain.sttModel();
+  const chat = brain.chatModel(), stt = brain.sttModel(), host = hostOf(servers.active.url);
   const hasStt = servers.has(stt);
-  if (!brain.ttsModel()) status(noModelMessage(brain.ttsModels, settings.ttsModel), true);
-  else if (!servers.has(chat)) status(`The chat model “${chat}” isn't on any model server. Load it, or pick another in Settings ⚙.`, true);
+  if (!brain.ttsModel()) status(noModelMessage(brain.ttsModels, brain.ttsPick, host), true);
+  else if (!servers.has(chat)) status(`The chat model “${chat}” isn't on ${host}. Load it, or pick another for that server in Settings ⚙.`, true);
   else if (moved.length) status(`Found the model server at its new address: ${moved.join(", ")}.`);
-  else if (!hasStt) status(`Voice input needs the speech-to-text model “${stt}” on a model server. Typing works now.`);
+  else if (servers.onFallback) status(`${hostOf(servers.inUse[0].url)} isn't answering: using ${host}.`);
+  else if (!hasStt) status(`Voice input needs the speech-to-text model “${stt}” on ${host}. Typing works now.`);
   else status("Hold the button or Space to talk.");
+  noteServer();
   brain.startKeepalive(120000, hasStt);
-  brain.tools();   // connect to the MCP server now so the first question doesn't wait for it
+  checkTools().then(() => brain.tools());   // the tool server in use, connected now so the first question doesn't wait
   if (wakeQuietly) { wakeQuietly = false; sayArrival(); }   // woken by someone coming in: greet them, not a hello to the room
   else brain.greet(brain.persona.id);
   sayReminders();          // any that arrived just before it went to sleep
@@ -492,6 +511,7 @@ $("say").onsubmit = (e) => {
 $("gear").onclick = () => {
   $("drawer").hidden = !$("drawer").hidden;
   if (!$("drawer").hidden && !servers.checked) checkServers();   // fill in what each server holds
+  if (!$("drawer").hidden && !toolHub.checked) checkTools();
 };
 const el = (tag, cls, text) => Object.assign(document.createElement(tag), cls ? { className: cls } : {}, text != null ? { textContent: text } : {});
 const JOBS = { chat: "Chat", tts: "Voice", stt: "Speech-to-text" };
@@ -509,29 +529,89 @@ function summary(models) {
   return line;
 }
 
-// ---- model servers ----
+// ---- model servers: each with its address, key and model picks ----
 function renderServers() {
-  const list = servers.report();
+  const list = servers.report(), active = servers.active?.url;
+  const using = new Set(servers.inUse.map((s) => s.url));
   $("srv-list").replaceChildren(...list.map((s, i) => {
     const li = el("li", "srv");
     li.append(el("span", "dot" + (s.ok ? " ok" : s.ok === false ? " bad" : "")));
     const name = el("div", "host", shared ? `Server ${i + 1}` : hostOf(s.url));
+    if (s.url === active && s.ok) name.append(el("small", "tag", "in use here"));
+    else if (!using.has(s.url) && !shared) name.append(el("small", "", "off here"));
     if (shared) name.append(el("small", "", "relayed by the Facet app"));
     else if (s.key) name.append(el("small", "", "key set"));
     if (!shared && s.url !== hostOf(s.url)) name.title = s.url;
     li.append(name);
-    if (shared || list.length < 2) li.append(el("span"));
-    else {
-      const rm = el("button", "mini", "×");
-      rm.title = rm.ariaLabel = `Remove ${hostOf(s.url)}`;
-      rm.onclick = () => removeServer(s.url);
-      li.append(rm);
+    const acts = el("span", "acts");
+    if (!shared) {
+      const key = el("button", "mini");
+      key.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M14 9l2 2"/></g></svg>';
+      key.title = key.ariaLabel = `${s.key ? "Change" : "Set"} the key for ${hostOf(s.url)}`;
+      key.onclick = () => editKey(li, s.url);
+      acts.append(key);
+      if (list.length > 1) {
+        const rm = el("button", "mini", "×");
+        rm.title = rm.ariaLabel = `Remove ${hostOf(s.url)}`;
+        rm.onclick = () => removeServer(s.url);
+        acts.append(rm);
+      }
     }
+    li.append(acts);
     li.append(s.ok ? summary(s.models) : el("div", "models" + (s.ok === false ? " err" : ""),
       s.ok === false ? `Not answering (${s.error}).` : "Checking…"));
+    if (s.ok || s.chat || s.stt || s.tts) li.append(pickers(settings.servers[i], s));
     return li;
   }));
   if (!list.length) $("srv-list").append(el("li", "hint", "No model servers yet: add one, or scan the network."));
+  const note = $("srv-note");
+  const a = servers.active, missing = [];
+  if (servers.checked && a && servers.state.get(a.url)?.ok) {
+    if (!servers.has(brain.chatModel())) missing.push("chat");
+    if (!servers.has(brain.sttModel())) missing.push("speech-to-text");
+    if (!brain.ttsModel()) missing.push("voice");
+  }
+  note.classList.toggle("err", missing.length > 0 || (servers.checked && !servers.anyOk));
+  note.textContent = !servers.checked || !a ? ""
+    : !servers.anyOk ? `None of this computer's servers is answering.`
+    : missing.length ? `${hostOf(a.url)} has no ${missing.join(", ")} model: pick one on its card.`
+    : `This computer uses ${hostOf(a.url)}` + (servers.onFallback ? ` (${hostOf(servers.inUse[0].url)} isn't answering).` : ".");
+}
+
+// A server's three picks: its models of each kind, "Default (…)" first. A pick the server
+// doesn't hold (anymore) stays, marked.
+const PICKS = [["chat", "Chat"], ["stt", "Speech-to-text"], ["tts", "Voice"]];
+function pickers(entry, s) {
+  const box = el("div", "picks");
+  for (const [job, label] of PICKS) {
+    const ids = s.ok ? s.models.filter((m) => m.kind === job).map((m) => m.id) : null;
+    const dflt = defaultModel(job, ids, job === "chat" ? pack.settings.llm.model : job === "stt" ? pack.settings.stt.model : "");
+    const sel = el("select");
+    sel.ariaLabel = `${label} on ${hostOf(s.url)}`;
+    const name = job === "tts" ? (id) => (clones(id) ? `${id} (clones voices)` : id) : (id) => id;
+    sel.append(new Option(dflt ? `Default (${name(dflt)})` : `Default (${job === "tts" ? `${TTS_LABEL} Base` : "none"}): not on this server`, ""));
+    for (const id of ids || []) sel.append(new Option(name(id), id));
+    if (entry[job] && !(ids || []).includes(entry[job])) sel.append(new Option(`${entry[job]}${ids ? ": not on this server" : ""}`, entry[job]));
+    sel.value = entry[job] || "";
+    sel.disabled = !!shared;
+    sel.onchange = () => { entry[job] = sel.value; persist(); renderServers(); };
+    box.append(el("span", "", label), sel);
+  }
+  return box;
+}
+
+function editKey(li, url) {
+  if (li.querySelector(".keyrow")) return li.querySelector(".keyrow input").focus();
+  const entry = settings.servers.find((x) => x.url === url);
+  const row = el("form", "keyrow");
+  const input = el("input");
+  input.type = "password"; input.placeholder = "API key (empty: none)"; input.value = entry.key || "";
+  input.autocomplete = "off"; input.ariaLabel = `Key for ${hostOf(url)}`;
+  const ok = el("button", "", "Save"); ok.type = "submit";
+  row.onsubmit = (e) => { e.preventDefault(); entry.key = input.value.trim(); persist(); checkServers(); };
+  row.append(input, ok);
+  li.append(row);
+  input.focus();
 }
 
 // "192.168.1.5:1234" -> "http://192.168.1.5:1234/v1": the OpenAI-style API base.
@@ -547,17 +627,17 @@ function normalize(input) {
 }
 function addServer(url, key = "") {
   if (settings.servers.some((s) => s.url === url)) return false;
-  settings.servers.push({ url, key });
+  settings.servers.push(serverEntry({ url, key }));
+  if (Array.isArray(settings.order)) settings.order.push(url);   // a new one is in this computer's list, last
   persist();
   checkServers();
   return true;
 }
 function removeServer(url) {
   settings.servers = settings.servers.filter((s) => s.url !== url);
-  for (const job in settings.routes) if (settings.routes[job] === url) delete settings.routes[job];
+  if (Array.isArray(settings.order)) settings.order = settings.order.filter((u) => u !== url);
   persist();
   renderServers();
-  renderModels();
 }
 $("srv-check").onclick = (e) => { e.currentTarget.blur(); checkServers(); };
 $("srv-add").onsubmit = (e) => {
@@ -608,80 +688,134 @@ $("srv-scan").onclick = async (e) => {
 };
 if (shared) $("srv-actions").hidden = true;
 
-// ---- models: one pick per job; an option is a model on a particular server ----
-// Values are JSON [model, server url]; ["", ""] is the pack default.
-function modelSelect(sel, kind, current, pinned, fallback, label = (id) => id) {
-  const opts = [new Option(`Default (${fallback})` + (servers.checked && !servers.has(fallback) ? ": not on any server" : ""), "[\"\",\"\"]")];
-  for (const s of servers.report().filter((s) => s.ok)) {
-    const ids = s.models.filter((m) => m.kind === kind).map((m) => m.id);
-    if (!ids.length) continue;
-    const g = el("optgroup");
-    g.label = shared ? "Relayed by the Facet app" : hostOf(s.url);
-    g.append(...ids.map((id) => new Option(label(id), JSON.stringify([id, s.url]))));
-    opts.push(g);
-  }
-  sel.replaceChildren(...opts);
-  if (!current) { sel.value = "[\"\",\"\"]"; return; }
-  const where = pinned || servers.serverFor(current, kind)?.url || "";
-  const value = JSON.stringify([current, where]);
-  if ([...sel.options].some((o) => o.value === value)) { sel.value = value; return; }
-  const any = [...sel.options].find((o) => JSON.parse(o.value)[0] === current);
-  if (any) { sel.value = any.value; return; }
-  const missing = new Option(`${current}: not on any server`, JSON.stringify([current, ""]));
-  sel.prepend(missing);
-  sel.value = missing.value;
-}
-function renderModels() {
-  const s = pack.settings;
-  modelSelect($("s-llm"), "chat", settings.llmModel, settings.routes?.chat, s.llm.model);
-  modelSelect($("s-stt"), "stt", settings.sttModel, settings.routes?.stt, s.stt.model);
-  // Voice: one speech model for every persona. Default: the biggest Qwen3-TTS Base, which
-  // clones each persona's clip; any other model speaks with a voice name instead.
-  const ttsDefault = modelFor(brain.ttsModels) || `${TTS_LABEL} Base`;
-  modelSelect($("s-tts"), "tts", settings.ttsModel, settings.routes?.tts, ttsDefault,
-    (id) => (clones(id) ? `${id} (clones voices)` : id));
-  // Where each job goes, when there's more than one server to choose from.
-  const note = $("s-models-note");
-  const tts = brain.ttsModel();
-  const jobs = [["Chat", brain.chatModel(), "chat"], ["Voice", tts, "tts"], ["Speech-to-text", brain.sttModel(), "stt"]];
-  const missing = servers.checked ? jobs.filter(([, m]) => !m || !servers.has(m)).map(([j]) => j) : [];
-  note.classList.toggle("err", missing.length > 0);
-  note.textContent = missing.length ? `Not on any server: ${missing.join(", ").toLowerCase()}.`
-    : servers.checked && settings.servers.length > 1 && !shared
-      ? jobs.map(([j, m, role]) => `${j}: ${hostOf(servers.serverFor(m, role)?.url || "")}`).join(" · ") : "";
-}
-function pick(sel, job, field) {
-  sel.onchange = () => {
-    const [model, url] = JSON.parse(sel.value);
-    if (field) settings[field] = model;
-    settings.routes ||= {};
-    if (url && !shared) settings.routes[job] = url; else delete settings.routes[job];
-    persist();
-    renderModels();
-  };
-}
-pick($("s-llm"), "chat", "llmModel");
-pick($("s-stt"), "stt", "sttModel");
-pick($("s-tts"), "tts", "ttsModel");
 renderServers();
-renderModels();
 
-// ---- tools ----
-$("s-mcp").value = settings.mcpUrl ?? pack.settings.tools?.url ?? "";
-$("s-mcp-key").value = settings.mcpKey || "";
-$("s-mcp").onchange = $("s-mcp-key").onchange = () => {
-  settings.mcpUrl = $("s-mcp").value.trim();
-  settings.mcpKey = $("s-mcp-key").value.trim();
+// ---- tool servers: each with its address and key ----
+const toolHub = brain.toolServers;
+let checkingTools = null, toolFellBack = null;
+async function checkTools() {
+  $("tsrv-check").classList.add("busy");
+  checkingTools ||= toolHub.refresh().finally(() => { checkingTools = null; });
+  await checkingTools;
+  $("tsrv-check").classList.remove("busy");
+  noteTool();
+  renderTools();
+}
+// Says so when the tool server in use changes, and connects to the new one at once.
+function noteTool(from) {
+  const now = toolHub.url;
+  if (from && now && now !== from) status(`${toolName(from)} isn't answering: tools from ${toolName(now)}.`);
+  else if (toolFellBack && now === toolHub.inUse[0]?.url) status(`Tools back on ${toolName(now)}.`);
+  toolFellBack = toolHub.onFallback ? toolHub.inUse[0].url : null;
+  if (powered && brain.toolsFor?.url !== now) brain.tools();
+}
+// A call to the tool server got no answer: on to the next one (with fallback on).
+async function toolFailover(url) {
+  if (toolHub.inUse.length < 2 || checkingTools) return;
+  if (await toolHub.failover(url)) { noteTool(url); renderTools(); }
+}
+brain.addEventListener("toolserver", (e) => { noteTool(e.detail.from); renderTools(); });
+setInterval(() => { if (powered && toolHub.onFallback && !checkingTools) checkTools(); }, 60000);
+
+// "toolbox.local:8282" plus the path when it isn't the usual /voice/mcp.
+function toolName(url) {
+  try { const u = new URL(url); return u.host + (/^\/voice\/(mcp|sse)$/.test(u.pathname) ? "" : u.pathname); } catch { return url; }
+}
+function renderTools() {
+  const list = toolHub.report(), active = toolHub.url;
+  const using = new Set(toolHub.inUse.map((s) => s.url));
+  $("tsrv-list").replaceChildren(...list.map((s, i) => {
+    const li = el("li", "srv");
+    li.append(el("span", "dot" + (s.ok ? " ok" : s.ok === false ? " bad" : "")));
+    const name = el("div", "host", shared ? `Tool server ${i + 1}` : toolName(s.url));
+    if (s.url === active && s.ok) name.append(el("small", "tag", "in use here"));
+    else if (!using.has(s.url) && !shared) name.append(el("small", "", "off here"));
+    if (shared) name.append(el("small", "", "relayed by the Facet app"));
+    else if (s.key) name.append(el("small", "", "key set"));
+    if (!shared) name.title = s.url;
+    li.append(name);
+    const acts = el("span", "acts");
+    if (!shared) {
+      const key = el("button", "mini");
+      key.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M14 9l2 2"/></g></svg>';
+      key.title = key.ariaLabel = `${s.key ? "Change" : "Set"} the key for ${toolName(s.url)}`;
+      key.onclick = () => editToolKey(li, s.url);
+      const rm = el("button", "mini", "×");
+      rm.title = rm.ariaLabel = `Remove ${toolName(s.url)}`;
+      rm.onclick = () => removeTool(s.url);
+      acts.append(key, rm);
+    }
+    li.append(acts);
+    li.append(el("div", "models" + (s.ok === false ? " err" : ""),
+      s.ok ? (s.url === active && brain.toolNames ? `${brain.toolNames.size} tools.` : "Answering.")
+        : s.ok === false ? `Not answering (${s.error}).` : toolHub.checked ? "" : "Checking…"));
+    return li;
+  }));
+  if (!list.length) $("tsrv-list").append(el("li", "hint", "No tool servers: personas answer without tools, memory or reminders."));
+  const note = $("tsrv-note"), a = toolHub.active;
+  note.classList.toggle("err", toolHub.checked && !!a && !toolHub.anyOk);
+  note.textContent = !toolHub.checked || !a || shared ? ""
+    : !toolHub.anyOk ? "None of this computer's tool servers is answering."
+    : `This computer uses ${toolName(a.url)}` + (toolHub.onFallback ? ` (${toolName(toolHub.inUse[0].url)} isn't answering).` : ".");
+}
+function editToolKey(li, url) {
+  if (li.querySelector(".keyrow")) return li.querySelector(".keyrow input").focus();
+  const entry = settings.toolServers.find((x) => x.url === url);
+  const row = el("form", "keyrow");
+  const input = el("input");
+  input.type = "password"; input.placeholder = "Key (empty: none)"; input.value = entry.key || "";
+  input.autocomplete = "off"; input.ariaLabel = `Key for ${toolName(url)}`;
+  const ok = el("button", "", "Save"); ok.type = "submit";
+  row.onsubmit = (e) => { e.preventDefault(); entry.key = input.value.trim(); persist(); checkTools(); };
+  row.append(input, ok);
+  li.append(row);
+  input.focus();
+}
+// "192.168.1.10:8282" -> "http://192.168.1.10:8282/voice/mcp" (a bare address gets the usual path).
+function normalizeTool(input) {
+  let u = input.trim();
+  if (!u) return "";
+  if (!/^https?:\/\//i.test(u)) u = "http://" + u;
+  try {
+    const url = new URL(u);
+    if (url.pathname === "/" || url.pathname === "") url.pathname = "/voice/mcp";
+    return url.toString().replace(/\/$/, "");
+  } catch { return ""; }
+}
+function removeTool(url) {
+  settings.toolServers = settings.toolServers.filter((s) => s.url !== url);
+  if (Array.isArray(settings.toolOrder)) settings.toolOrder = settings.toolOrder.filter((u) => u !== url);
   persist();
-  if (powered) brain.tools();   // reconnect now, not at the next question
+  renderTools();
+  noteTool();
+}
+$("tsrv-check").onclick = (e) => { e.preventDefault(); e.currentTarget.blur(); checkTools(); };
+$("tsrv-add").onsubmit = (e) => {
+  e.preventDefault();
+  const url = normalizeTool($("tsrv-url").value), msg = $("tsrv-msg");
+  msg.classList.toggle("err", !url);
+  if (!url) { msg.textContent = "That isn't a server address. Try something like 192.168.1.10:8282."; return; }
+  if (settings.toolServers.some((s) => s.url === url)) { msg.textContent = `${toolName(url)} is already on the list.`; msg.classList.add("err"); return; }
+  settings.toolServers.push(toolEntry({ url, key: $("tsrv-key").value.trim() }));
+  if (Array.isArray(settings.toolOrder)) settings.toolOrder.push(url);   // in this computer's list, last
+  persist();
+  showToolForm(false);
+  checkTools();
 };
+function showToolForm(on) {
+  $("tsrv-add").hidden = !on;
+  $("tsrv-actions").hidden = on;
+  $("tsrv-url").value = $("tsrv-key").value = "";
+  if (on) $("tsrv-url").focus();
+  else $("tsrv-msg").textContent = "";
+}
+$("tsrv-new").onclick = () => showToolForm(true);
+$("tsrv-cancel").onclick = () => showToolForm(false);
 if (shared) {
   $("people-link").hidden = $("integrations-link").hidden = true;   // they change the tool server
-  $("s-mcp").disabled = true;
-  $("s-mcp").title = "Set by the Facet app sharing this page";
-  $("s-mcp").value = shared.mcpUrl ? "Relayed by the Facet app" : "(off in the Facet app)";
-  $("s-mcp-key").closest("label").hidden = true;
+  $("tsrv-actions").hidden = true;
 }
+renderTools();
 
 // ---- settings sections: collapsible, remembered ----
 const FOLDS = "facet.settings-folds";
@@ -769,7 +903,7 @@ function stopFollowing() { tracker?.stop(); face.clearAttention(); }
 
 // ---- people: the tool server's face catalog (who the Facets have seen), named here ----------------
 function toolOrigin() { return reminderBase(); }
-function toolHeaders() { return shared ? {} : authHeaders(settings.mcpKey); }
+function toolHeaders() { return shared ? {} : authHeaders(brain.toolServers.key); }
 brain.identify = async (url) => {
   const got = await identifyPicture(url);
   if (got && camCfg.presence) presence.faces(got.names, got.strangers);   // they're here (already talking: no greeting)
@@ -828,6 +962,20 @@ addEventListener("storage", (e) => {
       const was = `${settings.facetName}|${settings.facetRoom}`;
       for (const k of ["facetName", "facetRoom", "home"]) { settings[k] = saved[k] || ""; if (own) own[k] = settings[k]; }
       if (`${settings.facetName}|${settings.facetRoom}` !== was) checkedInAs = "";
+      // This computer's model server order and fallback, set on the Devices page.
+      if (!shared) {
+        const order = Array.isArray(saved.order) ? saved.order : undefined, fallback = !!saved.fallback;
+        if (JSON.stringify([order, fallback]) !== JSON.stringify([settings.order, settings.fallback])) {
+          Object.assign(settings, { order, fallback });
+          checkServers();
+        }
+        // and the same for its tool servers
+        const toolOrder = Array.isArray(saved.toolOrder) ? saved.toolOrder : undefined, toolFallback = !!saved.toolFallback;
+        if (JSON.stringify([toolOrder, toolFallback]) !== JSON.stringify([settings.toolOrder, settings.toolFallback])) {
+          Object.assign(settings, { toolOrder, toolFallback });
+          checkTools();
+        }
+      }
     } catch { /* left as it was */ }
     return;
   }
@@ -1118,9 +1266,9 @@ if (invoke) {
     tailscale: "Devices signed in to your Tailscale network can open the link, with no certificate warning.",
   };
   const cfg = (mode) => ({
-    mode, servers: settings.servers,
-    mcpUrl: settings.mcpUrl ?? pack.settings.tools?.url ?? "",
-    mcpKey: settings.mcpKey || "",
+    mode, servers: servers.inUse,   // this computer's, in its order: a shared page falls back as it does
+    mcpUrl: brain.toolServers.url,              // the tool server in use here
+    mcpKey: brain.toolServers.key,
   });
   let first = "", enableUrl = "", poll;
   const show = (s) => {

@@ -10,7 +10,7 @@ on an Apple Silicon Mac, which serves everything Facet needs. Use its IP rather 
 |---|---|---|
 | `qwen4` | VLM | chat (default). Run with thinking disabled |
 | `gemma4-e2b` | VLM | lighter alternative chat model |
-| `Qwen3-TTS-12Hz-0.6B-Base-8bit` | TTS | every persona's voice, cloned from its clip ([personas](personas.md#voices-qwen3-tts-cloning)). The app uses the biggest Base model a server has, unless Settings → Voice picks another speech model |
+| `Qwen3-TTS-12Hz-0.6B-Base-8bit` | TTS | every persona's voice, cloned from its clip ([personas](personas.md#voices-qwen3-tts-cloning)). The app uses the biggest Base model a server has, unless that server's Voice pick in Settings → Model servers is another speech model |
 
 **Speech-to-text: Parakeet.** omlx serves `/v1/audio/transcriptions` (mlx-audio). The
 default is `parakeet-ultra-mlx` (Parakeet TDT 0.6B v3): ~0.2 s for a 5-second clip warm,
@@ -27,7 +27,7 @@ If your server needs an API key, set it next to the server's address in ⚙ Sett
 `omlx.api_key` in `personas/_settings.local.yaml`. A plain key goes out as
 `Authorization: Bearer <key>`, the OpenAI convention. For a server that wants another header,
 type the whole header instead, e.g. `X-API-Key: abc123` (a name, a colon and a space). Studio's
-**Send** gives the board each server's key, and the MCP key too. **Export** leaves keys out,
+**Send** gives the board each server's key, and the tool server's key too. **Export** leaves keys out,
 because a pack file gets passed around.
 
 **Your own setup goes in `personas/_settings.local.yaml`** (git-ignored), merged over
@@ -47,7 +47,8 @@ Personas answer without one. With an [MCP tool server](tools.md) on the LAN they
 up, and with ours they also get memory, reminders, the house's cameras, rooms, and the people
 they know by face and voice. [What we run locally](stack.md) lists its parts.
 
-- Put its address in **⚙ Settings → Tools → MCP server** (and a key, if it wants one).
+- Add its address in **⚙ Settings → Tool servers** (and a key, if it wants one). With two (say
+  a home server and a Pi), pick each device's on the **Devices** page, with fallback if you like.
 - Give each Facet a name and a room on the **Devices** page (⚙ Settings → Admin → Devices: This
   computer, and each board), so rooms and arrivals know where each one is.
 - **Integrations** and **People** (⚙ Settings → Admin) need the server's admin key: paste it into

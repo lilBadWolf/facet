@@ -60,8 +60,9 @@
       <button class="mini" id="srv-check" title="Check the servers again" aria-label="Check the servers again">
         <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg>
       </button></summary>
-    <p class="hint">Each request goes to the server that has its model, so chat and voices can live on different machines.</p>
+    <p class="hint">Each server has its own chat, speech-to-text and voice picks. Which server each device uses, and whether it falls back to another, is set on the <a href="devices.html">Devices</a> page.</p>
     <ul id="srv-list" class="srv-list"></ul>
+    <p class="hint" id="srv-note"></p>
     <div class="row" id="srv-actions"><button type="button" id="srv-new">Add server…</button><button type="button" id="srv-scan" hidden>Scan network</button></div>
     <form id="srv-add" class="srv-add" autocomplete="off" hidden>
       <input id="srv-url" placeholder="192.168.1.50:1234" aria-label="Server address" spellcheck="false">
@@ -72,18 +73,21 @@
     <ul id="scan-list" class="srv-list found" hidden></ul>
   </details>
 
-  <details class="d-sec" id="d-models" open>
-    <summary><h2 id="h-models">Models</h2></summary>
-    <label>Chat <select id="s-llm"></select></label>
-    <label>Speech-to-text <select id="s-stt"></select></label>
-    <label>Voice (all personas) <select id="s-tts"></select></label>
-    <p class="hint" id="s-models-note"></p>
-  </details>
-
   <details class="d-sec" id="d-tools" open>
-    <summary><h2 id="h-tools">Tools</h2></summary>
-    <label>MCP server <input id="s-mcp" placeholder="(empty = no tools)" spellcheck="false"></label>
-    <label>MCP key <input id="s-mcp-key" type="password" placeholder="(if it needs one)" autocomplete="off" spellcheck="false"></label>
+    <summary class="d-head"><h2 id="h-tools">Tool servers</h2>
+      <button class="mini" id="tsrv-check" title="Check the tool servers again" aria-label="Check the tool servers again">
+        <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg>
+      </button></summary>
+    <p class="hint">MCP servers for tools, memory, reminders and people. Each keeps its own memories. Which one each device uses, and whether it falls back to another, is set on the <a href="devices.html">Devices</a> page. None: personas answer without tools.</p>
+    <ul id="tsrv-list" class="srv-list"></ul>
+    <p class="hint" id="tsrv-note"></p>
+    <div class="row" id="tsrv-actions"><button type="button" id="tsrv-new">Add tool server…</button></div>
+    <form id="tsrv-add" class="srv-add" autocomplete="off" hidden>
+      <input id="tsrv-url" placeholder="192.168.1.10:8282/voice/mcp" aria-label="Tool server address" spellcheck="false">
+      <input id="tsrv-key" type="password" placeholder="Key (if it needs one)" aria-label="Tool server key">
+      <div class="row"><button type="submit">Add</button><button type="button" id="tsrv-cancel">Cancel</button></div>
+    </form>
+    <p class="hint" id="tsrv-msg"></p>
   </details>
 
   <details class="d-sec" id="share" open hidden>

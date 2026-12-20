@@ -1,5 +1,6 @@
 // The browser brain: talks straight to the model servers (OpenAI-compatible) for STT, chat and
-// TTS, each request to whichever server holds its model (servers.js).
+// TTS, all to the active server with its own model picks (servers.js); with fallback on, a
+// request that server fails moves everything to the next one and is sent again there, once.
 // The firmware implements the same flow in C (firmware/main/brain.c).
 
 import { SentenceChunker, splitPersonaSwitch, isSleepCommand } from "./text.js";
@@ -7,6 +8,7 @@ import { McpClient, toOpenAiTools } from "./mcp.js";
 import { nowLine, dateLine, timeLine } from "./clock.js";
 import { speechBody, modelFor } from "./voices.js";
 import { ModelServers } from "./servers.js";
+import { ToolServers } from "./toolservers.js";
 import { LOOK_TOOL, lookTool, seenText, VISION_RULES } from "./camera.js";
 import { SHOW_TOOL } from "./picture.js";
 import { SpeechCache, readyLines } from "./speechcache.js";
@@ -17,8 +19,9 @@ export class Brain extends EventTarget {
   constructor(pack, settings) {
     super();
     this.pack = pack;
-    this.settings = settings;          // { servers, routes, llmModel, sttModel, mcpUrl }
-    this.servers = new ModelServers(settings);
+    this.settings = settings;          // { servers, order, fallback, toolServers, … } (store.js)
+    this.servers = new ModelServers(settings, { chat: pack.settings.llm?.model, stt: pack.settings.stt?.model });
+    this.toolServers = new ToolServers(settings);
     this.personas = pack.personas;
     this.persona = this.personas.find((p) => p.id === pack.settings.default_persona) || this.personas[0];
     this.histories = {};
@@ -46,18 +49,47 @@ export class Brain extends EventTarget {
     this.threads = {};
   }
 
-  // Speech models on all the servers, once checked (voices.js picks from them); null before.
+  // Speech models on the active server, once checked (voices.js picks from them); null before.
   get ttsModels() { return this.servers.ids("tts"); }
-  // The one speech model every persona uses (Settings' pick, else Qwen3-TTS Base), or null.
-  ttsModel() { return modelFor(this.ttsModels, this.settings.ttsModel); }
-  sttModel() { return this.settings.sttModel || this.pack.settings.stt.model; }
-  chatModel() { return this.persona.model || this.settings.llmModel || this.pack.settings.llm.model; }
+  // The active server's speech pick ("" = its default).
+  get ttsPick() { return this.servers.active?.tts || ""; }
+  // The one speech model every persona uses (the server's pick, else Qwen3-TTS Base), or null.
+  ttsModel() { return modelFor(this.ttsModels, this.ttsPick); }
+  sttModel() { return this.servers.modelFor("stt") || this.pack.settings.stt.model; }
+  // A persona's own chat model when the active server holds it (or isn't checked yet), else the server's.
+  chatModel() {
+    const own = this.persona.model;
+    if (own && (!this.servers.checked || this.servers.has(own))) return own;
+    return this.servers.modelFor("chat") || this.pack.settings.llm.model;
+  }
   // Whether this turn can offer the look tool: the camera may look, and the chat model takes
   // pictures (or its server doesn't say).
   canSee() { return !!this.eyes && this.servers.vision(this.chatModel()) !== false; }
-  // Where a request for this model goes, and its key.
-  url(model, path, role) { return this.servers.url(model, path, role); }
-  headers(model, role, extra = {}) { return this.servers.headers(this.servers.serverFor(model, role), extra); }
+  // Where a request goes (the active server), and its key.
+  url(path) { return this.servers.url(path); }
+  headers(extra = {}) { return this.servers.headers(this.servers.active, extra); }
+
+  // send() on the active server; when the server isn't there (no connection, or 502-504 from a
+  // proxy in front of it) and fallback moves to another, send() once more, there. send() reads
+  // the models anew, so the retry asks for the new server's.
+  async onServer(send) {
+    const was = this.servers.active?.url;
+    let r, err;
+    try {
+      r = await send();
+      if (r.status < 502 || r.status > 504) return r;
+    } catch (e) {
+      if (e.name === "AbortError") throw e;
+      err = e;
+    }
+    if (await this.servers.failover(was)) {
+      console.info(`${was} isn't answering: using ${this.servers.active.url}.`);
+      this.emit("server", { from: was, to: this.servers.active.url });
+      return send();
+    }
+    if (err) throw err;
+    return r;
+  }
 
   setPersona(id) {
     const p = this.personas.find((x) => x.id === id);
@@ -74,11 +106,11 @@ export class Brain extends EventTarget {
 
   // ---- tools (MCP) ----------------------------------------------------------
   // Resolves to OpenAI tool definitions for the allowed MCP tools, or [] when tools are off
-  // or the server is unreachable (the persona then just answers without them).
-  tools() {
+  // or no tool server answers (the persona then just answers without them). From the tool
+  // server in use (toolservers.js); one that doesn't answer moves everything to the next.
+  tools(again = true) {
     const cfg = this.pack.settings.tools || {};
-    const url = this.settings.mcpUrl ?? cfg.url;
-    const key = this.settings.mcpKey || "";
+    const { url, key } = this.toolServers;
     if (!url) { this.toolNames = null; return Promise.resolve([]); }
     if (this.toolsFor?.url === url && this.toolsFor.key === key) return this.toolsFor.list;
     this.mcp?.close();
@@ -91,11 +123,15 @@ export class Brain extends EventTarget {
         this.emit("tools", { ok: true, count: picked.length, url });
         return toOpenAiTools(picked);
       })
-      .catch((e) => {
+      .catch(async (e) => {
         console.warn("MCP tools unavailable:", e);
-        this.emit("tools", { ok: false, error: e.message, url });
         this.toolsFor = null;          // try again next turn
         this.toolNames = null;
+        if (again && await this.toolServers.failover(url)) {
+          this.emit("toolserver", { url: this.toolServers.url, from: url });
+          return this.tools(false);
+        }
+        this.emit("tools", { ok: false, error: e.message, url });
         return [];
       });
     this.toolsFor = { url, key, list };
@@ -161,19 +197,25 @@ export class Brain extends EventTarget {
       return text;
     } catch (e) {
       if (e.name === "AbortError") throw e;
+      // No answer at all (not a tool's own error): the next turn goes to the next tool server.
+      if (e instanceof TypeError && this.toolServers.inUse.length > 1) {
+        const from = this.toolServers.url;
+        this.toolServers.failover(from).then((moved) => moved && this.emit("toolserver", { url: this.toolServers.url, from }));
+      }
       return `Tool error: ${e.message}`;
     }
   }
 
   // ---- services -----------------------------------------------------------
   async transcribe(wavBlob, signal) {
-    const fd = new FormData();
-    fd.append("file", wavBlob, "speech.wav");
-    const model = this.sttModel();
-    fd.append("model", model);
-    fd.append("response_format", "json");
-    if (this.pack.settings.stt.language) fd.append("language", this.pack.settings.stt.language);
-    const r = await fetch(this.url(model, "/audio/transcriptions", "stt"), { method: "POST", body: fd, headers: this.headers(model, "stt"), signal });
+    const r = await this.onServer(() => {
+      const fd = new FormData();
+      fd.append("file", wavBlob, "speech.wav");
+      fd.append("model", this.sttModel());
+      fd.append("response_format", "json");
+      if (this.pack.settings.stt.language) fd.append("language", this.pack.settings.stt.language);
+      return fetch(this.url("/audio/transcriptions"), { method: "POST", body: fd, headers: this.headers(), signal });
+    });
     if (!r.ok) throw new Error(`STT ${r.status}: ${(await r.text()).slice(0, 200)}`);
     this.lastStt = performance.now();
     return ((await r.json()).text || "").trim();
@@ -221,12 +263,22 @@ export class Brain extends EventTarget {
   // POSTs a chat request with the pack's llm.extra_body merged in (chat_template_kwargs and
   // the like: understood by omlx and vLLM, refused by strict servers such as OpenAI's). A
   // server that refuses it by name (400/422) gets the request again without, and never again.
+  // On another server after a fallback, a request for this persona's chat model asks for that
+  // server's instead.
   async postChat(model, path, body, signal) {
+    const first = this.servers.active?.url;
+    return this.onServer(() => {
+      const moved = this.servers.active?.url !== first && body.model === model;
+      return this.postChatOnce(path, moved ? { ...body, model: this.chatModel() } : body, signal);
+    });
+  }
+
+  async postChatOnce(path, body, signal) {
     const extra = this.pack.settings.llm.extra_body || {};
-    const server = this.servers.serverFor(model, "chat")?.url || "";
-    const send = (b) => fetch(this.url(model, path, "chat"), {
+    const server = this.servers.active?.url || "";
+    const send = (b) => fetch(this.url(path), {
       method: "POST", body: JSON.stringify(b), signal,
-      headers: this.headers(model, "chat", { "Content-Type": "application/json" }),
+      headers: this.headers({ "Content-Type": "application/json" }),
     });
     const keys = Object.keys(extra);
     if (!keys.length || this.noExtraBody.has(server)) return send(body);
@@ -241,7 +293,7 @@ export class Brain extends EventTarget {
 
   // The /audio/speech request for a line in a persona's voice. Throws when there's no speech model.
   speechReq(persona, text) {
-    return speechBody(persona, text, this.ttsModels, { model: this.settings.ttsModel, voice: this.pack.settings.tts?.voice });
+    return speechBody(persona, text, this.ttsModels, { model: this.ttsPick, voice: this.pack.settings.tts?.voice });
   }
 
   // cache: a line known ahead (greeting, idle line): played from the speech cache when it's
@@ -252,7 +304,7 @@ export class Brain extends EventTarget {
       const hit = await this.speechCache.get(req);
       if (hit) return hit;
     }
-    const pcm = await this.fetchSpeech(req, signal);
+    const pcm = await this.fetchSpeech(req, signal, () => this.speechReq(this.persona, text));
     if (cache) this.speechCache.put(req, pcm);
     return pcm;
   }
@@ -266,21 +318,23 @@ export class Brain extends EventTarget {
   // gets together, so sending sentence 2 while sentence 1 is being made delays sentence 1: on
   // the M5 Air the first sentence of a reply was ready after ~3.7 s that way, ~2.2 s in turn
   // (sentence 2 still finished at the same time, and it's made while sentence 1 plays).
-  fetchSpeech(req, signal) {
+  // again(): the request made anew, for another server after a fallback.
+  fetchSpeech(req, signal, again = () => req) {
     const run = this.ttsQueue.then(() => {
       if (signal?.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
-      return this.postSpeech(req, signal);
+      return this.postSpeech(req, signal, again);
     });
     this.ttsQueue = run.catch(() => {});
     return run;
   }
 
-  async postSpeech(req, signal) {
-    const body = JSON.stringify(req);
-    const post = () => fetch(this.url(req.model, "/audio/speech", "tts"), {
-      method: "POST", signal, headers: this.headers(req.model, "tts", { "Content-Type": "application/json" }), body,
+  async postSpeech(req, signal, again = () => req) {
+    const first = this.servers.active?.url;
+    const post = () => fetch(this.url("/audio/speech"), {
+      method: "POST", signal, headers: this.headers({ "Content-Type": "application/json" }),
+      body: JSON.stringify(this.servers.active?.url === first ? req : again()),
     });
-    let r = await post();
+    let r = await this.onServer(post);
     // A busy Mac can run out of GPU memory for a moment: try the same model once more.
     if (r.status >= 500) {
       console.warn(`TTS ${r.status}: ${(await r.text()).slice(0, 200)}`);

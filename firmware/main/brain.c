@@ -201,11 +201,26 @@ static void others_copy(char *out, size_t n)
     taskEXIT_CRITICAL(&s_others_mux);
 }
 
-// One model server, or one per job: the pack's llm/stt/tts base_url, else omlx.base_url.
-// Each with its key: the job's api_key when it has its own server, else omlx.api_key.
+// Model servers. The pack's: one, or one per job (llm/stt/tts base_url, else omlx.base_url), each
+// with its key (the job's api_key when it has its own server, else omlx.api_key). Or this board's
+// own list (Devices page, kept in NVS): servers in order, each with its key and model picks;
+// everything goes to one of them, the active one: the first, or after a failed request the next
+// that answers (with more than one, fallback is on). Back to the first once it answers again.
 enum { SRV_CHAT, SRV_STT, SRV_TTS, SRV_N };
 static char s_base[SRV_N][128];
 static const char *s_key[SRV_N];         // into the pack (kept for good), or NULL
+
+#define LIST_MAX 4
+#define DOWN_US (60LL * 1000000)          // a server that failed isn't tried again sooner
+typedef struct { char url[128], key[160], model[SRV_N][64]; } srv_t;
+EXT_RAM_BSS_ATTR static srv_t s_list[LIST_MAX];
+static int s_nlist;                       // 0: the pack's servers
+static volatile int s_active;
+static int64_t s_down_until[LIST_MAX];
+static SemaphoreHandle_t s_list_mux;
+
+// Where one request goes: a copy, so the list can change meanwhile. idx: the list's server, or -1.
+typedef struct { char base[128], key[160], model[64]; int idx; } target_t;
 
 // ---- replay ------------------------------------------------------------------
 // Like the app, the device keeps the last reply's audio as it plays, so a replay is instant and
@@ -240,24 +255,182 @@ static const cJSON *setting(const char *section, const char *key)
     return cJSON_GetObjectItem(cJSON_GetObjectItem(pack_settings(), section), key);
 }
 
-static void url(int srv, char *out, size_t n, const char *path)
+// The model a job uses: on a server of the list, its pick; else (or no pick) the pack's: chat, the
+// persona's own model when it has one, else llm.model; speech-to-text stt.model; voice tts.model.
+// A persona's own chat model goes first either way, as before lists.
+static void target(int job, target_t *t)
 {
-    char raw[192];
-    snprintf(raw, sizeof(raw), "%s%s", s_base[srv], path);
+    xSemaphoreTake(s_list_mux, portMAX_DELAY);
+    if (s_nlist) {
+        const srv_t *v = &s_list[s_active];
+        strlcpy(t->base, v->url, sizeof(t->base));
+        strlcpy(t->key, v->key, sizeof(t->key));
+        strlcpy(t->model, v->model[job], sizeof(t->model));
+        t->idx = s_active;
+    } else {
+        strlcpy(t->base, s_base[job], sizeof(t->base));
+        strlcpy(t->key, s_key[job] ? s_key[job] : "", sizeof(t->key));
+        t->model[0] = 0;
+        t->idx = -1;
+    }
+    xSemaphoreGive(s_list_mux);
+    const char *own = job == SRV_CHAT ? s_persona->model : NULL;
+    if (own && *own) { strlcpy(t->model, own, sizeof(t->model)); return; }
+    if (t->model[0]) return;
+    static const char *const part[SRV_N] = { "llm", "stt", "tts" };
+    const char *m = cJSON_GetStringValue(setting(part[job], "model"));
+    strlcpy(t->model, m && *m ? m : job == SRV_STT ? "parakeet-ultra-mlx" : "", sizeof(t->model));
+}
+
+static void url(const target_t *t, char *out, size_t n, const char *path)
+{
+    char raw[200];
+    snprintf(raw, sizeof(raw), "%s%s", t->base, path);
     net_resolve_url(raw, out, n);
 }
 
+// The server isn't there: no connection, or a proxy in front of it says so (502-504).
+static bool unreachable(int status) { return status == 0 || (status >= 502 && status <= 504); }
+
+// Whether a list server answers GET /models within a few seconds.
+static bool answers(const srv_t *v)
+{
+    char raw[200], u[200];
+    snprintf(raw, sizeof(raw), "%s/models", v->url);
+    net_resolve_url(raw, u, sizeof(u));
+    esp_http_client_config_t cfg = { .crt_bundle_attach = esp_crt_bundle_attach, .url = u, .timeout_ms = 3000 };
+    esp_http_client_handle_t h = esp_http_client_init(&cfg);
+    http_auth(h, v->key);
+    bool ok = esp_http_client_perform(h) == ESP_OK && esp_http_client_get_status_code(h) == 200;
+    esp_http_client_cleanup(h);
+    return ok;
+}
+
+// A request to list server idx failed for want of the server: move to the next that answers.
+// True when another server is active now (send the request again, there).
+static bool failover(int idx)
+{
+    if (idx < 0 || s_nlist < 2) return false;
+    int64_t now = esp_timer_get_time();
+    s_down_until[idx] = now + DOWN_US;
+    for (int i = 0; i < s_nlist; i++) {
+        if (i == idx || s_down_until[i] > now) continue;
+        srv_t v;
+        xSemaphoreTake(s_list_mux, portMAX_DELAY);
+        if (i >= s_nlist) { xSemaphoreGive(s_list_mux); break; }
+        v = s_list[i];
+        xSemaphoreGive(s_list_mux);
+        if (answers(&v)) {
+            s_active = i;
+            ESP_LOGW(TAG, "model server %s isn't answering: using %s", s_list[idx].url, v.url);
+            return true;
+        }
+        s_down_until[i] = now + DOWN_US;
+    }
+    return false;
+}
+
+// On a fallback: every 30 s, back to an earlier server once it answers again.
+static void servers_task(void *arg)
+{
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(30000));
+        int at = s_active;
+        for (int i = 0; i < at && i < s_nlist; i++) {
+            if (s_down_until[i] > esp_timer_get_time()) continue;
+            srv_t v;
+            xSemaphoreTake(s_list_mux, portMAX_DELAY);
+            v = s_list[i];
+            xSemaphoreGive(s_list_mux);
+            if (answers(&v)) { s_active = i; ESP_LOGI(TAG, "model server %s answers again: back on it", v.url); break; }
+        }
+    }
+}
+
+static bool copy_str(char *out, size_t n, const cJSON *v, bool need)
+{
+    if (!v) { out[0] = 0; return !need; }
+    if (!cJSON_IsString(v) || strlen(v->valuestring) >= n) return false;
+    strlcpy(out, v->valuestring, n);
+    return !need || *out;
+}
+
+// A list as POST /api/device {"servers": [...]} sends it, or as kept in NVS: up to LIST_MAX of
+// {"url": "http(s)://…", "key", "chat", "stt", "tts"}; [] goes back to the pack's servers.
+static esp_err_t set_list(const cJSON *list, bool keep)
+{
+    if (!cJSON_IsArray(list) || cJSON_GetArraySize(list) > LIST_MAX) return ESP_ERR_INVALID_ARG;
+    EXT_RAM_BSS_ATTR static srv_t tmp[LIST_MAX];
+    int n = 0;
+    const cJSON *e;
+    static const char *const job[SRV_N] = { "chat", "stt", "tts" };
+    cJSON_ArrayForEach(e, list) {
+        srv_t *v = &tmp[n];
+        if (!cJSON_IsObject(e) || !copy_str(v->url, sizeof(v->url), cJSON_GetObjectItem(e, "url"), true)
+            || (strncmp(v->url, "http://", 7) && strncmp(v->url, "https://", 8))
+            || !copy_str(v->key, sizeof(v->key), cJSON_GetObjectItem(e, "key"), false)) return ESP_ERR_INVALID_ARG;
+        for (int j = 0; j < SRV_N; j++)
+            if (!copy_str(v->model[j], sizeof(v->model[j]), cJSON_GetObjectItem(e, job[j]), false)) return ESP_ERR_INVALID_ARG;
+        size_t l = strlen(v->url);
+        while (l && v->url[l - 1] == '/') v->url[--l] = 0;
+        n++;
+    }
+    if (keep) {
+        cJSON *clean = cJSON_CreateArray();
+        for (int i = 0; i < n; i++) {
+            cJSON *o = cJSON_CreateObject();
+            cJSON_AddStringToObject(o, "url", tmp[i].url);
+            cJSON_AddStringToObject(o, "key", tmp[i].key);
+            for (int j = 0; j < SRV_N; j++) cJSON_AddStringToObject(o, job[j], tmp[i].model[j]);
+            cJSON_AddItemToArray(clean, o);
+        }
+        char *json = n ? cJSON_PrintUnformatted(clean) : NULL;
+        cJSON_Delete(clean);
+        esp_err_t err = dev_set_servers(json);
+        free(json);
+        if (err != ESP_OK) return err;
+    }
+    xSemaphoreTake(s_list_mux, portMAX_DELAY);
+    memcpy(s_list, tmp, sizeof(srv_t) * n);
+    s_nlist = n;
+    s_active = 0;
+    memset(s_down_until, 0, sizeof(s_down_until));
+    xSemaphoreGive(s_list_mux);
+    if (n) ESP_LOGI(TAG, "model servers: %d, first %s", n, tmp[0].url);
+    else ESP_LOGI(TAG, "model servers: the pack's");
+    return ESP_OK;
+}
+
+esp_err_t brain_set_servers(const cJSON *list) { return set_list(list, true); }
+
+// For GET /api/info: "servers" (no keys: "key" true when one is set) and "server", the one in use.
+void brain_servers_info(cJSON *o)
+{
+    cJSON *a = cJSON_AddArrayToObject(o, "servers");
+    static const char *const job[SRV_N] = { "chat", "stt", "tts" };
+    xSemaphoreTake(s_list_mux, portMAX_DELAY);
+    for (int i = 0; i < s_nlist; i++) {
+        cJSON *v = cJSON_CreateObject();
+        cJSON_AddStringToObject(v, "url", s_list[i].url);
+        cJSON_AddBoolToObject(v, "key", s_list[i].key[0] != 0);
+        for (int j = 0; j < SRV_N; j++) cJSON_AddStringToObject(v, job[j], s_list[i].model[j]);
+        cJSON_AddItemToArray(a, v);
+    }
+    cJSON_AddNumberToObject(o, "server", s_nlist ? s_active : -1);
+    xSemaphoreGive(s_list_mux);
+}
+
 // ---- STT -----------------------------------------------------------------
-static char *transcribe(const int16_t *pcm, size_t samples)
+static char *transcribe_on(const target_t *t, const int16_t *pcm, size_t samples, bool *down)
 {
     static const char *B = "----facet7d3f";
-    char head[512], u[192];
-    const cJSON *model = setting("stt", "model"), *lang = setting("stt", "language");
+    char head[512], u[200];
+    const cJSON *lang = setting("stt", "language");
     int hl = snprintf(head, sizeof(head),
         "--%s\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n%s\r\n"
         "--%s\r\nContent-Disposition: form-data; name=\"language\"\r\n\r\n%s\r\n"
         "--%s\r\nContent-Disposition: form-data; name=\"file\"; filename=\"speech.wav\"\r\nContent-Type: audio/wav\r\n\r\n",
-        B, cJSON_IsString(model) ? model->valuestring : "parakeet-ultra-mlx", B, cJSON_IsString(lang) ? lang->valuestring : "en", B);
+        B, t->model, B, cJSON_IsString(lang) ? lang->valuestring : "en", B);
     char tail[64];
     int tl = snprintf(tail, sizeof(tail), "\r\n--%s--\r\n", B);
 
@@ -268,14 +441,15 @@ static char *transcribe(const int16_t *pcm, size_t samples)
     *(uint32_t *)(wav + 24) = AUDIO_RATE; *(uint32_t *)(wav + 28) = AUDIO_RATE * 2;
     *(uint16_t *)(wav + 32) = 2; *(uint16_t *)(wav + 34) = 16; memcpy(wav + 36, "data", 4); *(uint32_t *)(wav + 40) = data;
 
-    url(SRV_STT, u, sizeof(u), "/audio/transcriptions");
+    url(t, u, sizeof(u), "/audio/transcriptions");
     esp_http_client_config_t cfg = { .crt_bundle_attach = esp_crt_bundle_attach, .url = u, .method = HTTP_METHOD_POST, .timeout_ms = 60000, .buffer_size = 2048 };
     esp_http_client_handle_t h = esp_http_client_init(&cfg);
     char ct[80];
     snprintf(ct, sizeof(ct), "multipart/form-data; boundary=%s", B);
     esp_http_client_set_header(h, "Content-Type", ct);
-    http_auth(h, s_key[SRV_STT]);
+    http_auth(h, t->key);
     char *text = NULL;
+    *down = true;
     if (esp_http_client_open(h, hl + 44 + data + tl) == ESP_OK) {
         esp_http_client_write(h, head, hl);
         esp_http_client_write(h, (const char *)wav, 44);
@@ -284,6 +458,7 @@ static char *transcribe(const int16_t *pcm, size_t samples)
         esp_http_client_fetch_headers(h);
         char resp[1024];
         int n = esp_http_client_read_response(h, resp, sizeof(resp) - 1);
+        *down = unreachable(esp_http_client_get_status_code(h));
         if (n > 0 && esp_http_client_get_status_code(h) == 200) {
             resp[n] = 0;
             cJSON *j = cJSON_Parse(resp);
@@ -295,6 +470,20 @@ static char *transcribe(const int16_t *pcm, size_t samples)
         }
     }
     esp_http_client_cleanup(h);
+    return text;
+}
+
+// Heard on the active server; when that one isn't there and another is now, heard there.
+static char *transcribe(const int16_t *pcm, size_t samples)
+{
+    target_t t;
+    bool down;
+    target(SRV_STT, &t);
+    char *text = transcribe_on(&t, pcm, samples, &down);
+    if (!text && down && failover(t.idx)) {
+        target(SRV_STT, &t);
+        text = transcribe_on(&t, pcm, samples, &down);
+    }
     return text;
 }
 
@@ -313,8 +502,9 @@ static bool send_clip_base64(esp_http_client_handle_t h, FILE *f)
     return true;
 }
 
-// Whether a speech model clones from a clip (Qwen3-TTS Base), as web/voices.js clones() decides:
-// "qwen3-tts" and later "base", any case. Other models take a voice name and no clip.
+// Whether a speech model clones from a clip, as web/voices.js clones() decides: Qwen3-TTS Base
+// ("qwen3-tts" and later "base") or Kyutai Pocket TTS ("pocket-tts"), any case. Other models take
+// a voice name and no clip.
 static bool clones(const char *model)
 {
     if (!model) return false;
@@ -323,17 +513,18 @@ static bool clones(const char *model)
     for (; model[i] && i < sizeof(low) - 1; i++) low[i] = (char)tolower((unsigned char)model[i]);
     low[i] = 0;
     const char *q = strstr(low, "qwen3-tts");
-    return q && strstr(q, "base");
+    return (q && strstr(q, "base")) || strstr(low, "pocket-tts");
 }
 
-static void speak(const char *text)
+// True when the server wasn't there (nothing was played).
+static bool speak_on(const target_t *t, const char *text)
 {
-    char u[192];
-    url(SRV_TTS, u, sizeof(u), "/audio/speech");
-    const char *model = cJSON_GetStringValue(setting("tts", "model"));
-    bool cloning = clones(model);
+    char u[200];
+    url(t, u, sizeof(u), "/audio/speech");
+    const char *model = t->model;
+    bool cloning = clones(model), down = true;
     cJSON *body = cJSON_CreateObject();
-    cJSON_AddStringToObject(body, "model", model ? model : "");
+    cJSON_AddStringToObject(body, "model", model);
     cJSON_AddStringToObject(body, "input", text);
     cJSON_AddNumberToObject(body, "speed", s_persona->speed);
     cJSON_AddStringToObject(body, "response_format", "pcm");
@@ -357,7 +548,7 @@ static void speak(const char *text)
     esp_http_client_config_t cfg = { .crt_bundle_attach = esp_crt_bundle_attach, .url = u, .method = HTTP_METHOD_POST, .timeout_ms = 60000, .buffer_size = 4096 };
     esp_http_client_handle_t h = esp_http_client_init(&cfg);
     esp_http_client_set_header(h, "Content-Type", "application/json");
-    http_auth(h, s_key[SRV_TTS]);
+    http_auth(h, t->key);
     uint32_t gen = s_gen;
     if (esp_http_client_open(h, total) == ESP_OK) {
         bool sent;
@@ -371,6 +562,7 @@ static void speak(const char *text)
         }
         if (!sent) ESP_LOGE(TAG, "TTS: sending the request failed");
         esp_http_client_fetch_headers(h);
+        down = unreachable(esp_http_client_get_status_code(h));
         if (esp_http_client_get_status_code(h) == 200) {
             // Stream PCM into the player as it arrives; keep sample alignment across reads.
             EXT_RAM_BSS_ATTR static uint8_t buf[4096 + 1];
@@ -389,6 +581,17 @@ static void speak(const char *text)
     esp_http_client_cleanup(h);
     if (clip) fclose(clip);
     free(json);
+    return down;
+}
+
+static void speak(const char *text)
+{
+    target_t t;
+    target(SRV_TTS, &t);
+    if (speak_on(&t, text) && failover(t.idx)) {
+        target(SRV_TTS, &t);
+        speak_on(&t, text);
+    }
 }
 
 // A line recorded ahead (Studio's ready-made lines, on the microSD card): played from the card,
@@ -540,21 +743,24 @@ static bool refuses_extra(const char *err)
 }
 
 // Returns the number of tool calls, 0 for a plain reply, -1 on failure, -2 when the server
-// refused llm.extra_body (send again without it).
-static int completion(const char *json, chunker_t *ch, char **reply, size_t *reply_len, call_t *calls, uint32_t gen)
+// refused llm.extra_body (send again without it), -3 when the server wasn't there (*idx: which).
+static int completion(const char *json, chunker_t *ch, char **reply, size_t *reply_len, call_t *calls, uint32_t gen, int *idx)
 {
-    char u[192];
-    url(SRV_CHAT, u, sizeof(u), "/chat/completions");
+    char u[200];
+    target_t t;
+    target(SRV_CHAT, &t);
+    *idx = t.idx;
+    url(&t, u, sizeof(u), "/chat/completions");
     esp_http_client_config_t cfg = { .crt_bundle_attach = esp_crt_bundle_attach, .url = u, .method = HTTP_METHOD_POST, .timeout_ms = 120000, .buffer_size = 2048 };
     esp_http_client_handle_t h = esp_http_client_init(&cfg);
     esp_http_client_set_header(h, "Content-Type", "application/json");
-    http_auth(h, s_key[SRV_CHAT]);
+    http_auth(h, t.key);
     int ncalls = 0;
     if (esp_http_client_open(h, strlen(json)) != ESP_OK) {
         ESP_LOGE(TAG, "can't reach the chat server at %s", u);
         face_set_state(ST_OFFLINE);
         esp_http_client_cleanup(h);
-        return -1;
+        return -3;
     }
     write_all(h, json, strlen(json));
     esp_http_client_fetch_headers(h);
@@ -571,7 +777,7 @@ static int completion(const char *json, chunker_t *ch, char **reply, size_t *rep
         face_set_expression("sad");
         face_set_state(ST_IDLE);
         esp_http_client_cleanup(h);
-        return -1;
+        return unreachable(status) ? -3 : -1;
     }
     EXT_RAM_BSS_ATTR static char line[4096];
     size_t ll = 0;
@@ -621,11 +827,11 @@ static int completion(const char *json, chunker_t *ch, char **reply, size_t *rep
 
 // ---- one-off questions to the chat model (memory, summaries) --------------------------------
 // Not streamed, temperature 0. The answer's text (malloc'd, any <think> part removed) or NULL.
-static char *chat_once(cJSON *messages, int max_tokens)
+static char *chat_once_on(cJSON *messages, int max_tokens, const target_t *t, bool *down)
 {
     const cJSON *llm = cJSON_GetObjectItem(pack_settings(), "llm");
     cJSON *body = cJSON_CreateObject();
-    cJSON_AddStringToObject(body, "model", s_persona->model ? s_persona->model : cJSON_GetStringValue(cJSON_GetObjectItem(llm, "model")));
+    cJSON_AddStringToObject(body, "model", t->model);
     cJSON_AddBoolToObject(body, "stream", false);
     cJSON_AddNumberToObject(body, "temperature", 0);
     cJSON_AddNumberToObject(body, "max_tokens", max_tokens);
@@ -635,16 +841,18 @@ static char *chat_once(cJSON *messages, int max_tokens)
     char *json = cJSON_PrintUnformatted(body);
     cJSON_Delete(body);
     if (!json) return NULL;
-    char u[192];
-    url(SRV_CHAT, u, sizeof(u), "/chat/completions");
+    char u[200];
+    url(t, u, sizeof(u), "/chat/completions");
     esp_http_client_config_t cfg = { .crt_bundle_attach = esp_crt_bundle_attach, .url = u, .method = HTTP_METHOD_POST, .timeout_ms = 60000, .buffer_size = 2048 };
     esp_http_client_handle_t h = esp_http_client_init(&cfg);
     esp_http_client_set_header(h, "Content-Type", "application/json");
-    http_auth(h, s_key[SRV_CHAT]);
+    http_auth(h, t->key);
     char *text = NULL, *buf = NULL;
+    *down = true;
     if (esp_http_client_open(h, strlen(json)) == ESP_OK && write_all(h, json, strlen(json))) {
         esp_http_client_fetch_headers(h);
         int status = esp_http_client_get_status_code(h);
+        *down = unreachable(status);
         size_t cap = 32768, got = 0;
         buf = heap_caps_malloc(cap + 1, MALLOC_CAP_SPIRAM);
         int n;
@@ -664,6 +872,19 @@ static char *chat_once(cJSON *messages, int max_tokens)
     free(buf);
     free(json);
     esp_http_client_cleanup(h);
+    return text;
+}
+
+static char *chat_once(cJSON *messages, int max_tokens)
+{
+    target_t t;
+    bool down;
+    target(SRV_CHAT, &t);
+    char *text = chat_once_on(messages, max_tokens, &t, &down);
+    if (!text && down && failover(t.idx)) {
+        target(SRV_CHAT, &t);
+        text = chat_once_on(messages, max_tokens, &t, &down);
+    }
     return text;
 }
 
@@ -982,7 +1203,9 @@ static char *chat(const char *user_text, uint32_t gen)
     EXT_RAM_BSS_ATTR static call_t calls[MAX_CALLS];
     for (int round = 0; gen == s_gen; round++) {
         cJSON *body = cJSON_CreateObject();
-        cJSON_AddStringToObject(body, "model", s_persona->model ? s_persona->model : cJSON_GetStringValue(cJSON_GetObjectItem(llm, "model")));
+        target_t at;
+        target(SRV_CHAT, &at);
+        cJSON_AddStringToObject(body, "model", at.model);
         cJSON_AddBoolToObject(body, "stream", true);
         cJSON_AddItemToObject(body, "temperature", cJSON_Duplicate(cJSON_GetObjectItem(llm, "temperature"), true));
         cJSON_AddItemToObject(body, "max_tokens", cJSON_Duplicate(cJSON_GetObjectItem(llm, "max_tokens"), true));
@@ -993,8 +1216,15 @@ static char *chat(const char *user_text, uint32_t gen)
         char *json = cJSON_PrintUnformatted(body);
         cJSON_Delete(body);                      // references: msgs and tools stay
         size_t said_from = reply_len;
-        int n = json ? completion(json, &ch, &reply, &reply_len, calls, gen) : -1;
+        int idx = -1;
+        int n = json ? completion(json, &ch, &reply, &reply_len, calls, gen, &idx) : -1;
         free(json);
+        if (n == -3 && reply_len == said_from && gen == s_gen && failover(idx)) {
+            face_set_state(ST_THINKING);
+            round--;                             // the same round, on the server answering now
+            continue;
+        }
+        if (n == -3) n = -1;
         if (n == -2) {
             ESP_LOGW(TAG, "the chat server refuses llm.extra_body: sending without it from now on");
             s_no_extra = true;
@@ -1204,19 +1434,12 @@ static void brain_task(void *arg)
 // ---- reminders -------------------------------------------------------------
 // The tool server keeps reminders (reminder_set). Like web/app.js, the device asks for due
 // ones every 20 s while it's idle; each is handed out once, so whichever Facet asks first
-// says it. The claim URL is the MCP server's origin (settings.tools.url) + /reminders/claim.
+// says it. The claim URL is the origin of the tool server in use (mcp.c) + /reminders/claim.
 // The same task checks in at <origin>/facets/claim (see check_in).
 static bool server_url(const char *path, char *out, size_t n)
 {
-    const cJSON *u = setting("tools", "url");
-    if (!cJSON_IsString(u) || !u->valuestring[0]) return false;
-    const char *s = u->valuestring, *host = strstr(s, "://");
-    const char *slash = host ? strchr(host + 3, '/') : NULL;
-    int origin = slash ? (int)(slash - s) : (int)strlen(s);
     char raw[192];
-    snprintf(raw, sizeof(raw), "%.*s%s", origin, s, path);
-    net_resolve_url(raw, out, n);
-    return true;
+    return mcp_origin(path, raw, sizeof(raw)) && (net_resolve_url(raw, out, n), true);
 }
 
 // A path with ?client=<this board's name>, %-encoded.
@@ -1247,6 +1470,7 @@ static int server_post(const char *url, char *resp, size_t cap)
     esp_http_client_cleanup(h);
     if (n >= 0) resp[n] = 0;
     else ESP_LOGW(TAG, "tool server %s: %s", url, err != ESP_OK ? esp_err_to_name(err) : status ? "refused" : "no answer");
+    if (err != ESP_OK || (status >= 502 && status <= 504)) mcp_unreachable();   // on to the next tool server, if any
     return n;
 }
 
@@ -1276,14 +1500,13 @@ static bool check_in(char *resp, size_t cap)
 static void reminder_task(void *arg)
 {
     EXT_RAM_BSS_ATTR static char resp[2048];
-    char probe[8];
-    if (!server_url("", probe, sizeof(probe))) { vTaskDelete(NULL); return; }   // no tool server
     const persona_t *said_hello = NULL;
     bool was_asleep = true;
     int next_try = 0;                           // after a failed check-in, try again in 20 s
     for (int tick = 1;; tick++) {
         vTaskDelay(pdMS_TO_TICKS(1000));
         bool asleep = ui_asleep();
+        if (tick % 20 == 0 && net_connected()) mcp_check();   // a list from Devices; back to the first server
         // Check in when it comes on, wakes or changes persona (messages kept for this persona
         // come at once), then every 20 s (who else is on).
         bool changed = s_persona != said_hello || was_asleep;
@@ -1478,6 +1701,21 @@ cJSON *brain_check(const char *base, const char *key)
         return o;
     }
     static const char *const role[SRV_N] = { "chat", "stt", "tts" };
+    if (s_nlist) {          // this board's list: each server, the active one doing every job
+        srv_t copy[LIST_MAX];
+        xSemaphoreTake(s_list_mux, portMAX_DELAY);
+        int n = s_nlist, at = s_active;
+        memcpy(copy, s_list, sizeof(srv_t) * n);
+        xSemaphoreGive(s_list_mux);
+        for (int i = 0; i < n; i++) {
+            cJSON *s = cJSON_CreateObject(), *jobs = cJSON_AddArrayToObject(s, "jobs");
+            if (i == at) for (int j = 0; j < SRV_N; j++) cJSON_AddItemToArray(jobs, cJSON_CreateString(role[j]));
+            cJSON_AddBoolToObject(s, "active", i == at);
+            check_one(s, copy[i].url, copy[i].key);
+            cJSON_AddItemToArray(list, s);
+        }
+        return o;
+    }
     for (int i = 0; i < SRV_N; i++) {
         bool dup = false;   // one check per server; its row lists every job it does
         for (int j = 0; j < i && !dup; j++) dup = !strcmp(s_base[i], s_base[j]);
@@ -1495,7 +1733,7 @@ static void *psram_malloc(size_t n) { return heap_caps_malloc(n, MALLOC_CAP_SPIR
 
 esp_err_t brain_init(void)
 {
-    // TODO: NVS override set from the device setup page.
+    s_list_mux = xSemaphoreCreateMutex();
     const char *main_url = cJSON_GetStringValue(setting("omlx", "base_url"));
     if (!main_url || !*main_url) main_url = CONFIG_FACET_OMLX_URL;
     const char *main_key = cJSON_GetStringValue(setting("omlx", "api_key"));
@@ -1506,6 +1744,13 @@ esp_err_t brain_init(void)
         strlcpy(s_base[i], own ? u : main_url, sizeof(s_base[i]));
         s_key[i] = own ? cJSON_GetStringValue(setting(role[i], "api_key")) : main_key;
         if (s_key[i] && *s_key[i]) ESP_LOGI(TAG, "%s: sending a key", role[i]);
+    }
+    // This board's own list (Devices page), when it has one: in place of the pack's servers.
+    const char *kept = dev_servers();
+    if (kept) {
+        cJSON *l = cJSON_Parse(kept);
+        if (set_list(l, false) != ESP_OK) ESP_LOGW(TAG, "the kept model server list doesn't read: using the pack's");
+        cJSON_Delete(l);
     }
     // JSON (tool lists, tool results, the conversation) lives in PSRAM: internal RAM is for
     // Wi-Fi and the display.
@@ -1525,6 +1770,8 @@ esp_err_t brain_init(void)
     xTaskCreatePinnedToCoreWithCaps(reminder_task, "remind", 8192,   // room for a TLS handshake
                                     NULL, 3, NULL, 0, MALLOC_CAP_SPIRAM);
     xTaskCreatePinnedToCoreWithCaps(idle_task, "idle", 3072, NULL, 3, NULL, 0, MALLOC_CAP_SPIRAM);
+    xTaskCreatePinnedToCoreWithCaps(servers_task, "servers", 8192,   // room for a TLS handshake
+                                    NULL, 2, NULL, 0, MALLOC_CAP_SPIRAM);
     net_announce();
     return ESP_OK;
 }

@@ -176,6 +176,13 @@ body.nocursor, body.nocursor * { cursor: none !important; }
 .srv .models b { font-weight: 500; color: var(--ink); opacity: .8; }
 .srv .models.err { color: #ff8a80; }
 .srv .mini { width: 26px; height: 26px; font-size: 15px; line-height: 1; }
+.srv .acts { display: flex; gap: 4px; }
+.srv .host .tag { color: var(--accent); }
+.srv .picks { grid-column: 2 / 4; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 8px; align-items: center; margin-top: 4px; font-size: 12px; }
+.srv .picks span { color: var(--muted); }
+.srv .picks select { width: 100%; min-width: 0; font-size: 12px; padding: 4px 6px; }
+.srv .keyrow { grid-column: 2 / 4; display: flex; gap: 6px; margin-top: 4px; }
+.srv .keyrow input { flex: 1; min-width: 0; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: inherit; font: inherit; font-size: 12px; }
 .srv-list.found .srv { border-style: dashed; }
 .srv-list.found .srv button.add { padding: 4px 10px; border-radius: 8px; border: 1px solid var(--accent);
   background: none; color: var(--accent); cursor: pointer; font-size: 12px; }

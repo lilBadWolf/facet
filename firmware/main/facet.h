@@ -117,6 +117,8 @@ void brain_voice_turn(int16_t *pcm, size_t samples);   // takes ownership of pcm
 // Can the board reach its model servers ({servers: [{jobs, url, status?, ms?, error?}]}), or the
 // one given ({checked: {…}})? Blocks up to ~10 s a server, and needs a stack fit for TLS.
 cJSON *brain_check(const char *base_url, const char *api_key);
+esp_err_t brain_set_servers(const cJSON *list);   // POST /api/device "servers": kept, used from the next request
+void brain_servers_info(cJSON *o);    // GET /api/info: "servers" (keys left out) and "server", the one in use
 void brain_text_turn(const char *text);
 void brain_relay(const char *from, const char *message);   // another Facet's persona asks this one to pass a message on
 void brain_presence(const char *event, const char *names, int strangers, bool greet);   // the tool server: someone came into this room, or it's empty
@@ -169,6 +171,10 @@ const char *dev_room(void);           // the room it's in, "" when none is set
 esp_err_t dev_set_room(const char *room);
 const char *dev_gifs(void);           // GIFs it may show: "g", "pg", "pg-13", "r" (GIPHY's ratings) or "off"
 esp_err_t dev_set_gifs(const char *rating);
+const char *dev_servers(void);        // this board's model server list (JSON), NULL: the pack's servers
+esp_err_t dev_set_servers(const char *json);   // NULL or "" clears it
+const char *dev_tool_servers(void);   // this board's tool server list (JSON), NULL: the pack's tool server
+esp_err_t dev_set_tool_servers(const char *json);   // NULL or "" clears it
 #define DEV_PIN_MIN 4
 #define DEV_PIN_MAX 8
 const char *dev_pin(void);            // "" when there's none

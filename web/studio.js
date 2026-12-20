@@ -17,7 +17,7 @@ const $ = (id) => document.getElementById(id);
 let pack = await loadPack();
 const settings = loadSettings(pack);                         // the same settings as the face page
 const shared = await sharedServers();                       // opened via the desktop app's "Share on network"
-if (shared) Object.assign(settings, shared, { routes: {} });
+if (shared) Object.assign(settings, shared, { order: undefined, legacy: undefined, toolOrder: undefined, toolFallback: false });
 
 const face = new Face($("preview"));
 const audio = new AudioIO();
@@ -34,7 +34,7 @@ const BLANK = {
 // ---- voices -------------------------------------------------------------------
 // Every persona speaks with the one speech model Settings picked: by default Qwen3-TTS, cloned
 // from the persona's reference clip; any other model by the persona's voice name.
-let models = null;          // speech model ids on all the servers, null if none could be reached
+let models = null;          // speech model ids on the server in use, null if none could be reached
 async function loadVoices() {
   if (!brain.servers.checked) await brain.servers.refresh();
   models = brain.servers.anyOk ? brain.ttsModels : null;
@@ -176,7 +176,7 @@ function syncVoice() {
   if (q) q.ref_text = $("ref-text").value.trim();
   const name = $("voice-name").value.trim();
   if (name) draft.voice = name; else delete draft.voice;
-  const model = modelFor(models, settings.ttsModel);
+  const model = modelFor(models, brain.ttsPick);
   const fallback = pack.settings.tts?.voice || DEFAULT_VOICE;
   $("voice-name").placeholder = `${fallback} (the default)`;
   $("ref-play").disabled = $("ref-clear").disabled = !q?.ref_audio;
@@ -184,9 +184,10 @@ function syncVoice() {
     : "No clip: Qwen3-TTS speaks in its plain default voice.";
   const note = $("voice-note");
   note.classList.toggle("warn", !!models && !model);
-  const where = brain.servers.list.length > 1 && !shared ? `, on ${hostOf(brain.servers.serverFor(model, "tts")?.url || "")}` : "";
+  const host = hostOf(brain.servers.active?.url || "");
+  const where = brain.servers.list.length > 1 && !shared ? `, on ${host}` : "";
   note.textContent = !models ? "Couldn't reach the model server to check its speech models."
-    : !model ? noModelMessage(models, settings.ttsModel)
+    : !model ? noModelMessage(models, brain.ttsPick, shared ? "" : host)
     : clones(model) ? `Speaking with ${model}${where}: it clones the clip below.`
     : `Speaking with ${model}${where}: it doesn't clone, so this persona uses the voice name below.`;
 }
@@ -406,7 +407,7 @@ async function renderTakes() {
   const kind = (t) => (t === draft.greeting?.trim() ? "greeting" : (draft.idle_lines || []).includes(t) ? "idle" : "lookup");
   if (!brain.servers.checked || !brain.ttsModel()) {
     $("takes").replaceChildren();
-    $("takes-info").textContent = brain.servers.checked ? noModelMessage(brain.ttsModels, settings.ttsModel) : "Checking the model servers…";
+    $("takes-info").textContent = brain.servers.checked ? noModelMessage(brain.ttsModels, brain.ttsPick, shared ? "" : hostOf(brain.servers.active?.url || "")) : "Checking the model servers…";
     $("takes-make").disabled = true;
     return;
   }
@@ -535,7 +536,7 @@ $("export-all").onclick = () => {
   const slim = ({ custom, ...p }) => p;
   // The device gets this app's model picks and servers (a shared page's relays mean nothing to it).
   // Keys stay out: a pack file gets passed around, and web/pack.json is built into the firmware.
-  const s = withoutKeys(shared ? rest.settings : deviceSettings(rest.settings, settings, brain.servers));
+  const s = withoutKeys(shared ? rest.settings : deviceSettings(rest.settings, brain.servers, brain.toolServers.active));
   saveExport("pack.json", { ...rest, settings: s, personas: pack.personas.map(slim) }, "the pack");
 };
 $("import").onclick = () => { if (discardOk()) $("import-file").click(); };
