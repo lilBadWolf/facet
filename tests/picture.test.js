@@ -17,7 +17,7 @@ test("a face is cut out square, with room around it, inside the picture", () => 
 
 test("only real web pictures are shown", () => {
   assert.ok(webPictureOk("https://example.com/a.jpg"));
-  assert.ok(webPictureOk("http://buntubox.local:8282/faces/3.jpg"));
+  assert.ok(webPictureOk("http://toolbox.local:8282/faces/3.jpg"));
   assert.ok(webPictureOk("http://192.168.1.20/snap.jpg"));
   assert.ok(!webPictureOk("http://example.com/a.jpg"));
   assert.ok(!webPictureOk("javascript:alert(1)"));

@@ -92,6 +92,56 @@ static esp_err_t on_pin(httpd_req_t *req)
     return reply(req, "200 OK", *dev_pin() ? "{\"pin\":true}" : "{\"pin\":false}");
 }
 
+// Idle lines' schedule in effect: the board's own (Devices page) when set, else the pack's
+// settings.idle (with web/idle.js's defaults). "own" says which.
+static int idle_hm(const char *t, int dflt)
+{
+    int h, m;
+    return t && sscanf(t, "%d:%d", &h, &m) == 2 && h >= 0 && h < 24 && m >= 0 && m < 60 ? h * 60 + m : dflt;
+}
+
+static void add_idle(cJSON *o)
+{
+    dev_idle_t d;
+    bool own = dev_idle(&d);
+    if (!own) {
+        const cJSON *p = cJSON_GetObjectItem(pack_settings(), "idle"), *q = cJSON_GetObjectItem(p, "quiet_hours");
+        const cJSON *lo = cJSON_GetObjectItem(p, "min_minutes"), *hi = cJSON_GetObjectItem(p, "max_minutes");
+        d.enabled = !cJSON_IsFalse(cJSON_GetObjectItem(p, "enabled"));
+        d.min_minutes = cJSON_IsNumber(lo) ? lo->valueint : 5;
+        d.max_minutes = cJSON_IsNumber(hi) ? hi->valueint : 15;
+        d.quiet = !cJSON_IsFalse(cJSON_GetObjectItem(q, "enabled"));
+        d.quiet_start = idle_hm(cJSON_GetStringValue(cJSON_GetObjectItem(q, "start")), 22 * 60);
+        d.quiet_end = idle_hm(cJSON_GetStringValue(cJSON_GetObjectItem(q, "end")), 8 * 60);
+    }
+    char t[8];
+    cJSON *i = cJSON_AddObjectToObject(o, "idle");
+    cJSON_AddBoolToObject(i, "own", own);
+    cJSON_AddBoolToObject(i, "enabled", d.enabled);
+    cJSON_AddNumberToObject(i, "min_minutes", d.min_minutes);
+    cJSON_AddNumberToObject(i, "max_minutes", d.max_minutes);
+    cJSON *q = cJSON_AddObjectToObject(i, "quiet_hours");
+    cJSON_AddBoolToObject(q, "enabled", d.quiet);
+    snprintf(t, sizeof(t), "%02d:%02d", d.quiet_start / 60 % 24, d.quiet_start % 60);
+    cJSON_AddStringToObject(q, "start", t);
+    snprintf(t, sizeof(t), "%02d:%02d", d.quiet_end / 60 % 24, d.quiet_end % 60);
+    cJSON_AddStringToObject(q, "end", t);
+}
+
+// {"enabled": true, "min_minutes": 5, "max_minutes": 15, "quiet_hours": {"enabled": true, "start": "22:00", "end": "08:00"}}
+static esp_err_t set_idle(const cJSON *j)
+{
+    const cJSON *en = cJSON_GetObjectItem(j, "enabled"), *lo = cJSON_GetObjectItem(j, "min_minutes"),
+                *hi = cJSON_GetObjectItem(j, "max_minutes"), *q = cJSON_GetObjectItem(j, "quiet_hours");
+    const cJSON *qe = cJSON_GetObjectItem(q, "enabled");
+    if (!cJSON_IsBool(en) || !cJSON_IsNumber(lo) || !cJSON_IsNumber(hi) || !cJSON_IsBool(qe)) return ESP_ERR_INVALID_ARG;
+    dev_idle_t d = { .enabled = cJSON_IsTrue(en), .quiet = cJSON_IsTrue(qe),
+                     .min_minutes = lo->valueint, .max_minutes = hi->valueint,
+                     .quiet_start = idle_hm(cJSON_GetStringValue(cJSON_GetObjectItem(q, "start")), -1),
+                     .quiet_end = idle_hm(cJSON_GetStringValue(cJSON_GetObjectItem(q, "end")), -1) };
+    return dev_set_idle(&d);
+}
+
 static esp_err_t on_info(httpd_req_t *req)
 {
     cJSON *o = cJSON_CreateObject(), *list = cJSON_AddArrayToObject(o, "personas");
@@ -103,6 +153,10 @@ static esp_err_t on_info(httpd_req_t *req)
     cJSON_AddStringToObject(o, "firmware", esp_app_get_description()->version);
     cJSON_AddNumberToObject(o, "volume", dev_volume());
     cJSON_AddNumberToObject(o, "brightness", dev_brightness());
+    cJSON_AddNumberToObject(o, "idle_volume", dev_idle_volume());
+    add_idle(o);
+    cJSON_AddBoolToObject(o, "captions", pack_captions());       // this board's, else as sent with the personas
+    cJSON_AddBoolToObject(o, "follow_up", dev_follow_up());
     cJSON_AddStringToObject(o, "transition", dev_fade() ? "fade" : "swipe");
     cJSON_AddStringToObject(o, "gifs", dev_gifs());
     cJSON_AddBoolToObject(o, "pin", *dev_pin() != 0);
@@ -476,28 +530,35 @@ static esp_err_t on_name(httpd_req_t *req)
     return reply(req, "200 OK", out);
 }
 
-// Volume, brightness, persona change: {"volume": 0..100, "brightness": 10..100,
-// "transition": "swipe" | "fade", "room": "Kitchen", "gifs": "g" | "pg" | "pg-13" | "r" | "off"}, any of
+// Volume, brightness, persona change: {"volume": 0..100, "idle_volume": 0..100 (% of volume), "brightness": 10..100,
+// "transition": "swipe" | "fade", "room": "Kitchen", "gifs": "g" | "pg" | "pg-13" | "r" | "off",
+// "idle": {idle lines' schedule, as set_idle takes it}, "captions": bool, "follow_up": bool}, any of
 // them. Applied at once.
 static esp_err_t on_device(httpd_req_t *req)
 {
     cJSON *j = read_json(req);
     const cJSON *v = cJSON_GetObjectItem(j, "volume"), *b = cJSON_GetObjectItem(j, "brightness"),
                 *t = cJSON_GetObjectItem(j, "transition"), *rm = cJSON_GetObjectItem(j, "room"),
-                *gf = cJSON_GetObjectItem(j, "gifs");
+                *gf = cJSON_GetObjectItem(j, "gifs"), *iv = cJSON_GetObjectItem(j, "idle_volume"),
+                *il = cJSON_GetObjectItem(j, "idle"), *cp = cJSON_GetObjectItem(j, "captions"),
+                *fu = cJSON_GetObjectItem(j, "follow_up");
     int fade = !t ? -1 : !cJSON_IsString(t) ? 2 : !strcmp(t->valuestring, "fade") ? 1 : !strcmp(t->valuestring, "swipe") ? 0 : 2;
-    esp_err_t err = !j || (!cJSON_IsNumber(v) && !cJSON_IsNumber(b) && !t && !rm && !gf) ? ESP_ERR_INVALID_ARG
+    esp_err_t err = !j || (!cJSON_IsNumber(v) && !cJSON_IsNumber(b) && !t && !rm && !gf && !iv && !il && !cp && !fu) ? ESP_ERR_INVALID_ARG
         : (cJSON_IsNumber(v) || cJSON_IsNumber(b) || t) ? dev_set(cJSON_IsNumber(v) ? v->valueint : -1, cJSON_IsNumber(b) ? b->valueint : -1, fade)
         : ESP_OK;
     if (err == ESP_OK && rm) err = cJSON_IsString(rm) ? dev_set_room(rm->valuestring) : ESP_ERR_INVALID_ARG;
+    if (err == ESP_OK && iv) err = cJSON_IsNumber(iv) ? dev_set_idle_volume(iv->valueint) : ESP_ERR_INVALID_ARG;
     if (err == ESP_OK && gf) err = cJSON_IsString(gf) ? dev_set_gifs(gf->valuestring) : ESP_ERR_INVALID_ARG;
+    if (err == ESP_OK && il) err = set_idle(il);
+    if (err == ESP_OK && cp) err = cJSON_IsBool(cp) ? dev_set_flag(DEV_CAPTIONS, cJSON_IsTrue(cp)) : ESP_ERR_INVALID_ARG;
+    if (err == ESP_OK && fu) err = cJSON_IsBool(fu) ? dev_set_flag(DEV_FOLLOW_UP, cJSON_IsTrue(fu)) : ESP_ERR_INVALID_ARG;
     cJSON_Delete(j);
     if (err == ESP_ERR_INVALID_ARG)
-        return reply(req, "400 Bad Request", "{\"error\":\"volume is 0..100, brightness 10..100, transition swipe or fade, room up to 24 letters, digits, spaces and . _ ' -, gifs g, pg, pg-13, r or off\"}");
+        return reply(req, "400 Bad Request", "{\"error\":\"volume and idle_volume are 0..100, brightness 10..100, transition swipe or fade, room up to 24 letters, digits, spaces and . _ ' -, gifs g, pg, pg-13, r or off, idle lines every 1..240 minutes with quiet hours as HH:MM, captions and follow_up true or false\"}");
     if (err != ESP_OK) return reply(req, "500 Internal Server Error", "{\"error\":\"couldn't save it\"}");
-    char out[192];
-    snprintf(out, sizeof(out), "{\"volume\":%d,\"brightness\":%d,\"transition\":\"%s\",\"room\":\"%s\",\"gifs\":\"%s\"}",
-             dev_volume(), dev_brightness(), dev_fade() ? "fade" : "swipe", dev_room(), dev_gifs());
+    char out[224];
+    snprintf(out, sizeof(out), "{\"volume\":%d,\"idle_volume\":%d,\"brightness\":%d,\"transition\":\"%s\",\"room\":\"%s\",\"gifs\":\"%s\"}",
+             dev_volume(), dev_idle_volume(), dev_brightness(), dev_fade() ? "fade" : "swipe", dev_room(), dev_gifs());
     return reply(req, "200 OK", out);
 }
 

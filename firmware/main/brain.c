@@ -432,7 +432,14 @@ static void tts_task(void *arg)
                 if (pack_captions()) face_caption(s.text);
                 s_take_skip = s.idle;
                 if (!s.idle) take_sentence(s.text);
+                // An idle line plays at its own share of the volume (Devices page), back up after.
+                bool quieter = s.idle && dev_idle_volume() < 100;
+                if (quieter) audio_set_volume(dev_volume() * dev_idle_volume() / 100);
                 if (!speak_ready(s.text)) speak(s.text);
+                if (quieter) {
+                    while (s.gen == s_gen && audio_is_playing()) vTaskDelay(pdMS_TO_TICKS(20));
+                    audio_set_volume(dev_volume());
+                }
                 s_take_skip = false;
                 asked = !s.idle && ends_with_question(s.text);   // an idle line asks nobody
             }
@@ -1323,6 +1330,22 @@ static int idle_num(const char *key, int dflt)
     return cJSON_IsNumber(v) ? v->valueint : dflt;
 }
 
+// On or off, and the gap between lines: the board's own (Devices page) when set, else the pack's.
+static bool idle_on(void)
+{
+    dev_idle_t d;
+    return dev_idle(&d) ? d.enabled : !cJSON_IsFalse(setting("idle", "enabled"));
+}
+
+static void idle_gap(int *lo, int *hi)
+{
+    dev_idle_t d;
+    if (dev_idle(&d)) { *lo = d.min_minutes; *hi = d.max_minutes; }
+    else { *lo = idle_num("min_minutes", 5); *hi = idle_num("max_minutes", 15); }
+    if (*lo < 1) *lo = 1;
+    if (*hi < *lo) *hi = *lo;
+}
+
 static int hm(const char *s, int dflt)
 {
     int h, m;
@@ -1330,12 +1353,20 @@ static int hm(const char *s, int dflt)
 }
 
 // 1 in quiet hours, 0 not (or turned off), -1 no network time yet (nobody knows).
+// The board's own schedule (Devices page, devcfg.c) when it has one, else the pack's.
 static int quiet_state(void)
 {
-    const cJSON *q = setting("idle", "quiet_hours");
-    if (cJSON_IsFalse(cJSON_GetObjectItem(q, "enabled"))) return 0;
-    int s = hm(cJSON_GetStringValue(cJSON_GetObjectItem(q, "start")), 22 * 60);
-    int e = hm(cJSON_GetStringValue(cJSON_GetObjectItem(q, "end")), 8 * 60);
+    dev_idle_t d;
+    int s, e;
+    if (dev_idle(&d)) {
+        if (!d.quiet) return 0;
+        s = d.quiet_start; e = d.quiet_end;
+    } else {
+        const cJSON *q = setting("idle", "quiet_hours");
+        if (cJSON_IsFalse(cJSON_GetObjectItem(q, "enabled"))) return 0;
+        s = hm(cJSON_GetStringValue(cJSON_GetObjectItem(q, "start")), 22 * 60);
+        e = hm(cJSON_GetStringValue(cJSON_GetObjectItem(q, "end")), 8 * 60);
+    }
     time_t now = time(NULL);
     struct tm t;
     localtime_r(&now, &t);
@@ -1352,13 +1383,14 @@ static void idle_task(void *arg)
     int last_line = -1;
     bool bedtime = false;                         // asleep because quiet hours put it to sleep
     const persona_t *who = NULL;
+    int was_lo = 0, was_hi = 0;
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(5000));
         int64_t now = esp_timer_get_time();
-        int lo = idle_num("min_minutes", 5), hi = idle_num("max_minutes", 15);
-        if (hi < lo) hi = lo;
-        if (!from || who != s_persona) {          // first time, or a new persona: start a gap
-            who = s_persona; last_line = -1;
+        int lo, hi;
+        idle_gap(&lo, &hi);
+        if (!from || who != s_persona || lo != was_lo || hi != was_hi) {   // first time, a new persona or a new gap: start one
+            who = s_persona; last_line = -1; was_lo = lo; was_hi = hi;
             from = now; gap = (lo * MIN) + (int64_t)(esp_random() % ((hi - lo) * 60 + 1)) * 1000000;
         }
         if (ui_asleep()) {                        // morning: wake if bedtime put it to sleep
@@ -1378,7 +1410,7 @@ static void idle_task(void *arg)
         // without it, just wait (a line could land in the middle of the night, a nap at noon).
         int quiet = quiet_state();
         int64_t div = quiet > 0 ? 2 : 1;
-        if (cJSON_IsFalse(setting("idle", "enabled")) || now < from + gap / div
+        if (!idle_on() || now < from + gap / div
             || now < last_talk + idle_num("after_talk_minutes", 3) * MIN / div) continue;
         from = now; gap = (lo * MIN) + (int64_t)(esp_random() % ((hi - lo) * 60 + 1)) * 1000000;
         if (quiet) {

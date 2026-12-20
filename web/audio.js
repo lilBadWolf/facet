@@ -27,12 +27,13 @@ export class AudioIO {
     this.bright = 0.5;
     // 0..1 slider position, shared by every page (face, Studio, gallery) via localStorage.
     this.volume = Number(localStorage.getItem("facet.volume") ?? 1);
+    this.lineShare = 1;           // the share of the volume the line playing now gets (idle lines: less)
   }
 
   setVolume(v) {
     this.volume = Math.min(1, Math.max(0, v));
     localStorage.setItem("facet.volume", String(this.volume));
-    if (this.vol) this.vol.gain.value = this.volume ** 2;
+    if (this.vol) { this.vol.gain.cancelScheduledValues(0); this.vol.gain.value = (this.volume * this.lineShare) ** 2; }
   }
 
   // Must be called from a user gesture (browser autoplay rules).
@@ -154,8 +155,9 @@ export class AudioIO {
     return { wav: encodeWav(pcm, 16000), seconds: pcm.length / 16000 };
   }
 
-  // Queue Int16 PCM for gapless playback.
-  play(int16, rate) {
+  // Queue Int16 PCM for gapless playback. share: this chunk's share of the volume (0..1), set on
+  // the volume gain for when it starts, so lip-sync (before the volume) still sees the full signal.
+  play(int16, rate, share = 1) {
     const f = new Float32Array(int16.length);
     for (let i = 0; i < int16.length; i++) f[i] = int16[i] / 32768;
     const buf = this.ctx.createBuffer(1, f.length, rate);
@@ -164,6 +166,7 @@ export class AudioIO {
     src.buffer = buf;
     src.connect(this.out);
     const t = Math.max(this.ctx.currentTime + 0.03, this.playhead);
+    if (share !== this.lineShare) { this.lineShare = share; this.vol.gain.setValueAtTime((this.volume * share) ** 2, t); }
     src.start(t);
     this.playhead = t + buf.duration;
     this.sources.add(src);

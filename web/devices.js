@@ -2,7 +2,7 @@
 // - This computer: this app's sound and display (localStorage; the face page applies a change at
 //   once through the storage event).
 // - A board: its settings kept on the board (its /api endpoints, device.js): name and room, volume,
-//   brightness, how a persona change looks, which GIFs it may show, its PIN, firmware, Wi-Fi
+//   captions, listening for the answer, idle lines (on, how often, quiet hours), brightness, how a persona change looks, which GIFs it may show, its PIN, firmware, Wi-Fi
 //   networks and microSD card; and Send personas, with the ones to send ticked (kept per board).
 import "./keys.js";   // first: moves saved data from older key names
 import { hostOf, deviceSettings } from "./servers.js";
@@ -51,6 +51,13 @@ async function refresh() {
     $("sec-name").hidden = false;
     if (typeof info.volume === "number") {             // firmware from before these: no sliders
       $("dev-vol").value = info.volume; $("dev-bright").value = info.brightness;
+      $("dev-idle-vol-row").hidden = typeof info.idle_volume !== "number";   // firmware from before it: no slider
+      if (!$("dev-idle-vol-row").hidden) { $("dev-idle-vol").value = info.idle_volume; $("dev-idle-vol-out").textContent = `${info.idle_volume}%`; }
+      showDeviceIdle(info.idle);
+      for (const [row, box, key] of [["dev-captions-row", "dev-captions", "captions"], ["dev-followup-row", "dev-followup", "follow_up"]]) {
+        $(row).hidden = typeof info[key] !== "boolean";   // firmware from before them: none
+        $(box).checked = !!info[key];
+      }
       $("dev-switch-row").hidden = !info.transition;   // 0.1.4 on
       if (info.transition) $("dev-switch").value = info.transition;
       $("dev-gifs-row").hidden = !info.gifs;           // 0.1.5 on
@@ -98,14 +105,53 @@ $("dev-room").addEventListener("keydown", (e) => { if (e.key === "Enter") $("dev
 // ---- screen and sound ----
 // Sliders: sent a moment after you stop moving them, so the device writes its flash once.
 const levelTimers = {};
-for (const [id, key] of [["dev-vol", "volume"], ["dev-bright", "brightness"]]) {
+$("dev-idle-vol").addEventListener("input", () => { $("dev-idle-vol-out").textContent = `${$("dev-idle-vol").value}%`; });
+for (const [id, key, what] of [["dev-vol", "volume", "volume"], ["dev-bright", "brightness", "brightness"],
+  ["dev-idle-vol", "idle_volume", "idle lines volume"]]) {
   $(id).addEventListener("input", () => {
     clearTimeout(levelTimers[key]);
     const a = addr(), value = Number($(id).value);
     levelTimers[key] = setTimeout(() => deviceLevels(a, { [key]: value })
-      .catch((e) => say(e.needsPin ? "Unlock this Facet with its PIN first." : `Couldn't change the ${key}: ${e.message || e}`, true)), 250);
+      .catch((e) => say(e.needsPin ? "Unlock this Facet with its PIN first." : `Couldn't change the ${what}: ${e.message || e}`, true)), 250);
   });
 }
+// Idle lines: the board's own schedule (kept on the board). Until it has one, it follows the one
+// sent with the personas (this computer's), which the boxes show to start from.
+function showDeviceIdle(idle) {
+  $("dev-idle-row").hidden = !idle;                     // firmware from before it: none
+  if (!idle) return;
+  $("dev-idle").checked = idle.enabled;
+  $("dev-idle-min").value = idle.min_minutes; $("dev-idle-max").value = idle.max_minutes;
+  $("dev-quiet").checked = idle.quiet_hours.enabled;
+  $("dev-quiet-start").value = idle.quiet_hours.start; $("dev-quiet-end").value = idle.quiet_hours.end;
+  $("dev-idle-more").hidden = !idle.enabled;
+  $("dev-quiet-times").hidden = !idle.quiet_hours.enabled;
+  $("dev-idle-note").textContent = idle.own ? "" : "As sent with the personas. Change it here and this Facet keeps its own.";
+}
+async function saveDeviceIdle() {
+  const lo = Math.min(240, Math.max(1, Math.round(Number($("dev-idle-min").value)) || 5));
+  const hi = Math.min(240, Math.max(lo, Math.round(Number($("dev-idle-max").value)) || lo));
+  const idle = { enabled: $("dev-idle").checked, min_minutes: lo, max_minutes: hi,
+    quiet_hours: { enabled: $("dev-quiet").checked, start: $("dev-quiet-start").value || "22:00", end: $("dev-quiet-end").value || "08:00" } };
+  showDeviceIdle({ ...idle, own: true });
+  try {
+    await deviceLevels(addr(), { idle });
+    say(!idle.enabled ? "This Facet won't say idle lines." : `This Facet says an idle line every ${lo === hi ? lo : `${lo} to ${hi}`} minutes`
+      + (idle.quiet_hours.enabled ? `, and dozes off from ${idle.quiet_hours.start} to ${idle.quiet_hours.end}.` : "."));
+  } catch (e) {
+    say(e.needsPin ? "Unlock this Facet with its PIN first." : `Couldn't change the idle lines: ${e.message || e}`, true);
+  }
+}
+// Captions and listening for the answer: this board's own, at once (until set, as sent with the personas).
+for (const [id, key, on, off] of [["dev-captions", "captions", "This Facet shows captions.", "This Facet won't show captions."],
+  ["dev-followup", "follow_up", "This Facet listens for your answer when the persona asks something.", "This Facet won't listen for an answer by itself."]]) {
+  $(id).onchange = () => {
+    const v = $(id).checked;
+    deviceLevels(addr(), { [key]: v }).then(() => say(v ? on : off))
+      .catch((e) => { $(id).checked = !v; say(e.needsPin ? "Unlock this Facet with its PIN first." : `Couldn't change that: ${e.message || e}`, true); });
+  };
+}
+for (const id of ["dev-idle", "dev-idle-min", "dev-idle-max", "dev-quiet", "dev-quiet-start", "dev-quiet-end"]) $(id).onchange = saveDeviceIdle;
 $("dev-switch").addEventListener("change", () => {
   deviceLevels(addr(), { transition: $("dev-switch").value })
     .catch((e) => say(e.needsPin ? "Unlock this Facet with its PIN first." : `Couldn't change how personas change: ${e.message || e}`, true));
@@ -322,6 +368,8 @@ function showLocal() {
   const vol = Number(localStorage.getItem("facet.volume") ?? 1);
   $("l-volume").value = Math.round(vol * 100);
   $("l-volume-out").textContent = `${Math.round(vol * 100)}%`;
+  const idleVol = Math.round(Number(localStorage.getItem("facet.idleVolume") ?? 1) * 100);
+  $("l-idle-vol").value = idleVol; $("l-idle-vol-out").textContent = `${idleVol}%`;
   $("l-captions").checked = localStorage.getItem("facet.captions") !== "0";
   $("l-followup").checked = (localStorage.getItem("facet.followup") ?? (pack.settings.listen?.follow_up === false ? "0" : "1")) !== "0";
   const idle = idleConfig(pack.settings.idle, idleMine());
@@ -339,6 +387,10 @@ function showLocal() {
 $("l-volume").oninput = () => {
   localStorage.setItem("facet.volume", String($("l-volume").value / 100));
   $("l-volume-out").textContent = `${$("l-volume").value}%`;
+};
+$("l-idle-vol").oninput = () => {
+  localStorage.setItem("facet.idleVolume", String($("l-idle-vol").value / 100));
+  $("l-idle-vol-out").textContent = `${$("l-idle-vol").value}%`;
 };
 const flag = (id, key) => { $(id).onchange = () => localStorage.setItem(key, $(id).checked ? "1" : "0"); };
 flag("l-captions", "facet.captions"); flag("l-followup", "facet.followup");

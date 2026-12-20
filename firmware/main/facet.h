@@ -154,6 +154,17 @@ int dev_volume(void);                 // 0..100, default CONFIG_FACET_VOLUME
 int dev_brightness(void);             // DEV_BRIGHT_MIN..100, default 100
 bool dev_fade(void);                  // persona changes (and waking) fade through dark, not swipe
 esp_err_t dev_set(int volume, int brightness, int fade);   // -1 leaves one as it is
+int dev_idle_volume(void);            // idle lines' loudness, 0..100 % of dev_volume(); default 100
+esp_err_t dev_set_idle_volume(int pct);
+// Idle lines' schedule, this board's own (set from the Devices page). Quiet hours in minutes after midnight.
+typedef struct { bool set, enabled, quiet; int16_t min_minutes, max_minutes, quiet_start, quiet_end; } dev_idle_t;
+bool dev_idle(dev_idle_t *out);       // false (out unset: zeros) until set; then the pack's settings.idle no longer rules
+esp_err_t dev_set_idle(const dev_idle_t *d);   // min 1..240, max min..240, quiet times 0..1439
+// On/off choices otherwise sent with the personas, set per board (Devices page).
+typedef enum { DEV_CAPTIONS, DEV_FOLLOW_UP, DEV_FLAGS } dev_flag_t;
+int dev_flag(dev_flag_t f);           // 1 on, 0 off, -1 not set on this board (the pack's setting rules)
+esp_err_t dev_set_flag(dev_flag_t f, bool on);
+bool dev_follow_up(void);             // main.c: listen for the answer to a question (this board's, else the pack's)
 const char *dev_room(void);           // the room it's in, "" when none is set
 esp_err_t dev_set_room(const char *room);
 const char *dev_gifs(void);           // GIFs it may show: "g", "pg", "pg-13", "r" (GIPHY's ratings) or "off"

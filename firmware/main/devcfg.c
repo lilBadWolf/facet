@@ -61,6 +61,108 @@ esp_err_t dev_set(int volume, int brightness, int fade)
     return ESP_OK;
 }
 
+// Idle lines' loudness, as a share of the volume (0..100, 100 until set): the speaker turns down
+// to it while one plays (brain.c), so idle chatter can sit quieter than answers.
+static int s_idle_vol = -1;
+
+int dev_idle_volume(void)
+{
+    if (s_idle_vol < 0) s_idle_vol = load("ivol", 100, 0, 100);
+    return s_idle_vol;
+}
+
+esp_err_t dev_set_idle_volume(int pct)
+{
+    if (pct < 0 || pct > 100) return ESP_ERR_INVALID_ARG;
+    if (pct == dev_idle_volume()) return ESP_OK;
+    nvs_handle_t h;
+    esp_err_t err = nvs_open("dev", NVS_READWRITE, &h);
+    if (err != ESP_OK) return err;
+    err = nvs_set_u8(h, "ivol", pct);
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    if (err != ESP_OK) return err;
+    s_idle_vol = pct;
+    ESP_LOGI(TAG, "idle lines at %d%% of the volume", pct);
+    return ESP_OK;
+}
+
+// Idle lines' schedule, this board's own (Devices page): on or off, every min..max minutes, and
+// quiet hours. Kept as one blob ("idle"); until it's set, the pack's settings.idle rules (brain.c).
+// Plain ints: the idle task reads them while the web server may be writing them.
+static dev_idle_t s_idle;
+static bool s_idle_read;
+
+static bool idle_valid(const dev_idle_t *d)
+{
+    return d->min_minutes >= 1 && d->min_minutes <= 240 && d->max_minutes >= d->min_minutes && d->max_minutes <= 240
+        && d->quiet_start >= 0 && d->quiet_start < 24 * 60 && d->quiet_end >= 0 && d->quiet_end < 24 * 60;
+}
+
+bool dev_idle(dev_idle_t *out)
+{
+    if (!s_idle_read) {
+        nvs_handle_t h;
+        dev_idle_t d;
+        size_t n = sizeof(d);
+        if (nvs_open("dev", NVS_READONLY, &h) == ESP_OK) {
+            if (nvs_get_blob(h, "idle", &d, &n) == ESP_OK && n == sizeof(d) && idle_valid(&d)) { d.set = true; s_idle = d; }
+            nvs_close(h);
+        }
+        s_idle_read = true;
+    }
+    if (out) *out = s_idle;
+    return s_idle.set;
+}
+
+esp_err_t dev_set_idle(const dev_idle_t *d)
+{
+    if (!idle_valid(d)) return ESP_ERR_INVALID_ARG;
+    dev_idle_t v = *d;
+    v.set = true;
+    nvs_handle_t h;
+    esp_err_t err = nvs_open("dev", NVS_READWRITE, &h);
+    if (err != ESP_OK) return err;
+    err = nvs_set_blob(h, "idle", &v, sizeof(v));
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    if (err != ESP_OK) return err;
+    s_idle = v;
+    s_idle_read = true;
+    ESP_LOGI(TAG, "idle lines %s, every %d-%d min, quiet hours %s %02d:%02d-%02d:%02d", v.enabled ? "on" : "off",
+             v.min_minutes, v.max_minutes, v.quiet ? "on" : "off", v.quiet_start / 60, v.quiet_start % 60, v.quiet_end / 60, v.quiet_end % 60);
+    return ESP_OK;
+}
+
+// On/off choices that otherwise come with the personas (the app's own settings): captions and
+// listening for the answer to a question. -1 until set on this board (Devices page): then the
+// pack's value rules. One u8 each in NVS: 0 or 1.
+static int s_flag[DEV_FLAGS] = { -2, -2 };
+static const char *const FLAG_KEYS[DEV_FLAGS] = { "capt", "follow" };
+
+int dev_flag(dev_flag_t f)
+{
+    if (f < 0 || f >= DEV_FLAGS) return -1;
+    if (s_flag[f] == -2) { int v = load(FLAG_KEYS[f], 255, 0, 1); s_flag[f] = v > 1 ? -1 : v; }   // 255: not set
+    return s_flag[f];
+}
+
+esp_err_t dev_set_flag(dev_flag_t f, bool on)
+{
+    if (f < 0 || f >= DEV_FLAGS) return ESP_ERR_INVALID_ARG;
+    if (dev_flag(f) == on) return ESP_OK;
+    nvs_handle_t h;
+    esp_err_t err = nvs_open("dev", NVS_READWRITE, &h);
+    if (err != ESP_OK) return err;
+    err = nvs_set_u8(h, FLAG_KEYS[f], on);
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    if (err != ESP_OK) return err;
+    s_flag[f] = on;
+    ESP_LOGI(TAG, "%s %s", FLAG_KEYS[f], on ? "on" : "off");
+    return ESP_OK;
+}
+
 // The room it's in ("Kitchen"; "" for none): other Facets and the tool server see it (net.c's
 // announcement, /api/info), so a persona knows where the others are. Same characters as a name.
 static char s_room[DEVICE_NAME_MAX + 1];

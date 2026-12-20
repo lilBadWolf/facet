@@ -76,8 +76,11 @@ const persona_t *pack_get(int i) { return (i >= 0 && i < s_count) ? &s_personas[
 const cJSON *pack_settings(void) { return s_settings; }
 const char *pack_style_rules(void) { return s_rules; }
 
+// This board's own choice (Devices page) when set, else the pack's.
 bool pack_captions(void)
 {
+    int own = dev_flag(DEV_CAPTIONS);
+    if (own >= 0) return own;
     return !cJSON_IsFalse(cJSON_GetObjectItem(cJSON_GetObjectItem(s_settings, "display"), "captions"));
 }
 

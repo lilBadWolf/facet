@@ -130,7 +130,9 @@ brain.addEventListener("sleep", () => sleep());   // "Go to sleep" / "Sleep now"
 let showCaptions = localStorage.getItem("facet.captions") !== "0";
 brain.addEventListener("say", (e) => { endLookup(); if (showCaptions) caption(e.detail, 8000); });
 brain.addEventListener("stt", (e) => e.detail && status(`${brain.speaker || "You"}: “${e.detail}”`));
-brain.addEventListener("audio", (e) => powered && audio.play(e.detail, pack.settings.tts.sample_rate));
+// Idle lines play at their own share of the volume (Devices page), answers at the full volume.
+const idleShare = () => Math.min(1, Math.max(0, Number(localStorage.getItem("facet.idleVolume") ?? 1)));
+brain.addEventListener("audio", (e) => powered && audio.play(e.detail, pack.settings.tts.sample_rate, idleTurn ? idleShare() : 1));
 brain.addEventListener("error", (e) => { status(e.detail, true); face.pulseGlitch(1); });
 brain.addEventListener("done", () => { endLookup(); idleWhenQuiet(); warmSoon(); });
 // Ready-made speech (greetings, idle lines, lookup lines): made a few seconds after things go

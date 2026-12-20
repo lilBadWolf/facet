@@ -122,7 +122,15 @@ static bool follow_enabled(int *wait_ms, int *silence_ms)
     const cJSON *w = cJSON_GetObjectItem(l, "wait_ms"), *q = cJSON_GetObjectItem(l, "silence_ms");
     *wait_ms = cJSON_IsNumber(w) ? w->valueint : 5000;
     *silence_ms = cJSON_IsNumber(q) ? q->valueint : 800;
-    return !cJSON_IsFalse(cJSON_GetObjectItem(l, "follow_up"));
+    return dev_follow_up();
+}
+
+// Listen for the answer: this board's own choice (Devices page) when set, else the pack's.
+bool dev_follow_up(void)
+{
+    int own = dev_flag(DEV_FOLLOW_UP);
+    if (own >= 0) return own;
+    return !cJSON_IsFalse(cJSON_GetObjectItem(cJSON_GetObjectItem(pack_settings(), "listen"), "follow_up"));
 }
 
 void ui_follow_up(void) { if (!s_asleep && !s_talking) s_follow_want = true; }

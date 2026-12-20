@@ -242,7 +242,8 @@ The screen shows **NO SIGNAL** when it's offline. **Volume** and **brightness** 
 the **Devices** page (⚙ Settings → Admin → Devices, then pick the board), under *Sound & display*;
 the board keeps them (volume starts at `CONFIG_FACET_VOLUME`
 in menuconfig, default 100, i.e. 0 dB; the firmware adds up to 2× gain on top, with a
-limiter). **Persona change** picks how a switch looks on the board: *Swipe* slides the new
+limiter). **Idle lines volume** sets how loud idle lines are, as a share of that volume (100%
+until you lower it), so idle chatter can sit quieter than answers. **Persona change** picks how a switch looks on the board: *Swipe* slides the new
 face across, *Fade* dims the screen to dark and brings the new one up (power up and waking fade
 up too). **GIFs the personas may show** sets the board's GIPHY rating (G, PG, PG-13, R) or
 turns GIFs off. *This computer* in the same list has the app's own sound and display: volume,

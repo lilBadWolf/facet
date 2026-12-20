@@ -54,7 +54,8 @@
   .card label.inline input { width: 5.5em; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--line);
     background: var(--panel); color: var(--ink); font: inherit; }
   .card label.inline input[type=time] { width: auto; }
-  #l-idle-more { margin-left: 26px; }
+  #l-idle-more, #dev-idle-more { margin-left: 26px; }
+  #dev-idle-note { display: block; margin-top: 4px; }
   #send-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 4px 12px; margin-top: 10px; }
   #send-list label { display: flex; gap: 6px; align-items: center; font-size: 14px; }
   #send-list small { color: var(--muted); }
@@ -117,6 +118,9 @@
         <input type="number" id="l-idle-max" min="1" max="240" step="1"> minutes</label>
       <label class="check" title="No idle lines then: when one would be due, it goes to sleep instead. Woken, it answers as usual."><input type="checkbox" id="l-quiet"> Quiet hours (it dozes off instead)</label>
       <label class="inline" id="l-quiet-times">From <input type="time" id="l-quiet-start"> to <input type="time" id="l-quiet-end"></label>
+      <label class="f" title="How loud idle lines are, as a share of the volume above; answers stay at the full volume">Idle lines volume
+        <output id="l-idle-vol-out">100%</output>
+        <input type="range" id="l-idle-vol" min="0" max="100" step="5" value="100"></label>
     </div>
     <label class="f">Persona change <select id="l-switch">
       <option value="swipe">Swipe (slides across)</option>
@@ -135,8 +139,8 @@
 
   <section class="card" id="sec-send" hidden aria-labelledby="send-title">
     <h2 id="send-title">Send personas</h2>
-    <p class="hint">Puts the personas you tick on this Facet over Wi-Fi: faces, cloned voices, personalities, and your captions
-      setting. It starts on the persona showing in the face page (if sent), then restarts with them. Whatever was on it is replaced.</p>
+    <p class="hint">Puts the personas you tick on this Facet over Wi-Fi: faces, cloned voices, personalities, and this computer's
+      captions, listening and idle lines settings (a Facet keeps any of those you set on it below). It starts on the persona showing in the face page (if sent), then restarts with them. Whatever was on it is replaced.</p>
     <div id="send-list"></div>
     <div class="buttons">
       <button class="btn" id="send-all" type="button">All</button>
@@ -170,6 +174,21 @@
   <section class="card" id="sec-levels" hidden aria-labelledby="levels-title">
     <h2 id="levels-title">Sound &amp; display</h2>
     <label class="f">Volume <input type="range" id="dev-vol" min="0" max="100" step="5"></label>
+    <label class="f" id="dev-idle-vol-row" hidden title="How loud idle lines are, as a share of the volume above; answers stay at the full volume">Idle lines volume
+      <output id="dev-idle-vol-out">100%</output>
+      <input type="range" id="dev-idle-vol" min="0" max="100" step="5"></label>
+    <label class="check" id="dev-captions-row" hidden><input type="checkbox" id="dev-captions"> Show captions (what the persona says)</label>
+    <label class="check" id="dev-followup-row" hidden><input type="checkbox" id="dev-followup"> Listen for my answer when the persona asks a question</label>
+    <div id="dev-idle-row" hidden>
+      <label class="check"><input type="checkbox" id="dev-idle"> Idle lines (the persona talks to itself now and then)</label>
+      <div id="dev-idle-more">
+        <label class="inline">Every <input type="number" id="dev-idle-min" min="1" max="240" step="1"> to
+          <input type="number" id="dev-idle-max" min="1" max="240" step="1"> minutes</label>
+        <label class="check" title="No idle lines then: when one would be due, it goes to sleep instead. Woken, it answers as usual."><input type="checkbox" id="dev-quiet"> Quiet hours (it dozes off instead)</label>
+        <label class="inline" id="dev-quiet-times">From <input type="time" id="dev-quiet-start"> to <input type="time" id="dev-quiet-end"></label>
+      </div>
+      <small class="hint" id="dev-idle-note"></small>
+    </div>
     <label class="f">Brightness <input type="range" id="dev-bright" min="10" max="100" step="5"
       title="Asleep, the screen dims to a third of this"></label>
     <label class="f" id="dev-switch-row" hidden>Persona change <select id="dev-switch">
