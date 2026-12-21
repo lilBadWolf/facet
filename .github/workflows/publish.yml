@@ -1,5 +1,5 @@
 name: publish
-# Every push to main: test, build the board firmware, build the desktop app for Windows, macOS
+# Every push to main: test, build the board firmware (the face and the EyeBot cameras), build the desktop app for Windows, macOS
 # and Linux with that firmware inside (for its flasher), and publish all of it as the GitHub
 # Release app-v<version> (version from desktop/src-tauri/tauri.conf.json; RELEASE.md is the notes).
 # Installed apps update from that release's latest.json, signed with TAURI_SIGNING_PRIVATE_KEY.
@@ -40,6 +40,7 @@ jobs:
         run: |
           python tools/build_pack.py
           node -p "require('./desktop/src-tauri/tauri.conf.json').version" > firmware/version.txt
+          cp firmware/version.txt firmware-eyebot/version.txt
       - uses: espressif/esp-idf-ci-action@v1
         with:
           esp_idf_version: v5.5.2
@@ -70,6 +71,39 @@ jobs:
                 { "path": "partition-table.bin", "offset": 32768 },
                 { "path": "ota_data_initial.bin", "offset": 61440 },
                 { "path": "facet-app.bin", "offset": 131072 }
+              ] }
+            ]
+          }
+          EOF
+      # The EyeBot cameras (ESP32-CAM): their image and flasher manifest beside the face's.
+      - uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v5.5.2
+          target: esp32
+          path: firmware-eyebot
+          command: idf.py build && idf.py merge-bin -o eyebot-merged.bin
+      - name: EyeBot image and flasher manifest
+        run: |
+          VERSION="$(cat firmware/version.txt)"
+          B=firmware-eyebot/build
+          # As for the face: eyebot.bin is the whole image from 0x0 (a download, esptool); the
+          # flasher writes the pieces (the ESP32's bootloader sits at 0x1000) and keeps NVS.
+          cp $B/eyebot-merged.bin out/eyebot.bin
+          cp $B/bootloader/bootloader.bin out/eyebot-bootloader.bin
+          cp $B/partition_table/partition-table.bin out/eyebot-partition-table.bin
+          cp $B/ota_data_initial.bin out/eyebot-ota_data_initial.bin
+          cp $B/eyebot.bin out/eyebot-app.bin
+          cat > out/eyebot-manifest.json <<EOF
+          {
+            "name": "EyeBot",
+            "version": "$VERSION",
+            "new_install_prompt_erase": true,
+            "builds": [
+              { "chipFamily": "ESP32", "parts": [
+                { "path": "eyebot-bootloader.bin", "offset": 4096 },
+                { "path": "eyebot-partition-table.bin", "offset": 32768 },
+                { "path": "eyebot-ota_data_initial.bin", "offset": 61440 },
+                { "path": "eyebot-app.bin", "offset": 131072 }
               ] }
             ]
           }
@@ -163,4 +197,6 @@ jobs:
           node .github/scripts/updater-json.mjs
           TAG="app-v$(node -p "require('./desktop/src-tauri/tauri.conf.json').version")"
           cp firmware-out/facet.bin "firmware-out/facet-esp32s3-${TAG#app-}.bin"
-          gh release upload "$TAG" "firmware-out/facet-esp32s3-${TAG#app-}.bin" --repo "$GITHUB_REPOSITORY" --clobber
+          cp firmware-out/eyebot.bin "firmware-out/eyebot-esp32cam-${TAG#app-}.bin"
+          gh release upload "$TAG" "firmware-out/facet-esp32s3-${TAG#app-}.bin" "firmware-out/eyebot-esp32cam-${TAG#app-}.bin" \
+            --repo "$GITHUB_REPOSITORY" --clobber

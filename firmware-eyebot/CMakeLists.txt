@@ -4,6 +4,5 @@
 # (/capture), a live MJPEG view (/stream), an RTSP stream (rtsp://<it>/) and a dashboard (/).
 # Build: idf.py set-target esp32 && idf.py build   (ESP-IDF 5.5)
 cmake_minimum_required(VERSION 3.16)
-set(PROJECT_VER "1")
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(eyebot)
