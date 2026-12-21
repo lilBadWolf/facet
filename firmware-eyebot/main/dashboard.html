@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EyeBot</title>
+<link rel="icon" href="data:,">
+<style>
+  /* The Facet app's look: same palette, round gear, settings drawer from the right with
+     collapsible sections. */
+  :root { --accent:#7fe07a; --ink:#d9e6d6; --muted:#7d8b7a; --panel:#0d120d; --line:#1f2a1f; --warn:#f0b35a; color-scheme:dark; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; background:#000; color:var(--ink); font:15px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  button, input, select { font:inherit; color:inherit; }
+  .page { max-width:900px; margin:0 auto; padding:18px 16px 40px; }
+  header { display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; margin:4px 56px 14px 0; }
+  h1 { color:var(--accent); font-size:22px; margin:0; }
+  .muted { color:var(--muted); font-size:13px; }
+  code { background:var(--panel); padding:2px 6px; border-radius:6px; font-size:13px; word-break:break-all; }
+
+  /* Collapsible sections, on the page and in the drawer. */
+  .sec { border:1px solid var(--line); border-radius:12px; background:#070a07; padding:12px 16px; margin-bottom:14px; }
+  .sec > summary { display:flex; align-items:center; gap:8px; cursor:pointer; list-style:none; user-select:none; }
+  .sec > summary::-webkit-details-marker { display:none; }
+  .sec > summary::before { content:""; flex:none; width:7px; height:7px; margin:0 2px 0 1px;
+    border-right:2px solid var(--muted); border-bottom:2px solid var(--muted); transform:rotate(-45deg); transition:transform .15s; }
+  .sec[open] > summary::before { transform:rotate(45deg) translate(-2px,-2px); }
+  .sec h2 { margin:0; font-size:13px; text-transform:uppercase; letter-spacing:.1em; color:var(--accent); }
+  .sec > summary:hover h2 { filter:brightness(1.25); }
+  .sec > summary .note { margin-left:auto; color:var(--muted); font-size:12px; }
+  .sec[open] > summary { margin-bottom:10px; }
+
+  .view { position:relative; background:#000; border:1px solid var(--line); border-radius:10px; overflow:hidden; aspect-ratio:4/3;
+    display:flex; align-items:center; justify-content:center; }
+  .view img { width:100%; height:100%; object-fit:contain; display:block; }
+  .view .idle { position:absolute; color:var(--muted); }
+  .badge { position:absolute; top:10px; left:10px; padding:3px 9px; border-radius:999px; font-size:12px; background:#000a; border:1px solid var(--line); }
+  .badge.on { color:#000; background:var(--warn); border-color:var(--warn); }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:10px; }
+  .btn { padding:8px 14px; border-radius:8px; border:1px solid var(--line); background:var(--panel); cursor:pointer; }
+  .btn.main { color:var(--accent); border-color:var(--accent); }
+  .btn:hover { border-color:var(--accent); }
+  .btn:disabled { opacity:.5; cursor:default; }
+  .kv { display:grid; grid-template-columns:auto 1fr; gap:6px 12px; font-size:13px; align-items:center; }
+  .kv b { color:var(--muted); font-weight:normal; }
+  .meter { height:8px; background:#000; border-radius:4px; overflow:hidden; border:1px solid var(--line); margin-top:10px; }
+  .meter > div { height:100%; width:0; background:var(--accent); transition:width .3s; }
+
+  /* Form fields: label above, as in the app's drawer. */
+  label { display:block; margin:10px 0; font-size:13px; color:var(--muted); }
+  label input:not([type=checkbox]):not([type=range]), label select { display:block; width:100%; margin-top:4px; padding:8px 10px;
+    border-radius:8px; border:1px solid var(--line); background:var(--panel); }
+  label.check { display:flex; gap:8px; align-items:center; color:var(--ink); }
+  label.check input { accent-color:var(--accent); width:16px; height:16px; margin:0; }
+  label.range output { float:right; color:var(--ink); font-variant-numeric:tabular-nums; }
+  label.range input { display:block; width:100%; margin-top:6px; accent-color:var(--accent); }
+
+  #gear { position:fixed; top:14px; right:14px; width:40px; height:40px; border-radius:50%; border:1px solid var(--line);
+    background:var(--panel); color:var(--muted); cursor:pointer; display:grid; place-items:center; z-index:3; }
+  #gear:hover, #gear[aria-expanded=true] { color:var(--accent); border-color:var(--accent); }
+  #drawer { position:fixed; top:0; right:0; bottom:0; width:min(400px,94vw); overflow-y:auto; background:#090c09;
+    border-left:1px solid var(--line); padding:64px 20px 24px; z-index:2; transform:translateX(100%); transition:transform .22s ease;
+    visibility:hidden; }
+  #drawer.open { transform:none; visibility:visible; }
+  #drawer .d-title { font-size:17px; font-weight:600; margin:0 0 12px; }
+  #drawer .sec { border:0; border-top:1px solid var(--line); border-radius:0; background:none; padding:14px 0 6px; margin:0; }
+  #known { list-style:none; margin:6px 0; padding:0; }
+  #known li { display:flex; align-items:center; justify-content:space-between; padding:6px 10px; margin:4px 0;
+    border:1px solid var(--line); border-radius:8px; background:var(--panel); font-size:14px; }
+  #known li button { padding:2px 8px; font-size:12px; }
+  #toast { position:fixed; bottom:18px; left:50%; transform:translateX(-50%); background:var(--panel); border:1px solid var(--line);
+    padding:8px 16px; border-radius:10px; opacity:0; transition:opacity .3s; z-index:4; pointer-events:none; }
+  #toast.show { opacity:1; }
+</style>
+</head>
+<body>
+<button id="gear" title="Settings" aria-label="Settings" aria-expanded="false" aria-controls="drawer">
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+  </svg>
+</button>
+
+<div class="page">
+  <header>
+    <h1 id="name">EyeBot</h1>
+    <span class="muted" id="where"></span>
+    <span class="muted" id="status"></span>
+  </header>
+
+  <details class="sec" id="s-live" open>
+    <summary><h2>Live</h2><span class="note" id="fps"></span></summary>
+    <div class="view">
+      <span class="idle" id="idle">Paused</span>
+      <img id="live" alt="">
+      <span class="badge" id="motionBadge">Motion: off</span>
+    </div>
+    <div class="row">
+      <button class="btn main" id="playBtn">Watch live</button>
+      <button class="btn" id="snapBtn">Take a picture</button>
+    </div>
+  </details>
+
+  <details class="sec" id="s-motion" open>
+    <summary><h2>Motion</h2><span class="note" id="motionNote"></span></summary>
+    <label class="check"><input type="checkbox" data-cam="motion"> Look for movement</label>
+    <label>Sensitivity
+      <select data-cam="sensitivity" data-num><option value="1">Low</option><option value="2">Medium</option><option value="3">High</option></select></label>
+    <label class="range">Room counts as empty after <output data-for="quiet_min"></output>
+      <input type="range" min="1" max="30" data-cam="quiet_min"></label>
+    <label>Tool server <input type="url" data-cam="tools" placeholder="http://192.168.1.10:8282"></label>
+    <div class="meter"><div id="motionMeter"></div></div>
+    <p class="muted" id="motionInfo"></p>
+  </details>
+
+  <details class="sec" id="s-links">
+    <summary><h2>Watch it elsewhere</h2></summary>
+    <div class="kv">
+      <b>RTSP</b><code id="rtspUrl"></code>
+      <b>MJPEG</b><code id="mjpegUrl"></code>
+      <b>Picture</b><code id="snapUrl"></code>
+    </div>
+    <p class="muted">RTSP plays in VLC, ffmpeg, Home Assistant and most NVRs. The tool server finds this camera by itself, so every Facet can look through it.</p>
+  </details>
+</div>
+
+<aside id="drawer" aria-label="Settings">
+  <p class="d-title">Settings</p>
+
+  <details class="sec" id="d-camera" open>
+    <summary><h2>Camera</h2><span class="note" id="sensor"></span></summary>
+    <label>Resolution <select data-cam="size" id="sizeSel"></select></label>
+    <label class="range">Quality <output data-for="quality"></output><input type="range" min="10" max="40" data-cam="quality"></label>
+    <p class="muted" style="margin-top:-6px">Left is sharper; right is smaller and faster.</p>
+    <label class="range">Brightness <output data-for="brightness"></output><input type="range" min="-2" max="2" data-cam="brightness"></label>
+    <label class="range">Contrast <output data-for="contrast"></output><input type="range" min="-2" max="2" data-cam="contrast"></label>
+    <label class="range">Color <output data-for="saturation"></output><input type="range" min="-2" max="2" data-cam="saturation"></label>
+    <label class="check"><input type="checkbox" data-cam="hmirror"> Mirror</label>
+    <label class="check"><input type="checkbox" data-cam="vflip"> Upside down</label>
+    <label class="range">Light while watched <output data-for="light"></output><input type="range" min="0" max="100" step="5" data-cam="light"></label>
+  </details>
+
+  <details class="sec" id="d-device" open>
+    <summary><h2>This EyeBot</h2></summary>
+    <label>Name <input type="text" id="devName" maxlength="32"></label>
+    <label>Room <input type="text" id="devRoom" maxlength="32" placeholder="Kitchen"></label>
+    <label>What it shows <input type="text" id="devDesc" maxlength="80" placeholder="the back door"></label>
+    <div class="row"><button class="btn main" id="saveDev">Save</button></div>
+    <p class="muted">The room decides which Facets hear about movement here.</p>
+  </details>
+
+  <details class="sec" id="d-wifi">
+    <summary><h2>Wi-Fi</h2><span class="note" id="wifiNote"></span></summary>
+    <div class="kv" id="wifiNow"></div>
+    <ul id="known"></ul>
+    <label>Network <input type="text" id="ssid" list="scanList" maxlength="32"></label>
+    <datalist id="scanList"></datalist>
+    <label>Password <input type="password" id="pass" maxlength="64"></label>
+    <div class="row"><button class="btn main" id="addWifi">Add network</button><button class="btn" id="scanBtn">Look for networks</button></div>
+  </details>
+
+  <details class="sec" id="d-system">
+    <summary><h2>PIN &amp; system</h2></summary>
+    <p class="muted" id="pinState"></p>
+    <label>New PIN (4 to 8 digits, empty to remove) <input type="password" id="newPin" inputmode="numeric" maxlength="8"></label>
+    <div class="row"><button class="btn main" id="savePin">Set PIN</button><button class="btn" id="restartBtn">Restart</button></div>
+    <p class="muted" id="sys"></p>
+  </details>
+</aside>
+<div id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+let info = null, playing = false, editing = false;
+
+function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2500); }
+
+// Which sections are open, kept between visits.
+const OPEN_KEY = 'eyebotOpen';
+const opened = JSON.parse(localStorage.getItem(OPEN_KEY) || '{}');
+for (const d of document.querySelectorAll('details.sec')) {
+  if (d.id in opened) d.open = opened[d.id];
+  d.addEventListener('toggle', () => { opened[d.id] = d.open; localStorage.setItem(OPEN_KEY, JSON.stringify(opened)); });
+}
+
+// The settings drawer: the gear, Esc, or a click outside it.
+function setDrawer(open) {
+  $('drawer').classList.toggle('open', open);
+  $('gear').setAttribute('aria-expanded', open);
+}
+$('gear').onclick = () => setDrawer(!$('drawer').classList.contains('open'));
+addEventListener('keydown', e => { if (e.key === 'Escape') setDrawer(false); });
+document.addEventListener('pointerdown', e => {
+  if ($('drawer').classList.contains('open') && !e.target.closest('#drawer, #gear')) setDrawer(false);
+});
+
+// Changes carry the PIN when this EyeBot has one; asked for once, kept for this tab.
+async function api(path, body, method) {
+  for (let tries = 0; tries < 2; tries++) {
+    const headers = { 'Content-Type': 'application/json' };
+    const pin = sessionStorage.getItem('eyebotPin');
+    if (pin) headers['X-Facet-Pin'] = pin;
+    const r = await fetch(path, { method: method || (body ? 'POST' : 'GET'), headers, body: body ? JSON.stringify(body) : undefined });
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 401 && tries === 0) {
+      const p = prompt(j.error === 'wrong PIN' ? 'Wrong PIN. Try again:' : 'This EyeBot has a PIN:');
+      if (!p) throw new Error('needs the PIN');
+      sessionStorage.setItem('eyebotPin', p);
+      continue;
+    }
+    if (!r.ok) throw new Error(j.error || ('answered ' + r.status));
+    return j;
+  }
+}
+
+function setPlaying(on) {
+  playing = on;
+  $('live').src = on ? '/stream?t=' + Date.now() : '';
+  $('idle').style.display = on ? 'none' : '';
+  $('playBtn').textContent = on ? 'Pause' : 'Watch live';
+}
+
+const SHOW = { quiet_min: v => `${v} min`, light: v => v ? `${v}%` : 'off', quality: v => v,
+  brightness: v => (v > 0 ? '+' : '') + v, contrast: v => (v > 0 ? '+' : '') + v, saturation: v => (v > 0 ? '+' : '') + v };
+function showValue(key, v) { const o = document.querySelector(`output[data-for="${key}"]`); if (o) o.textContent = SHOW[key](Number(v)); }
+
+function fillCam(c) {
+  const sel = $('sizeSel');
+  if (!sel.options.length) for (const z of c.sizes) sel.add(new Option(z.label, z.id));
+  for (const el of document.querySelectorAll('[data-cam]')) {
+    const key = el.dataset.cam;
+    if (el !== document.activeElement) { if (el.type === 'checkbox') el.checked = !!c[key]; else el.value = c[key]; }
+    if (key in SHOW) showValue(key, el.value);
+  }
+  $('sensor').textContent = c.ok ? c.sensor : 'not working';
+}
+
+function ago(s) { return s < 0 ? 'never' : s < 60 ? `${s} s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`; }
+function since(s) { return ago(s).replace(' ago', ''); }
+
+function render() {
+  const i = info;
+  $('name').textContent = i.name;
+  document.title = i.name + ' · EyeBot';
+  $('where').textContent = i.room ? 'in the ' + i.room : 'no room set';
+  $('status').textContent = i.wifi.current ? `${i.wifi.current} · ${i.wifi.rssi} dBm` : 'offline';
+  $('fps').textContent = i.camera.fps ? `${i.camera.fps.toFixed(1)} frames/s · ${i.viewers} watching` : '';
+  $('rtspUrl').textContent = i.rtsp;
+  $('mjpegUrl').textContent = `http://${location.host}/stream`;
+  $('snapUrl').textContent = `http://${location.host}/capture`;
+  fillCam(i.camera);
+  if (!i.camera.ok) $('fps').textContent = 'The camera isn\'t working: check its ribbon cable and power, then restart.';
+  const m = i.motion, b = $('motionBadge');
+  const state = !m.enabled ? 'off' : m.moving ? 'Movement' : m.occupied ? 'Someone was here' : 'Still';
+  b.textContent = m.enabled ? state : 'Motion: off';
+  b.classList.toggle('on', m.enabled && m.moving);
+  $('motionNote').textContent = state;
+  $('motionMeter').style.width = Math.min(100, m.score * 5) + '%';
+  $('motionInfo').textContent = !m.enabled ? '' :
+    `Last movement ${ago(m.since_s)}. ` + (m.last_event ? `Told the tool server "${m.last_event}" ${ago(m.last_report_s)}: ${m.last_result}.` : '');
+  if (!editing) for (const [id, key] of [['devName', 'name'], ['devRoom', 'room'], ['devDesc', 'desc']])
+    if (document.activeElement !== $(id)) $(id).value = i[key];
+  $('wifiNote').textContent = i.wifi.current || 'offline';
+  $('wifiNow').innerHTML = '';
+  for (const [k, v] of [['Joined', i.wifi.current || 'none'], ['Address', i.wifi.ip || '–'], ['Host', i.host + '.local']]) {
+    const kb = document.createElement('b'); kb.textContent = k; const vs = document.createElement('span'); vs.textContent = v;
+    $('wifiNow').append(kb, vs);
+  }
+  const ul = $('known'); ul.innerHTML = '';
+  for (const n of i.wifi.networks) {
+    const li = document.createElement('li'); const s = document.createElement('span'); s.textContent = n;
+    const x = document.createElement('button'); x.className = 'btn'; x.textContent = 'Forget';
+    x.onclick = () => api('/api/wifi', { forget: n }).then(() => { toast('Forgotten'); refresh(); }).catch(e => toast(e.message));
+    li.append(s, x); ul.append(li);
+  }
+  $('pinState').textContent = i.pin ? 'Changes here need the PIN.' : 'No PIN: anyone on your network can change these settings.';
+  $('sys').textContent = `Firmware ${i.firmware} · up ${since(i.uptime)} · ${Math.round(i.psram / 1024)} KB PSRAM free`;
+}
+
+async function refresh() {
+  try { info = await api('/api/info'); render(); } catch (e) { $('status').textContent = 'not answering'; }
+}
+
+for (const el of document.querySelectorAll('[data-cam]')) {
+  const key = el.dataset.cam;
+  if (key in SHOW) el.addEventListener('input', () => showValue(key, el.value));
+  el.addEventListener('change', async () => {
+    let v = el.type === 'checkbox' ? el.checked : el.value;
+    if (el.type === 'range' || 'num' in el.dataset) v = Number(v);
+    try { const c = await api('/api/camera', { [key]: v }); info.camera = c; fillCam(c); toast('Saved'); }
+    catch (e) { toast(e.message); refresh(); }
+  });
+}
+for (const id of ['devName', 'devRoom', 'devDesc']) $(id).addEventListener('input', () => editing = true);
+$('saveDev').onclick = () => api('/api/device', { name: $('devName').value, room: $('devRoom').value, desc: $('devDesc').value })
+  .then(() => { editing = false; toast('Saved'); refresh(); }).catch(e => toast(e.message));
+$('playBtn').onclick = () => setPlaying(!playing);
+$('s-live').addEventListener('toggle', () => { if (!$('s-live').open && playing) setPlaying(false); });
+$('snapBtn').onclick = () => window.open('/capture?t=' + Date.now(), '_blank');
+$('addWifi').onclick = () => api('/api/wifi', { ssid: $('ssid').value, pass: $('pass').value })
+  .then(() => { $('pass').value = ''; toast('Added'); refresh(); }).catch(e => toast(e.message));
+$('scanBtn').onclick = async () => {
+  $('scanBtn').disabled = true;
+  try { const r = await api('/api/scan'); const dl = $('scanList'); dl.innerHTML = '';
+    for (const n of r.networks) dl.append(new Option(`${n.rssi} dBm${n.open ? ', open' : ''}`, n.ssid));
+    toast(`${r.networks.length} networks: pick one in the Network box`);
+  } catch (e) { toast(e.message); }
+  $('scanBtn').disabled = false;
+};
+$('savePin').onclick = () => { const p = $('newPin').value;
+  api('/api/pin', { pin: p }).then(() => { if (p) sessionStorage.setItem('eyebotPin', p); else sessionStorage.removeItem('eyebotPin');
+    $('newPin').value = ''; toast(p ? 'PIN set' : 'PIN removed'); refresh(); }).catch(e => toast(e.message)); };
+$('restartBtn').onclick = () => { if (confirm('Restart this EyeBot?')) api('/api/restart', {}).then(() => toast('Restarting…')).catch(e => toast(e.message)); };
+$('live').onerror = () => { if (playing) setTimeout(() => playing && setPlaying(true), 2000); };
+
+refresh();
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>

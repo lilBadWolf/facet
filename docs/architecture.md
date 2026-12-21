@@ -285,6 +285,33 @@ adds up to 2× gain in software, with a limiter so loud peaks don't clip.
 
 The expected time from releasing the button to hearing a voice is about 1 s plus STT time.
 
+## EyeBot cameras
+
+`firmware-eyebot/` is the firmware for ESP32-CAM boards (AI-Thinker pinout: ESP32, OV3660 or
+OV2640, 4 MB PSRAM, 4 MB flash). Build with ESP-IDF 5.5 (`idf.py set-target esp32 && idf.py build`) or `tools/release_firmware.sh`; flash from
+`web/flash.html` (its own manifest, `firmware/eyebot-manifest.json`) or `flash.py eyebot`.
+
+- **Network**: up to 8 known Wi-Fi networks (NVS), set over USB by the web flasher (Improv on
+  UART0), from the dashboard, or built in from `firmware-eyebot/sdkconfig.local`. Unnamed it is
+  "EyeBot XXXX" at `eyebot-xxxx.local` (last MAC bytes); named "Kitchen", `kitchen-eyebot.local`.
+- **Announces** `_facet._tcp` with `kind=camera`, `room`, `desc`, `snap=/capture` and `caps`
+  (`camera,stream,rtsp[,motion]`), so the tool server's `camera_list` / `camera_look` pick it up
+  with no registering. Also `_http._tcp` and `_rtsp._tcp`.
+- **Serves** `/` (dashboard: live view, settings drawer), `/capture` (one JPEG), `/stream` (MJPEG,
+  3 viewers), `rtsp://<it>/` (Motion JPEG over RTP, RFC 2435, UDP or TCP, 3 viewers) and
+  `/api/info`. Changes (`/api/camera`, `/api/device`, `/api/wifi`, `/api/pin`, `/api/restart`) take
+  the `X-Facet-Pin` header when a PIN is set; watching stays open on the LAN.
+- **Frames**: one grabber task runs while anyone watches (or motion is on) and hands every viewer
+  the same reference-counted JPEG, so viewers never wait on each other.
+- **Motion** runs on the board: a few frames a second decoded at 1/8 scale into a 32x24 grid of
+  brightness, compared with a slow background. Movement two checks in a row POSTs the tool
+  server's `/presence?client=<name>&room=<room>` with `{"event": "arrived", "look": true}`, then
+  `here` each minute it goes on and `empty` after the quiet minutes. `look` has the server look
+  through this camera with face recognition (`RoomWatch.reportLooking`) to greet by name.
+  A whole-picture change (a light switched on) resets the background instead of counting.
+- The camera sometimes misses register writes at 20 MHz on these modules: setup retries with a
+  power cycle (PWDN) at 10 MHz.
+
 ## Facets in the house
 
 Each board announces itself over mDNS as `_facet._tcp` (port 80), with TXT records: `kind`

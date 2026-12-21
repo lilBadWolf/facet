@@ -25,3 +25,21 @@ cat > "$ROOT/web/firmware/manifest.json" <<EOF
 }
 EOF
 echo "Published web/firmware/facet.bin ($VERSION)"
+
+# The EyeBot cameras (ESP32-CAM): their own image and manifest beside the face's.
+cd "$ROOT/firmware-eyebot"
+idf.py set-target esp32 >/dev/null 2>&1 || true
+idf.py build
+idf.py merge-bin -o eyebot-merged.bin
+cp build/eyebot-merged.bin "$ROOT/web/firmware/eyebot.bin"
+cat > "$ROOT/web/firmware/eyebot-manifest.json" <<EOF
+{
+  "name": "EyeBot",
+  "version": "$VERSION",
+  "new_install_prompt_erase": true,
+  "builds": [
+    { "chipFamily": "ESP32", "parts": [ { "path": "eyebot.bin", "offset": 0 } ] }
+  ]
+}
+EOF
+echo "Published web/firmware/eyebot.bin ($VERSION)"

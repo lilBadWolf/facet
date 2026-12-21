@@ -1,0 +1,18 @@
+menu "EyeBot"
+    config FACET_WIFI_SSID
+        string "Wi-Fi SSID"
+        default ""
+        help
+            Joined on first boot. Otherwise the web flasher sends a network over USB (Improv), or
+            the dashboard adds one. Keep it out of git: put it in firmware-eyebot/sdkconfig.local
+            (ignored), which the build reads after sdkconfig.defaults.
+    config FACET_WIFI_PASSWORD
+        string "Wi-Fi password"
+        default ""
+    config FACET_TOOLS_URL
+        string "Tool server (where motion is reported)"
+        default ""
+        help
+            Base URL of the Facet tool server, e.g. http://192.168.1.10:8282 (a .local name works).
+            The dashboard can change it later.
+endmenu

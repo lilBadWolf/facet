@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Flash your Waveshare · Facet</title>
+<title>Flash a device · Facet</title>
 <link rel="stylesheet" href="style.css">
 <link rel="icon" href="data:,">
 <!-- ESP Web Tools: flashes ESP32 boards over USB from Chrome/Edge (Web Serial). -->
@@ -11,6 +11,7 @@
 <style>
   .page { max-width: 640px; margin: 0 auto; padding: 40px 20px; }
   h1 { color: var(--accent); font-size: 24px; margin: 0 0 6px; }
+  h2 { font-size: 18px; margin: 0 0 4px; }
   ol { line-height: 1.7; padding-left: 20px; }
   .card { background: #090c09; border: 1px solid var(--line); border-radius: 14px; padding: 20px; margin: 20px 0; }
   esp-web-install-button button[slot="activate"] { padding: 12px 22px; border-radius: 12px; border: 1px solid var(--accent);
@@ -22,10 +23,12 @@
 </head>
 <body>
 <div class="page">
-  <h1>Flash your Waveshare</h1>
-  <p class="muted">For the <strong>ESP32-S3-Touch-AMOLED-2.16</strong>. No toolchain needed: Chrome or Edge on a desktop.</p>
+  <h1>Flash a device</h1>
+  <p class="muted">No toolchain needed: Chrome or Edge on a desktop.</p>
 
   <div class="card">
+    <h2>Facet face</h2>
+    <p class="muted">For the <strong>ESP32-S3-Touch-AMOLED-2.16</strong>.</p>
     <ol>
       <li>Plug the board in with a USB-C <em>data</em> cable.</li>
       <li>Click <strong>Install</strong> and pick the board's serial port.</li>
@@ -38,11 +41,30 @@
       <span slot="unsupported">Your browser can't flash devices. Use Chrome or Edge on a desktop.</span>
       <span slot="not-allowed">Flashing needs https:// or http://localhost.</span>
     </esp-web-install-button>
+    <p class="muted">If the port doesn't show up: hold <strong>BOOT</strong>, tap <strong>RESET/PWR</strong>, release BOOT, and try again.</p>
   </div>
 
-  <p class="muted">If the port doesn't show up: hold <strong>BOOT</strong>, tap <strong>RESET/PWR</strong>, release BOOT, and try again.</p>
+  <div class="card">
+    <h2>EyeBot camera</h2>
+    <p class="muted">For <strong>ESP32-CAM</strong> camera boards (OV3660 or OV2640), on their USB programmer board.</p>
+    <ol>
+      <li>Seat the camera on its programmer board and plug that in with a USB <em>data</em> cable.</li>
+      <li>Click <strong>Install</strong> and pick its serial port.</li>
+      <li>When it's done, choose <strong>Connect to Wi-Fi</strong> and enter your network. The red light on the back blinks until it joins.</li>
+      <li>Choose <strong>Visit device</strong> for its dashboard: live view, RTSP address, motion and camera settings, and the room it's in.
+        The tool server finds it by itself, so every Facet can look through it.</li>
+    </ol>
+    <esp-web-install-button manifest="firmware/eyebot-manifest.json">
+      <button slot="activate">Install EyeBot firmware</button>
+      <span slot="unsupported">Your browser can't flash devices. Use Chrome or Edge on a desktop.</span>
+      <span slot="not-allowed">Flashing needs https:// or http://localhost.</span>
+    </esp-web-install-button>
+    <p class="muted">If it won't connect: hold the <strong>IO0</strong> button on the programmer board, tap <strong>RST</strong> on the camera, release IO0, and try again.
+      Power it from a USB port or 5 V supply that gives at least 500 mA: on weak power the camera misses its setup.</p>
+  </div>
+
   <p class="muted">The desktop app comes with the released firmware. Building from source,
-    <code>tools/release_firmware.sh</code> puts yours in <code>web/firmware/</code>; until it exists, this button reports a missing manifest.</p>
+    <code>tools/release_firmware.sh</code> puts yours in <code>web/firmware/</code>; until it exists, a button reports a missing manifest.</p>
   <p><a href="index.html">← back to the face</a></p>
 </div>
 </body>

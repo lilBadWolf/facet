@@ -1,0 +1,4 @@
+dependencies:
+  idf: ">=5.5"
+  espressif/esp32-camera: "^2"   # OV3660 / OV2640 / OV5640, JPEG straight from the sensor
+  espressif/mdns: "^1.4"         # eyebot-xxxx.local, and the _facet._tcp announcement

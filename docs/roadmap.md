@@ -78,6 +78,7 @@ Audio never leaves the device until the wake word is heard.
 - [x] ~~Web and desktop: eyes that follow you~~ (dropped: the camera isn't where the face is on screen, so the eyes looked off)
 - [x] Web and desktop: several webcams; `look` picks one by name
 - [x] The house's cameras on the tool server (`camera_list`, `camera_look`; Settings adds and removes them), for every Facet
+- [x] EyeBot camera nodes (ESP32-CAM, `firmware-eyebot/`): `/capture` for `look`, live view, RTSP, motion reported to the room watch
 - [ ] Camera node for the board: an ESP32-S3 camera board, `GET /capture` JPEG for `look`,
       face position over ESP-NOW for the eyes
 - [x] Pictures in the C brain: `camera_look`'s picture goes to the vision model, like the web's

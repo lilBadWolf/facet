@@ -1,0 +1,6 @@
+idf_component_register(
+    SRCS "main.c" "net.c" "improv.c" "cam.c" "server.c" "rtsp.c"
+    INCLUDE_DIRS "."
+    REQUIRES json esp_http_client esp_http_server esp_wifi esp_timer nvs_flash esp_driver_gpio esp_driver_ledc esp_driver_uart esp_app_format vfs
+    EMBED_TXTFILES "dashboard.html"
+)
