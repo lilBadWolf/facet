@@ -844,7 +844,7 @@ static char *chat_once_on(cJSON *messages, int max_tokens, const target_t *t, bo
     if (!json) return NULL;
     char u[200];
     url(t, u, sizeof(u), "/chat/completions");
-    esp_http_client_config_t cfg = { .crt_bundle_attach = esp_crt_bundle_attach, .url = u, .method = HTTP_METHOD_POST, .timeout_ms = 60000, .buffer_size = 2048 };
+    esp_http_client_config_t cfg = { .crt_bundle_attach = esp_crt_bundle_attach, .url = u, .method = HTTP_METHOD_POST, .timeout_ms = 180000, .buffer_size = 2048 };
     esp_http_client_handle_t h = esp_http_client_init(&cfg);
     esp_http_client_set_header(h, "Content-Type", "application/json");
     http_auth(h, t->key);
