@@ -267,10 +267,10 @@ static bool place_valid(const char *p)
 
 esp_err_t dev_set_place(const char *place, const char *src)
 {
-    if (!place_valid(place) || (strcmp(src, "set") && strcmp(src, "ip"))) return ESP_ERR_INVALID_ARG;
+    if (!place_valid(place) || (strcmp(src, "set") && strcmp(src, "ip") && strcmp(src, "gps"))) return ESP_ERR_INVALID_ARG;
     char was[DEV_PLACE_MAX + 1], wsrc[4];
     dev_place(was, sizeof(was), wsrc, sizeof(wsrc));
-    if (!strcmp(src, "ip") && !strcmp(wsrc, "set")) return ESP_OK;    // set by hand: that stays
+    if (strcmp(src, "set") && !strcmp(wsrc, "set")) return ESP_OK;    // set by hand: that stays
     if (!*place) src = "";                                            // cleared: looked up again
     if (!strcmp(place, was) && !strcmp(src, wsrc)) return ESP_OK;
     nvs_handle_t h;

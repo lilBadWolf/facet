@@ -91,6 +91,8 @@ export class AudioIO {
     const mute = this.ctx.createGain(); mute.gain.value = 0;
     node.connect(mute).connect(this.ctx.destination);
     this.mic = { stream, node };
+    // Unplugged (a USB microphone): let it go, so the next press opens whichever is there now.
+    stream.getAudioTracks()[0]?.addEventListener("ended", () => this.disableMic());
   }
 
   // Asleep: hand the microphone back (the browser's mic indicator goes off).

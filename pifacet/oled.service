@@ -1,0 +1,14 @@
+[Unit]
+Description=piFacet OLED: the little I2C screen (what the Facet is doing, the time, climate, Pi stats, a gem)
+ConditionPathExists=/dev/i2c-1
+After=pifacet-web.service
+
+[Service]
+ExecStart=/usr/bin/python3 %h/pifacet/oled.py --bus 1 --addr 0x3c
+Restart=always
+# No display on the bus: it fails at start; try now and then, not in a tight loop.
+RestartSec=30
+Nice=10
+
+[Install]
+WantedBy=default.target

@@ -193,8 +193,13 @@ The tool server's **room watch** (`RoomWatch`) joins what each camera and motion
 room by room, so only the Facets in that room respond:
 
 - A source reports `arrived`, `here` or `empty` for its room: the app's Always On camera
-  (`POST /presence?client=&room=` `{event, names, strangers}`), or a Home Assistant motion sensor
-  ticked on the Integrations page (polled every 3 s; empty after 10 minutes off).
+  (`POST /presence?client=&room=` `{event, names, strangers}`), an EyeBot's motion (`"look": true`:
+  the server looks through it to see who), a SenseBot's radar (`"sensor": true`: the server looks
+  through a camera in that room), or a Home Assistant motion sensor ticked on the Integrations
+  page (polled every 3 s; empty after 10 minutes off).
+- A report with `"facet"` (an EyeBot or SenseBot that belongs to one) goes to that Facet only.
+  `facet` may name a camera: the server follows each device's `facet` up to three hops to a
+  Facet, and looks through the EyeBot on the way.
 - **Arrived:** every Facet in that room wakes (not in quiet hours). One of them greets: the one
   whose camera saw it, or, for a sensor, the first awake Facet there. A sensor's arrival also
   looks through a Home Assistant camera in the same room to learn who it is. The room keeps one
@@ -311,6 +316,108 @@ OV2640, 4 MB PSRAM, 4 MB flash). Build with ESP-IDF 5.5 (`idf.py set-target esp3
   A whole-picture change (a light switched on) resets the background instead of counting.
 - The camera sometimes misses register writes at 20 MHz on these modules: setup retries with a
   power cycle (PWDN) at 10 MHz.
+- **Belongs to** a Facet (dashboard setting `facet`, in its `_facet._tcp` TXT as `facet=`): its
+  motion reports then carry `"facet"`, and only that Facet hears them. Left empty, the camera's
+  room decides, as above.
+- **Updates over Wi-Fi**: `POST /api/ota` with the new app image as the body (and the PIN). It
+  checks the image is EyeBot firmware (the project name in its header) before writing the other
+  OTA slot, so another device's image is refused ("that isn't firmware for this device"), then
+  restarts into it. Shared by every device's firmware: `firmware/common/facet_ota.h`.
+
+## SenseBot sensor stations
+
+`firmware-sensebot/` is the firmware for an ESP32-C3 Super Mini with a DHT22 (temperature and
+humidity), a VL53L1X laser rangefinder, an LD2410C mmWave radar (presence, moving or still, and
+how far) and an ATGM336H GPS with its PPS pulse. How to wire it: [wiring](wiring.md#sensebot-esp32-c3-super-mini).
+Build like the EyeBot (`idf.py set-target esp32c3 && idf.py build`); flash with `flash.py sensebot`.
+
+- **Network and names** as on an EyeBot: known Wi-Fi networks in NVS (set over USB by the web
+  flasher, from the dashboard, or built in from `firmware-sensebot/sdkconfig.local`); unnamed it's
+  "SenseBot XXXX" at `sensebot-xxxx.local`. The Super Mini's antenna can't take full power: the
+  firmware caps Wi-Fi TX at 8.5 dBm, without which it fails to authenticate.
+- **Announces** `_facet._tcp` with `kind=sensor`, `room`, `facet` and `caps`: `climate`,
+  `presence`, `distance`, `location`, only for the sensors that answer.
+- **Serves** `/` (the dashboard: radar scope, gate energy, presence timeline, laser gauge, climate
+  ring and 3 hours of history, the GPS sky and signal bars, the PPS heartbeat and GPS clock),
+  `/api/live` (everything, polled 4 times a second), `/api/history`, and one path per sensor:
+  `/api/climate` (the same shape as piFacet's), `/api/radar`, `/api/distance`, `/api/location`.
+  Changes (`/api/settings`, `/api/device`, `/api/wifi`, `/api/pin`, `/api/link`, `/api/ota`) take
+  the PIN.
+- **Presence**: the radar decides. Someone there sends `arrived`, then `here` each minute, and
+  `empty` after the quiet minutes (`POST /presence?client=&room=` with `{"event", "sensor": true,
+  "facet"}`). A SenseBot that belongs to no Facet reports nothing. An arrival that couldn't be sent
+  is sent again every 15 s until it is, and choosing a Facet while someone's there sends one.
+- **Belongs to** a Facet, or to an EyeBot (`facet` names either). Through an EyeBot it reaches the
+  EyeBot's Facet, and the tool server looks through that EyeBot to see who arrived, so a case
+  with a Facet board, an EyeBot and a SenseBot works as one: the SenseBot notices, the EyeBot
+  sees who, the Facet greets them. Only that Facet hears it; other Facets in the room don't.
+- **ESP-NOW, only as a fallback**: while the tool server answers, the SenseBot sends nothing over
+  ESP-NOW. When it can't (no Wi-Fi), presence goes straight to its Facet board as a `senses`
+  node (`{"presence": "arrived" | "empty"}`, which the board's `link.c` hands to the brain like
+  a camera's arrival). A board beacons its hostname, not its Facet name, so the SenseBot looks the
+  name up over mDNS (and follows an EyeBot's `facet` one hop) and keeps the answer in NVS; offline
+  for 45 s, it sweeps the Wi-Fi channels to find the board.
+- **GPS**: the clock is set from it, and 60 good fixes averaged are kept as the place (NVS).
+  The town comes from its tool server's `GET /town` (asked once, again only if the place moves
+  more than 2 km, kept in NVS); plain HTTP, since a C3 hasn't the memory for TLS.
+- **Its Facet board's own sensors**: while someone has the dashboard open, the SenseBot asks the
+  board it belongs to (found over mDNS, through an EyeBot if need be) for `GET /api/sensors`
+  once a second and shows it as the **Facet board** card: tilt (a horizon), battery or USB,
+  the power chip's and IMU's temperatures, the microphone's level and how fast it's turning.
+- **Cards** on the dashboard fold by their heading and move by their grip (⋮⋮); the browser
+  remembers both, and **Reset layout** puts them back. Every device dashboard works this way.
+- **Updates over Wi-Fi**: `POST /api/ota`, as on an EyeBot.
+- The console is on USB-Serial-JTAG (UART0 is the GPS's), so the web flasher's Wi-Fi setup
+  (Improv) talks over the USB port.
+
+## piFacet: a Raspberry Pi as a Facet and an EyeBot
+
+`pifacet/` turns a Raspberry Pi with a screen and a camera (Pi OS Lite) into a Facet face plus an
+EyeBot. `pifacet/deploy.sh user@host` copies `web/` (without the firmware images), the files here
+and the EyeBot dashboard, then runs `install.sh` there.
+
+- **The face**: `pifacet-kiosk` (a system service on tty1) runs `cage` with Chromium in kiosk mode
+  on `http://127.0.0.1:8080/index.html?kiosk=1`. `webserve.py` (user service `pifacet-web`) serves
+  `web/` with `Cache-Control: no-cache`, so a deploy shows at the next reload. The face keeps its
+  settings in that Chromium's localStorage like any web face; the browser's DevTools port
+  (127.0.0.1:9222, local only) lets a dashboard on the Pi change them. No cursor: cage ignores
+  `XCURSOR_THEME` and loads the theme named "default" from `XCURSOR_PATH`, so `invisible_cursor.py`
+  writes a transparent theme by that name in a folder of its own (without one, wlroots draws its
+  built-in arrow). Each start clears Chromium's profile lock, which a
+  crash or a new hostname leaves behind (Chromium exits 21, "profile in use").
+- **Watchdog**: `kiosk_watchdog.py` (system service `pifacet-watchdog`) asks the page to evaluate `1`
+  over the DevTools port each minute; two misses restart the kiosk. Seen once: overnight the GPU
+  process wedged and the page waited on it forever (a white screen).
+- **People**: `people.html` takes `?embed=1` (no link back to the face) and `?snap=<url>` ("Picture
+  from the camera" instead of this computer's webcam), so the Pi's dashboard can run it against the
+  Pi's tool server.
+- **Its pack**: `~/pifacet/pack.json` on the Pi, when there, goes over `web/pack.json` at each deploy.
+  In kiosk mode, arrows in the face's bottom corners step through the available personas (when
+  there's more than one); which are available is the pack's `available` flag.
+- **Listening**: hold the face to talk. PipeWire (with pipewire-pulse and WirePlumber, user
+  services) makes a USB microphone the default as soon as it's plugged in, and Chromium
+  (`--use-fake-ui-for-media-stream`, no permission prompt) records from that default; an unplugged
+  mic is let go, so the next hold opens whichever is there. `enumerateDevices()` hangs in this
+  Chromium (the Pi's many V4L2 nodes), so nothing on the screen should rely on it.
+- **The camera**: `pieye.py` (user service `pieye`) serves the EyeBot API on :8081 (the same
+  dashboard, `/capture`, `/stream`, `/api/*`, PIN) and RTSP on :554, announces `_facet._tcp`
+  `kind=camera` through an avahi service file it rewrites, and runs EyeBot's motion check on the
+  camera's small "lores" picture (no JPEG decoding). JPEGs are made only while someone watches.
+  Wi-Fi stays NetworkManager's: the dashboard shows it but has no Wi-Fi controls there.
+- **Sensors** wired to the header ([wiring](wiring.md#pifacet-raspberry-pi-5)): a DHT22 that
+  `pieye.py` serves at `/api/climate` (and adds `climate` to its `caps`), a small SSD1306 OLED
+  that `oled.py` (user service `oled`) fills with what the face is doing, and an ATGM336H GPS.
+- **GPS, time and place**: gpsd reads the GPS; chrony takes the time from it (`refclock SHM 0`,
+  the NMEA sentences, only to number the seconds) and locks to its pulse (`refclock PPS
+  /dev/pps0 lock NMEA prefer`), which makes the Pi a stratum 1 clock, within about a microsecond,
+  that can serve the LAN (`allow`). `pieye.py` averages two minutes of good fixes, keeps them
+  (`~/.config/pieye/location.json`), looks up the town once (the local tool server's `/town`,
+  or else OpenStreetMap's Nominatim, sent rounded to about a kilometre), and serves `/api/location` (with the satellites and the clock's
+  lock) and `caps` `location`. Facets get the town from the tool server's `/place`.
+- **Our Pi's dashboard** (port 80; it isn't in this repo): tabs for the Pi, the face's
+  settings, People, models, **Sensors** (only the sensors wired to this Pi, drawn like a
+  SenseBot's: climate, the GPS sky and signal, the GPS-locked clock; a radar or rangefinder
+  appears once `pieye.py` reports one) and the camera.
 
 ## Facets in the house
 
@@ -355,6 +462,21 @@ them, so any persona can use:
   server hears each `_facet._tcp` announcement too, and checks every 15 seconds while messages
   wait. An urgent message wakes the app as a tap does (once it has been started). `/api/info`
   says `asleep`.
+
+**What's on the network** (plain HTTP on the tool server):
+
+- `GET /facets`: the Facets that are on (`name`, `kind: face`, `room`, `persona`, `board`), then
+  the cameras and sensors (`kind`, `room`, `facet`: whom each belongs to). Device dashboards use it
+  for their "Belongs to" list.
+- `GET /sensors`: every sensor device's readings now (`radar`, `distance`, `climate`,
+  `location`, as each has them; coordinates left out).
+- `GET /place`: where the house is, from the first device with `location` in its `caps`:
+  `{"place": "Town, ST", "from": its name}`, or `{}`.
+- `GET /town?lat=&lon=`: the town at a point, `{"place": "Town, ST"}`. It answers offline from
+  GeoNames' list of places with 1000 people or more (`cities1000.txt` and
+  `admin1CodesASCII.txt` in `<data dir>/geonames/`, about 31 MB): the nearest place within
+  30 km, leaving out abandoned and historical ones. Without the list, or with nothing near, it
+  asks Nominatim and keeps the answer.
 
 The room is typed in for now. Later a camera could suggest it: one picture to the vision model,
 "which room is this?", and the person confirms it in Studio. What each room's cameras and
@@ -452,4 +574,8 @@ in [face-engine.md](face-engine.md).
 | `firmware/main/wyoming.c` | Home Assistant Assist satellite (announcements) |
 | `firmware/main/pmu.c` | AXP2101 power chip: USB input limit, why it last powered off |
 | `firmware/common/facet_link.h` | the ESP-NOW protocol, shared with the nodes |
+| `firmware/common/facet_ota.h` | updating over Wi-Fi (`POST /api/ota`), shared by the device firmwares |
 | `firmware-node/` | ESP32-C3 body node template |
+| `firmware-eyebot/` | EyeBot camera (ESP32-CAM) |
+| `firmware-sensebot/` | SenseBot sensor station (ESP32-C3 Super Mini) |
+| `pifacet/` | piFacet: the kiosk face, `pieye.py` (camera, climate, GPS), `oled.py`, the services |

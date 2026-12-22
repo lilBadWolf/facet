@@ -1,0 +1,53 @@
+# The face on the Pi's screen: cage (a one-window Wayland compositor) running Chromium in kiosk
+# mode on tty1. install.sh fills in USER and installs it as a system service.
+[Unit]
+Description=piFacet: the Facet face on the screen (cage + Chromium kiosk)
+# Not after network-online: the face is local, and its page finds the servers when they answer.
+After=systemd-user-sessions.service
+Conflicts=getty@tty1.service
+After=getty@tty1.service
+
+[Service]
+User=USER
+PAMName=login
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty-fail
+StandardOutput=journal
+StandardError=journal
+UtmpIdentifier=tty1
+UtmpMode=user
+Environment=XDG_SESSION_TYPE=wayland
+# No arrow on the screen: cage draws one even for a touchscreen alone, from the theme named
+# "default" on XCURSOR_PATH (invisible_cursor.py writes an empty one there).
+# The panel is on RP1's DSI (card1); the HDMI controller (vc4) is a second display device. Left to
+# itself wlroots makes HDMI the primary and copies every frame across to the panel: tearing (lines
+# and bars) and uneven frame times. Only the panel (install.sh fills in DSICARD), rendered on the V3D GPU:
+Environment=WLR_DRM_DEVICES=DSICARD WLR_RENDER_DRM_DEVICE=/dev/dri/renderD128
+Environment=XCURSOR_PATH=/home/USER/.local/share/pifacet-cursor XCURSOR_THEME=default XCURSOR_SIZE=24
+# --default-background-color: the boot screen's near-black (ARGB) before the page paints, not white.
+# --use-fake-ui-for-media-stream: the microphone without a permission prompt nobody could answer.
+# Only this kiosk uses its profile: a lock left by a crash or a hostname change (Chromium exits 21,
+# "profile in use") is stale.
+ExecStartPre=/bin/rm -f /home/USER/.config/pifacet-chromium/SingletonLock /home/USER/.config/pifacet-chromium/SingletonSocket /home/USER/.config/pifacet-chromium/SingletonCookie
+# A little ahead of everything else on the Pi while it starts.
+Nice=-5
+# Wait for the face's page server (a user service) before opening it.
+ExecStartPre=/bin/sh -c 'for i in $(seq 30); do curl -sf -o /dev/null http://127.0.0.1:8080/ && exit 0; sleep 1; done; exit 0'
+ExecStart=/usr/bin/cage -d -s -- /usr/bin/chromium --kiosk --ozone-platform=wayland \
+  --user-data-dir=/home/USER/.config/pifacet-chromium \
+  --noerrdialogs --disable-infobars --no-first-run --hide-crash-restore-bubble \
+  --disable-features=Translate,TranslateUI --password-store=basic \
+  --overscroll-history-navigation=0 --disable-pinch \
+  --autoplay-policy=no-user-gesture-required --check-for-update-interval=31536000 \
+  --use-fake-ui-for-media-stream \
+  --default-background-color=ff090907 \
+  --remote-debugging-port=9222 \
+  http://127.0.0.1:8080/index.html?kiosk=1&fps=30&boot=HOSTNAME&from=30
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

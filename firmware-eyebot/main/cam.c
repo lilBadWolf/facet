@@ -91,6 +91,7 @@ static cJSON *settings_json(const eye_settings_t *s)
     cJSON_AddNumberToObject(o, "sensitivity", s->sensitivity);
     cJSON_AddNumberToObject(o, "quiet_min", s->quiet_min);
     cJSON_AddStringToObject(o, "tools", s->tools);
+    cJSON_AddStringToObject(o, "facet", s->facet);
     return o;
 }
 
@@ -124,6 +125,10 @@ static esp_err_t parse_settings(const cJSON *j, eye_settings_t *s)
         if (*u && strncmp(u, "http://", 7) && strncmp(u, "https://", 8)) return ESP_ERR_INVALID_ARG;
         strlcpy(s->tools, u, sizeof(s->tools));
         for (size_t n = strlen(s->tools); n && s->tools[n - 1] == '/'; ) s->tools[--n] = 0;
+    }
+    if ((v = cJSON_GetObjectItem(j, "facet"))) {
+        if (!cJSON_IsString(v) || !dev_text_ok(v->valuestring, NAME_MAX_LEN, true)) return ESP_ERR_INVALID_ARG;
+        strlcpy(s->facet, v->valuestring, sizeof(s->facet));
     }
     return ESP_OK;
 }
@@ -188,7 +193,7 @@ esp_err_t eye_apply(const cJSON *j)
     xSemaphoreTake(s_lock, portMAX_DELAY);
     eye_settings_t s = s_set;
     esp_err_t err = parse_settings(j, &s);
-    bool motion_changed = s.motion != s_set.motion;
+    bool motion_changed = s.motion != s_set.motion || strcmp(s.facet, s_set.facet);   // both are announced
     if (err == ESP_OK) s_set = s;
     xSemaphoreGive(s_lock);
     if (err != ESP_OK) return err;
@@ -442,8 +447,10 @@ static void report(ev_t ev)
     url_encode(client, sizeof(client), dev_name());
     url_encode(room, sizeof(room), dev_room());
     snprintf(url, sizeof(url), "%s/presence?client=%s&room=%s", base, client, room);
-    char body[48];
-    snprintf(body, sizeof(body), "{\"event\":\"%s\",\"look\":true}", EV_NAME[ev]);
+    // Set to a Facet: only it hears (the tool server still looks through this camera for who).
+    char body[64 + NAME_MAX_LEN];
+    if (s.facet[0]) snprintf(body, sizeof(body), "{\"event\":\"%s\",\"look\":true,\"facet\":\"%s\"}", EV_NAME[ev], s.facet);
+    else snprintf(body, sizeof(body), "{\"event\":\"%s\",\"look\":true}", EV_NAME[ev]);
     esp_http_client_config_t c = { .url = url, .method = HTTP_METHOD_POST, .timeout_ms = 20000 };
     esp_http_client_handle_t h = esp_http_client_init(&c);
     if (!h) return;

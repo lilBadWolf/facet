@@ -116,7 +116,7 @@ firmware-node/   ESP-IDF template for ESP32-C3 body nodes (wheels, head, lights,
 tools/           build_pack.py, serve.py, release_firmware.sh
 .github/         publish.yml: tests, firmware and desktop builds, the GitHub Release
 tests/           node + pytest tests (npm test)
-docs/            what we run, architecture, hardware, capabilities, face engine, personas, tools, setup, roadmap
+docs/            what we run, architecture, hardware, wiring, capabilities, face engine, personas, tools, setup, roadmap
 ```
 
 ## Docs
@@ -124,6 +124,7 @@ docs/            what we run, architecture, hardware, capabilities, face engine,
 - [What we run locally](docs/stack.md): the model server, the tool server and the rest of the setup Facet is built with
 - [Architecture](docs/architecture.md): how the pieces fit, cameras, rooms, people and voices, and the latency budget
 - [Hardware](docs/hardware.md): the board, its pin map, and what to verify on arrival
+- [Wiring](docs/wiring.md): the sensors on a SenseBot (ESP32-C3 Super Mini) and on piFacet's Raspberry Pi
 - [Capabilities & ideas](docs/capabilities.md): the board's sweet spots, and the C3 Super Mini and Pi plan
 - [Tools (MCP)](docs/tools.md): personas look things up (time, web, Wikipedia, math) via an MCP server on the LAN, and what Facet uses from it
 - [Face engine](docs/face-engine.md): rigs, springs, lip-sync, and the device rendering plan

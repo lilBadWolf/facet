@@ -1,0 +1,785 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SenseBot</title>
+<link rel="icon" href="data:,">
+<style>
+[hidden] { display:none !important; }
+/* The Facet app's look (phosphor green on black), with a warm colour for movement and a cool one
+   for stillness, as the radar sees them. */
+:root { --accent:#7fe07a; --ink:#d9e6d6; --muted:#7d8b7a; --panel:#0d120d; --line:#1f2a1f; --warn:#f0b35a; --cool:#5ad1f0;
+  --hot:#ff6b6b; color-scheme:dark; }
+* { box-sizing:border-box; }
+html, body { margin:0; background:#000; color:var(--ink); font:15px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+body { background:radial-gradient(1200px 600px at 50% -200px, #0c1a0c 0%, #000 70%) fixed; }
+button, input, select { font:inherit; color:inherit; }
+.page { max-width:1180px; margin:0 auto; padding:18px 16px 40px; }
+header { display:flex; align-items:center; gap:14px; flex-wrap:wrap; margin:4px 56px 16px 0; }
+h1 { color:var(--accent); font-size:24px; margin:0; letter-spacing:.02em; text-shadow:0 0 18px #7fe07a55; }
+.muted { color:var(--muted); font-size:13px; }
+.chips { display:flex; gap:6px; flex-wrap:wrap; }
+.chip { font-size:11px; letter-spacing:.12em; text-transform:uppercase; padding:3px 9px; border-radius:999px;
+  border:1px solid var(--line); color:var(--muted); }
+.chip.on { color:#000; background:var(--accent); border-color:var(--accent); box-shadow:0 0 12px #7fe07a66; }
+.mono { font-family:ui-monospace, "Cascadia Mono", Consolas, monospace; font-variant-numeric:tabular-nums; }
+
+.grid { display:grid; grid-template-columns:repeat(12, 1fr); gap:14px; }
+.card { position:relative; grid-column:span 6; border:1px solid var(--line); border-radius:14px; background:#050805d0;
+  padding:14px 16px; overflow:hidden; }
+.card.wide { grid-column:span 7; } .card.narrow { grid-column:span 5; }
+.card.third { grid-column:span 4; }
+@media (max-width:900px) { .card, .card.wide, .card.narrow, .card.third { grid-column:span 12; } }
+.card h2 { margin:0 0 8px; font-size:12px; text-transform:uppercase; letter-spacing:.14em; color:var(--accent); display:flex; gap:8px; align-items:center; }
+.card h2 .note { margin-left:auto; color:var(--muted); font-size:11px; letter-spacing:.06em; text-transform:none; }
+.card.off::after { content:attr(data-off); position:absolute; inset:0; display:grid; place-items:center; background:#000c;
+  color:var(--muted); font-size:13px; text-align:center; padding:20px; }
+canvas { display:block; width:100%; }
+.big { font-size:44px; font-weight:650; line-height:1; letter-spacing:-.02em; }
+.big small { font-size:16px; color:var(--muted); font-weight:400; margin-left:4px; }
+.row { display:flex; gap:16px; align-items:center; flex-wrap:wrap; }
+.kv { display:grid; grid-template-columns:auto 1fr; gap:3px 12px; font-size:13px; }
+.kv b { color:var(--muted); font-weight:normal; }
+
+/* radar */
+#radarState { position:absolute; left:16px; bottom:14px; }
+#radarState .big { font-size:30px; }
+.legend { display:flex; gap:12px; font-size:12px; color:var(--muted); }
+.legend i { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:5px; vertical-align:-1px; }
+/* presence */
+.occ { font-size:34px; font-weight:700; letter-spacing:.08em; }
+.occ.yes { color:var(--warn); text-shadow:0 0 22px #f0b35a88; }
+.occ.no { color:var(--muted); }
+.timeline { position:relative; height:26px; border-radius:6px; background:#000; border:1px solid var(--line); margin:10px 0 4px; overflow:hidden; }
+.timeline span { position:absolute; top:0; bottom:0; background:linear-gradient(#f0b35a, #b07a2a); box-shadow:0 0 10px #f0b35a88; }
+.ticks { display:flex; justify-content:space-between; font-size:11px; color:var(--muted); }
+/* PPS heart */
+#pps { width:16px; height:16px; border-radius:50%; background:#222; display:inline-block; vertical-align:-2px; transition:background .6s, box-shadow .6s; }
+#pps.beat { background:var(--hot); box-shadow:0 0 18px var(--hot); transition:none; }
+
+/* settings drawer, as on the EyeBot */
+.sec { border:0; border-top:1px solid var(--line); padding:14px 0 6px; margin:0; }
+.sec > summary { display:flex; align-items:center; gap:8px; cursor:pointer; list-style:none; user-select:none; }
+.sec > summary::-webkit-details-marker { display:none; }
+.sec > summary::before { content:""; width:7px; height:7px; border-right:2px solid var(--muted); border-bottom:2px solid var(--muted);
+  transform:rotate(-45deg); transition:transform .15s; margin-right:2px; }
+.sec[open] > summary::before { transform:rotate(45deg) translate(-2px,-2px); }
+.sec h3 { margin:0; font-size:13px; text-transform:uppercase; letter-spacing:.1em; color:var(--accent); }
+.sec[open] > summary { margin-bottom:8px; }
+.btn { padding:8px 14px; border-radius:8px; border:1px solid var(--line); background:var(--panel); cursor:pointer; }
+.btn.main { color:var(--accent); border-color:var(--accent); }
+.btn:hover { border-color:var(--accent); }
+label { display:block; margin:10px 0; font-size:13px; color:var(--muted); }
+label input:not([type=checkbox]), label select { display:block; width:100%; margin-top:4px; padding:8px 10px; border-radius:8px;
+  border:1px solid var(--line); background:var(--panel); }
+label.check { display:flex; gap:8px; align-items:center; color:var(--ink); }
+label.check input { accent-color:var(--accent); width:16px; height:16px; margin:0; }
+#gear { position:fixed; top:14px; right:14px; width:40px; height:40px; border-radius:50%; border:1px solid var(--line);
+  background:var(--panel); color:var(--muted); cursor:pointer; display:grid; place-items:center; z-index:3; }
+#gear:hover, #gear[aria-expanded=true] { color:var(--accent); border-color:var(--accent); }
+#drawer { position:fixed; top:0; right:0; bottom:0; width:min(400px,94vw); overflow-y:auto; background:#090c09;
+  border-left:1px solid var(--line); padding:64px 20px 24px; z-index:2; transform:translateX(100%); transition:transform .22s ease; visibility:hidden; }
+#drawer.open { transform:none; visibility:visible; }
+#known { list-style:none; margin:6px 0; padding:0; }
+#known li { display:flex; align-items:center; justify-content:space-between; padding:6px 10px; margin:4px 0;
+  border:1px solid var(--line); border-radius:8px; background:var(--panel); font-size:14px; }
+#known li button { padding:2px 8px; font-size:12px; }
+#toast { position:fixed; bottom:18px; left:50%; transform:translateX(-50%); background:var(--panel); border:1px solid var(--line);
+  padding:8px 16px; border-radius:10px; opacity:0; transition:opacity .3s; z-index:4; pointer-events:none; }
+#toast.show { opacity:1; }
+#offline { position:fixed; top:0; left:0; right:0; text-align:center; padding:4px; background:var(--hot); color:#000; font-size:13px; z-index:5; }
+/* cards: fold by the heading, drag by the grip; both remembered in this browser */
+.card > h2 { cursor:pointer; user-select:none; }
+.card > h2 .grip { cursor:grab; color:var(--muted); letter-spacing:-2px; font-size:13px; padding-right:2px; opacity:.55; }
+.card > h2 .grip:hover { opacity:1; color:var(--accent); }
+.card > h2 .chev { color:var(--muted); font-size:11px; transition:transform .15s; margin-left:6px; }
+.card > h2 .note + .chev, .card > h2 .chev:only-of-type { margin-left:6px; }
+.card > h2:not(:has(.note)) .chev { margin-left:auto; }
+.card.folded > h2 .chev { transform:rotate(-90deg); }
+.card.folded > :not(h2) { display:none !important; }
+.card.folded > h2 { margin-bottom:0; }
+.card.folded::after { display:none; }
+.card.dragging { opacity:.4; }
+.card.drop-before { box-shadow:-3px 0 0 var(--accent); } .card.drop-after { box-shadow:3px 0 0 var(--accent); }
+#layoutReset { margin-left:8px; padding:3px 10px; font-size:12px; border-radius:999px; border:1px solid var(--line); background:transparent; color:var(--muted); cursor:pointer; }
+#layoutReset:hover { color:var(--accent); border-color:var(--accent); }
+</style>
+</head>
+<body>
+<div id="offline" hidden>Lost the SenseBot: trying again…</div>
+<button id="gear" title="Settings" aria-label="Settings" aria-expanded="false" aria-controls="drawer">
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+</button>
+
+<div class="page">
+  <header>
+    <h1 id="name">SenseBot</h1>
+    <span class="muted" id="where"></span>
+    <div class="chips" id="chips"></div>
+    <span class="muted mono" id="up" style="margin-left:auto"></span>
+    <button id="layoutReset" type="button" title="Every card back where it was, unfolded">Reset layout</button>
+  </header>
+
+  <div class="grid">
+    <section class="card wide" id="radarCard" data-id="radar" data-off="No reports from the radar (LD2410C: TX → GPIO6, RX ← GPIO7, 5 V)">
+      <h2>Radar <span class="note legend"><span><i style="background:var(--warn)"></i>moving</span><span><i style="background:var(--cool)"></i>still</span><span class="mono" id="radarFrames"></span></span></h2>
+      <canvas id="radar" height="330"></canvas>
+      <div id="radarState"><div class="big" id="radarBig">—</div><div class="muted" id="radarSub"></div></div>
+    </section>
+
+    <section class="card narrow" data-id="presence">
+      <h2>Presence <span class="note" id="presNote"></span></h2>
+      <div class="occ no" id="occ">—</div>
+      <div class="muted" id="occSince"></div>
+      <div class="timeline" id="timeline"></div>
+      <div class="ticks"><span>3 h ago</span><span>2 h</span><span>1 h</span><span>now</span></div>
+      <h2 style="margin-top:16px">Gate energy <span class="note">0.75 m each</span></h2>
+      <canvas id="gates" height="120"></canvas>
+    </section>
+
+    <section class="card third" id="tofCard" data-id="distance" data-off="No distance sensor (VL53L1X: SDA GPIO4, SCL GPIO5)">
+      <h2>Distance <span class="note" id="tofStatus"></span></h2>
+      <div class="big mono" id="tofBig">—</div>
+      <canvas id="tof" height="150"></canvas>
+    </section>
+
+    <section class="card third" id="climCard" data-id="climate" data-off="No reading from the DHT22 (data on GPIO3)">
+      <h2>Climate <span class="note" id="climAge"></span></h2>
+      <div class="row">
+        <div><div class="big mono" id="tempF">—</div><div class="muted mono" id="tempC"></div></div>
+        <canvas id="hum" width="110" height="110" style="width:110px;margin-left:auto"></canvas>
+      </div>
+      <canvas id="climHist" height="110" style="margin-top:8px"></canvas>
+    </section>
+
+    <section class="card third" data-id="link">
+      <h2>Facet link <span class="note">ESP-NOW</span></h2>
+      <div class="kv" id="linkKv"></div>
+      <h2 style="margin-top:16px">This SenseBot</h2>
+      <div class="kv" id="devKv"></div>
+    </section>
+
+    <section class="card wide" id="gpsCard" data-id="sky" data-off="Nothing from the GPS (ATGM336H: TX → GPIO20, 5 V)">
+      <h2>Sky <span class="note"><span id="pps" title="PPS: a pulse each second with a fix"></span> <span id="ppsTxt" class="mono"></span></span></h2>
+      <div class="row" style="align-items:flex-start">
+        <canvas id="sky" width="300" height="300" style="width:300px;max-width:100%"></canvas>
+        <div style="flex:1;min-width:220px">
+          <div class="big mono" id="gpsBig">—</div>
+          <div class="muted" id="gpsSub"></div>
+          <div class="kv" id="gpsKv" style="margin-top:10px"></div>
+        </div>
+      </div>
+      <canvas id="snr" height="90" style="margin-top:10px"></canvas>
+    </section>
+
+    <section class="card narrow" data-id="clock">
+      <h2>Clock <span class="note">from GPS</span></h2>
+      <div class="big mono" id="clock">—</div>
+      <div class="muted mono" id="clockSub"></div>
+      <h2 style="margin-top:16px">Where</h2>
+      <div class="kv" id="whereKv"></div>
+    </section>
+
+    <section class="card wide" id="boardCard" data-id="board" hidden data-off="Not hearing from the Facet board">
+      <h2>Facet board <span class="mono" id="boardName" style="color:var(--ink);letter-spacing:.04em;text-transform:none"></span><span class="note" id="boardAge"></span></h2>
+      <div class="row" style="align-items:flex-start">
+        <div style="width:200px">
+          <canvas id="tilt" width="200" height="200" style="width:200px"></canvas>
+          <div class="muted mono" id="tiltTxt" style="text-align:center;margin-top:4px"></div>
+        </div>
+        <div style="flex:1;min-width:240px">
+          <div class="row" style="gap:22px;align-items:flex-start">
+            <canvas id="batt" width="110" height="110" style="width:110px"></canvas>
+            <div class="kv" id="boardKv" style="flex:1"></div>
+          </div>
+          <h2 style="margin-top:14px">Sound <span class="note mono" id="soundTxt"></span></h2>
+          <canvas id="sound" height="46"></canvas>
+          <h2 style="margin-top:12px">Turning <span class="note mono" id="turnTxt"></span></h2>
+          <canvas id="turn" height="60"></canvas>
+        </div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<aside id="drawer" aria-label="Settings">
+  <div style="font-size:17px;font-weight:600;margin:0 0 12px">Settings</div>
+  <details class="sec" open>
+    <summary><h3>Identity</h3></summary>
+    <label>Name <input id="fName" maxlength="32"></label>
+    <label>Room <input id="fRoom" maxlength="32" placeholder="office, kitchen…"></label>
+    <label>Description <input id="fDesc" maxlength="80"></label>
+    <button class="btn main" id="saveDev">Save</button>
+  </details>
+  <details class="sec" open>
+    <summary><h3>Presence</h3></summary>
+    <label>Belongs to: a Facet, or the EyeBot it shares an enclosure with (only that Facet hears it)
+      <input id="fFacet" list="facets" maxlength="32" placeholder="pick a Facet"></label><datalist id="facets"></datalist>
+    <div class="muted" id="facetsNote" style="margin:-4px 0 8px"></div>
+    <label class="check"><input type="checkbox" id="fReport"> Tell the tool server when people come and go</label>
+    <label>Tool server <input id="fTools" placeholder="http://toolbox.local:8282"></label>
+    <label>Empty after (minutes with nobody on the radar) <input id="fQuiet" type="number" min="1" max="60"></label>
+    <button class="btn main" id="saveSense">Save</button>
+    <div class="muted" id="lastReport" style="margin-top:8px"></div>
+  </details>
+  <details class="sec">
+    <summary><h3>Wi-Fi</h3></summary>
+    <ul id="known"></ul>
+    <label>Network <input id="fSsid" list="ssids"></label><datalist id="ssids"></datalist>
+    <label>Password <input id="fPass" type="password"></label>
+    <div class="row"><button class="btn main" id="addWifi">Add</button><button class="btn" id="scan">Scan</button></div>
+  </details>
+  <details class="sec">
+    <summary><h3>Facet link</h3></summary>
+    <p class="muted">The SenseBot pairs with the first Facet board it hears over ESP-NOW (on the same Wi-Fi channel) and sends it presence and readings.</p>
+    <button class="btn" id="forgetFace">Forget the paired face</button>
+  </details>
+  <details class="sec">
+    <summary><h3>PIN</h3></summary>
+    <label>New PIN (4–8 digits, empty for none) <input id="fPin" inputmode="numeric" maxlength="8"></label>
+    <button class="btn main" id="savePin">Set</button>
+  </details>
+  <details class="sec">
+    <summary><h3>Device</h3></summary>
+    <button class="btn" id="restart">Restart</button>
+  </details>
+</aside>
+<div id="toast"></div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const C = { accent: css("--accent"), ink: css("--ink"), muted: css("--muted"), line: css("--line"), warm: css("--warn"), cool: css("--cool"), hot: css("--hot") };
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const kv = (el, rows) => { el.innerHTML = rows.filter(Boolean).map(([k, v]) => `<b>${esc(k)}</b><span class="mono">${esc(v)}</span>`).join(""); };
+const ago = (s) => s < 0 ? "never" : s < 60 ? `${s}s ago` : s < 3600 ? `${Math.floor(s / 60)} min ago` : `${(s / 3600).toFixed(1)} h ago`;
+const dur = (s) => s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.floor(s % 3600 / 60)} min`;
+
+function toast(t) { const el = $("toast"); el.textContent = t; el.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove("show"), 2600); }
+
+// ---- the API, with the PIN when one is set ----------------------------------------------------
+let pin = localStorage.getItem("sensebot-pin") || "";
+async function api(path, body) {
+  const opt = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  if (pin) opt.headers = { ...(opt.headers || {}), "X-Facet-Pin": pin };
+  const r = await fetch(path, opt);
+  if (r.status === 401) {
+    const p = prompt("This SenseBot has a PIN:");
+    if (p === null) throw new Error("PIN needed");
+    pin = p; localStorage.setItem("sensebot-pin", p);
+    return api(path, body);
+  }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+  return j;
+}
+
+// ---- canvases at the screen's resolution --------------------------------------------------------
+function ctx2d(cv) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth, h = cv.height_css || (cv.height_css = cv.height);
+  if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); cv.style.height = h + "px"; }
+  const c = cv.getContext("2d");
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return [c, w, h];
+}
+
+let live = null, liveAt = 0, info = null, hist = null;
+
+// ---- radar scope: a 120° cone, range rings each gate, the sweep, and the targets as arcs at
+// their range (the LD2410C knows how far, not which way) --------------------------------------
+const MAXR = 600;   // cm drawn
+const trail = [];   // recent target ranges for afterglow
+function drawRadar(t) {
+  const [c, w, h] = ctx2d($("radar"));
+  c.clearRect(0, 0, w, h);
+  const ox = w / 2, oy = h - 12, R = Math.min(w / 2 - 10, h - 24);
+  const a0 = -Math.PI / 2 - Math.PI / 3, a1 = -Math.PI / 2 + Math.PI / 3;
+  const r = live?.radar || {};
+  const g = r.move_gates || [], sg = r.still_gates || [];
+  const step = R * 75 / MAXR;
+  // gate energy as glowing bands
+  for (let i = 0; i < 8; i++) {
+    const e = Math.max((g[i] || 0) / 100, 0), s = Math.max((sg[i] || 0) / 100, 0);
+    if (e > 0.05) { c.fillStyle = `rgba(240,179,90,${e * 0.35})`; band(c, ox, oy, i * step, (i + 1) * step, a0, a1); }
+    if (s > 0.05) { c.fillStyle = `rgba(90,209,240,${s * 0.25})`; band(c, ox, oy, i * step, (i + 1) * step, a0, a1); }
+  }
+  // rings and spokes
+  c.strokeStyle = C.line; c.lineWidth = 1; c.fillStyle = C.muted; c.font = "11px ui-monospace, monospace"; c.textAlign = "center";
+  for (let m = 1; m <= 6; m++) {
+    const rr = R * m * 100 / MAXR;
+    c.beginPath(); c.arc(ox, oy, rr, a0, a1); c.stroke();
+    c.fillText(`${m} m`, ox + Math.cos(a1) * rr + 14, oy + Math.sin(a1) * rr + 4);
+  }
+  for (let k = 0; k <= 4; k++) { const a = a0 + (a1 - a0) * k / 4; c.beginPath(); c.moveTo(ox, oy); c.lineTo(ox + Math.cos(a) * R, oy + Math.sin(a) * R); c.stroke(); }
+  // the sweep
+  const sweep = a0 + (a1 - a0) * (0.5 + 0.5 * Math.sin(t / 900));
+  const grad = c.createConicGradient ? c.createConicGradient(sweep - 0.6, ox, oy) : null;
+  if (grad) {
+    grad.addColorStop(0, "rgba(127,224,122,0)"); grad.addColorStop(0.095, "rgba(127,224,122,0.22)"); grad.addColorStop(0.0955, "rgba(127,224,122,0)");
+    c.fillStyle = grad; c.beginPath(); c.moveTo(ox, oy); c.arc(ox, oy, R, Math.max(a0, sweep - 0.6), Math.min(a1, sweep)); c.closePath(); c.fill();
+  }
+  c.strokeStyle = "rgba(127,224,122,.7)"; c.beginPath(); c.moveTo(ox, oy); c.lineTo(ox + Math.cos(sweep) * R, oy + Math.sin(sweep) * R); c.stroke();
+  // afterglow of recent targets
+  const now = performance.now();
+  while (trail.length && now - trail[0].at > 4000) trail.shift();
+  for (const p of trail) {
+    const life = 1 - (now - p.at) / 4000;
+    c.strokeStyle = p.move ? `rgba(240,179,90,${life * 0.25})` : `rgba(90,209,240,${life * 0.2})`;
+    c.lineWidth = 2; c.beginPath(); c.arc(ox, oy, R * Math.min(p.cm, MAXR) / MAXR, a0 + 0.08, a1 - 0.08); c.stroke();
+  }
+  // live targets
+  const pulse = 0.6 + 0.4 * Math.sin(t / 120);
+  if (r.still_cm != null) target(c, ox, oy, R * Math.min(r.still_cm, MAXR) / MAXR, a0, a1, C.cool, 0.85, 4);
+  if (r.move_cm != null) target(c, ox, oy, R * Math.min(r.move_cm, MAXR) / MAXR, a0, a1, C.warm, pulse, 6);
+  // the sensor
+  c.fillStyle = C.accent; c.shadowColor = C.accent; c.shadowBlur = 12; c.beginPath(); c.arc(ox, oy, 5, 0, Math.PI * 2); c.fill(); c.shadowBlur = 0;
+}
+function band(c, ox, oy, r0, r1, a0, a1) { c.beginPath(); c.arc(ox, oy, r1, a0, a1); c.arc(ox, oy, r0, a1, a0, true); c.closePath(); c.fill(); }
+function target(c, ox, oy, rr, a0, a1, col, alpha, width) {
+  c.save(); c.globalAlpha = alpha; c.strokeStyle = col; c.lineWidth = width; c.lineCap = "round"; c.shadowColor = col; c.shadowBlur = 18;
+  c.beginPath(); c.arc(ox, oy, rr, a0 + 0.08, a1 - 0.08); c.stroke();
+  const am = -Math.PI / 2; c.fillStyle = col; c.beginPath(); c.arc(ox + Math.cos(am) * rr, oy + Math.sin(am) * rr, width + 2, 0, Math.PI * 2); c.fill();
+  c.restore();
+}
+
+function drawGates() {
+  const [c, w, h] = ctx2d($("gates"));
+  c.clearRect(0, 0, w, h);
+  const r = live?.radar || {}, g = r.move_gates || [], s = r.still_gates || [];
+  const n = 9, bw = w / n;
+  c.font = "10px ui-monospace, monospace"; c.textAlign = "center";
+  for (let i = 0; i < n; i++) {
+    const x = i * bw, mv = (g[i] || 0) / 100, st = (s[i] || 0) / 100, base = h - 14;
+    c.fillStyle = "#0b100b"; c.fillRect(x + 3, 0, bw - 6, base);
+    c.fillStyle = C.warm; c.fillRect(x + 3, base - mv * base, bw / 2 - 4, mv * base);
+    c.fillStyle = C.cool; c.fillRect(x + bw / 2 + 1, base - st * base, bw / 2 - 4, st * base);
+    c.fillStyle = C.muted; c.fillText((i * 0.75).toFixed(i % 2 ? 2 : 1).replace(/\.?0+$/, "") + "m", x + bw / 2, h - 2);
+  }
+  if (!g.length) { c.fillStyle = C.muted; c.fillText("waiting for engineering mode…", w / 2, h / 2); }
+}
+
+// ---- distance: a laser from the sensor to whatever it hits, and a trace ------------------------
+const tofTrace = [];
+function drawTof(t) {
+  const [c, w, h] = ctx2d($("tof"));
+  c.clearRect(0, 0, w, h);
+  const d = live?.distance || {}, mm = d.mm, top = 34, max = 4000;
+  // ruler
+  c.strokeStyle = C.line; c.fillStyle = C.muted; c.font = "10px ui-monospace, monospace"; c.textAlign = "center";
+  for (let m = 0; m <= 4; m++) { const x = 8 + (w - 16) * m / 4; c.beginPath(); c.moveTo(x, top - 6); c.lineTo(x, top + 6); c.stroke(); c.fillText(`${m} m`, x, top - 10); }
+  c.beginPath(); c.moveTo(8, top); c.lineTo(w - 8, top); c.stroke();
+  if (mm) {
+    const x = 8 + (w - 16) * Math.min(mm, max) / max;
+    const flick = 0.7 + 0.3 * Math.sin(t / 40);
+    c.strokeStyle = `rgba(255,107,107,${flick})`; c.lineWidth = 2; c.shadowColor = C.hot; c.shadowBlur = 10;
+    c.beginPath(); c.moveTo(8, top); c.lineTo(x, top); c.stroke();
+    c.fillStyle = C.hot; c.beginPath(); c.arc(x, top, 5, 0, Math.PI * 2); c.fill(); c.shadowBlur = 0; c.lineWidth = 1;
+  }
+  // trace (last ~60 s)
+  const y0 = top + 20, th = h - y0 - 4;
+  c.strokeStyle = C.line; c.strokeRect(0.5, y0 + 0.5, w - 1, th - 1);
+  c.strokeStyle = C.hot; c.lineWidth = 1.5; c.beginPath();
+  let pen = false;
+  tofTrace.forEach((v, i) => {
+    const x = w * i / 239;
+    if (v == null) { pen = false; return; }
+    const y = y0 + th - th * Math.min(v, max) / max;
+    pen ? c.lineTo(x, y) : c.moveTo(x, y); pen = true;
+  });
+  c.stroke(); c.lineWidth = 1;
+}
+
+// ---- climate: humidity ring, and 3 hours of both -----------------------------------------------
+function drawHum(rh) {
+  const cv = $("hum"), c = cv.getContext("2d"), s = cv.width, r = s / 2 - 8;
+  c.clearRect(0, 0, s, s);
+  c.lineWidth = 9; c.lineCap = "round";
+  c.strokeStyle = "#0e1a1e"; c.beginPath(); c.arc(s / 2, s / 2, r, 0.75 * Math.PI, 2.25 * Math.PI); c.stroke();
+  if (rh != null) {
+    c.strokeStyle = C.cool; c.shadowColor = C.cool; c.shadowBlur = 10;
+    c.beginPath(); c.arc(s / 2, s / 2, r, 0.75 * Math.PI, 0.75 * Math.PI + 1.5 * Math.PI * rh / 100); c.stroke(); c.shadowBlur = 0;
+  }
+  c.fillStyle = C.ink; c.font = "600 22px ui-monospace, monospace"; c.textAlign = "center";
+  c.fillText(rh == null ? "—" : `${Math.round(rh)}%`, s / 2, s / 2 + 6);
+  c.fillStyle = C.muted; c.font = "11px ui-sans-serif, system-ui"; c.fillText("humidity", s / 2, s / 2 + 24);
+}
+function drawClimHist() {
+  const [c, w, h] = ctx2d($("climHist"));
+  c.clearRect(0, 0, w, h);
+  const t = (hist?.temp_c || []).map((v) => v == null ? null : v * 9 / 5 + 32), rh = hist?.humidity || [];
+  if (t.filter((v) => v != null).length < 2) { c.fillStyle = C.muted; c.font = "12px system-ui"; c.textAlign = "center"; c.fillText("history builds up, one point a minute", w / 2, h / 2); return; }
+  const line = (vals, lo, hi, col, fill) => {
+    c.beginPath(); let pen = false, first = null, last = null;
+    vals.forEach((v, i) => {
+      if (v == null) { pen = false; return; }
+      const x = w * i / 179 + (w - w * (vals.length - 1) / 179), y = h - 14 - (h - 24) * (v - lo) / Math.max(hi - lo, 0.1);
+      pen ? c.lineTo(x, y) : c.moveTo(x, y); pen = true; first ??= [x, y]; last = [x, y];
+    });
+    c.strokeStyle = col; c.lineWidth = 2; c.stroke();
+    if (fill && first) { c.lineTo(last[0], h - 14); c.lineTo(first[0], h - 14); c.closePath(); const g = c.createLinearGradient(0, 0, 0, h); g.addColorStop(0, fill); g.addColorStop(1, "transparent"); c.fillStyle = g; c.fill(); }
+  };
+  const tv = t.filter((v) => v != null), lo = Math.floor(Math.min(...tv) - 1), hi = Math.ceil(Math.max(...tv) + 1);
+  line(rh, 0, 100, "rgba(90,209,240,.55)");
+  line(t, lo, hi, C.warm, "rgba(240,179,90,.25)");
+  c.fillStyle = C.muted; c.font = "10px ui-monospace, monospace"; c.textAlign = "left";
+  c.fillText(`${hi}°F`, 2, 10); c.fillText(`${lo}°F`, 2, h - 16); c.textAlign = "right"; c.fillText("3 h", w - 2, h - 2);
+}
+
+// ---- GPS: the sky, by elevation and azimuth; SNR bars --------------------------------------
+const SYS = { G: ["GPS", "#7fe07a"], B: ["BeiDou", "#f0b35a"], R: ["GLONASS", "#ff6b6b"], E: ["Galileo", "#5ad1f0"], J: ["QZSS", "#c58bff"] };
+function drawSky(t) {
+  const cv = $("sky"), dpr = window.devicePixelRatio || 1, S = 300;
+  if (cv.width !== S * dpr) { cv.width = cv.height = S * dpr; }
+  const c = cv.getContext("2d"); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, S, S);
+  const o = S / 2, R = S / 2 - 18;
+  const g = c.createRadialGradient(o, o, 0, o, o, R); g.addColorStop(0, "#071207"); g.addColorStop(1, "#020402");
+  c.fillStyle = g; c.beginPath(); c.arc(o, o, R, 0, Math.PI * 2); c.fill();
+  c.strokeStyle = C.line;
+  for (const el of [0, 30, 60]) { c.beginPath(); c.arc(o, o, R * (90 - el) / 90, 0, Math.PI * 2); c.stroke(); }
+  for (let a = 0; a < 360; a += 30) { const r = a * Math.PI / 180; c.beginPath(); c.moveTo(o, o); c.lineTo(o + Math.sin(r) * R, o - Math.cos(r) * R); c.stroke(); }
+  c.fillStyle = C.muted; c.font = "12px system-ui"; c.textAlign = "center";
+  c.fillText("N", o, 12); c.fillText("S", o, S - 3); c.fillText("E", S - 8, o + 4); c.fillText("W", 8, o + 4);
+  const sats = live?.gps?.sats || [];
+  for (const s of sats) {
+    if (s.el == null || s.az == null || (s.el === 0 && s.az === 0)) continue;
+    const rr = R * (90 - s.el) / 90, a = s.az * Math.PI / 180, x = o + Math.sin(a) * rr, y = o - Math.cos(a) * rr;
+    const col = (SYS[s.id[0]] || ["", C.muted])[1], snr = s.snr ?? 0, size = 3 + Math.min(snr, 45) / 8;
+    c.save();
+    if (s.used) { c.shadowColor = col; c.shadowBlur = 14 * (0.7 + 0.3 * Math.sin(t / 300 + s.az)); }
+    c.globalAlpha = snr ? 1 : 0.35;
+    c.fillStyle = s.used ? col : "transparent"; c.strokeStyle = col; c.lineWidth = 2;
+    c.beginPath(); c.arc(x, y, size, 0, Math.PI * 2); s.used ? c.fill() : c.stroke();
+    c.restore();
+    c.fillStyle = C.muted; c.font = "9px ui-monospace, monospace"; c.fillText(s.id, x, y - size - 3);
+  }
+}
+function drawSnr() {
+  const [c, w, h] = ctx2d($("snr"));
+  c.clearRect(0, 0, w, h);
+  const sats = (live?.gps?.sats || []).slice().sort((a, b) => (b.snr ?? 0) - (a.snr ?? 0)).slice(0, 24);
+  if (!sats.length) { c.fillStyle = C.muted; c.font = "12px system-ui"; c.textAlign = "center"; c.fillText("no satellites heard yet: it needs open sky", w / 2, h / 2); return; }
+  const bw = Math.min(w / sats.length, 34);
+  c.font = "9px ui-monospace, monospace"; c.textAlign = "center";
+  sats.forEach((s, i) => {
+    const x = i * bw, v = Math.min(s.snr ?? 0, 50) / 50, base = h - 12, col = (SYS[s.id[0]] || ["", C.muted])[1];
+    c.fillStyle = "#0b100b"; c.fillRect(x + 2, 0, bw - 4, base);
+    c.globalAlpha = s.used ? 1 : 0.45; c.fillStyle = col; c.fillRect(x + 2, base - v * base, bw - 4, v * base); c.globalAlpha = 1;
+    c.fillStyle = C.ink; if (s.snr) c.fillText(s.snr, x + bw / 2, base - v * base - 2);
+    c.fillStyle = C.muted; c.fillText(s.id, x + bw / 2, h - 1);
+  });
+}
+
+// ---- the numbers ------------------------------------------------------------------------------
+let lastPps = -1;
+function render() {
+  const L = live; if (!L) return;
+  const r = L.radar || {}, d = L.distance || {}, cl = L.climate || {}, gp = L.gps || {}, pr = L.presence || {}, ln = L.link || {};
+  $("radarCard").classList.toggle("off", !r.ok);
+  $("tofCard").classList.toggle("off", !d.ok);
+  $("climCard").classList.toggle("off", !cl.ok);
+  $("gpsCard").classList.toggle("off", !gp.ok);
+  $("chips").innerHTML = [["climate", cl.ok], ["presence", r.ok], ["distance", d.ok], ["location", gp.ok], ["fix", gp.fix], ["pps", gp.pps?.pulsing], ["face", ln.here]]
+    .map(([n, on]) => `<span class="chip ${on ? "on" : ""}">${n}</span>`).join("");
+  $("up").textContent = `up ${dur(L.uptime)}${L.rssi ? ` · ${L.rssi} dBm` : ""}`;
+  // radar
+  $("radarFrames").textContent = r.frames ? `${r.frames} frames` : "";
+  const near = Math.min(r.move_cm ?? 1e9, r.still_cm ?? 1e9);
+  $("radarBig").textContent = !r.present ? "Nobody" : r.state === "moving" ? "Moving" : r.state === "still" ? "Still" : "Moving + still";
+  $("radarBig").style.color = !r.present ? C.muted : r.move_cm != null ? C.warm : C.cool;
+  $("radarSub").textContent = r.present ? `nearest ${(near / 100).toFixed(2)} m · energy ${r.move_energy ?? r.still_energy ?? 0}` : "the room is quiet";
+  if (r.move_cm != null) trail.push({ cm: r.move_cm, move: true, at: performance.now() });
+  if (r.still_cm != null && Math.random() < 0.3) trail.push({ cm: r.still_cm, move: false, at: performance.now() });
+  // presence
+  $("occ").textContent = pr.occupied ? "OCCUPIED" : "EMPTY";
+  $("occ").className = "occ " + (pr.occupied ? "yes" : "no");
+  $("occSince").textContent = pr.since_s >= 0 ? `for ${dur(pr.since_s)}${!pr.occupied && pr.seen_s >= 0 ? ` · last seen ${ago(pr.seen_s)}` : ""}` : "nobody yet since it started";
+  $("presNote").textContent = pr.report ? (pr.last_event ? `told the tool server "${pr.last_event}": ${pr.last_result}` : "reports to the tool server") : "not reporting";
+  // distance
+  $("tofBig").innerHTML = d.mm ? `${(d.mm / 1000).toFixed(3)}<small>m</small>` : "—";
+  $("tofStatus").textContent = d.status || "";
+  tofTrace.push(d.mm ?? null); while (tofTrace.length > 240) tofTrace.shift();
+  // climate
+  if (cl.ok) {
+    $("tempF").innerHTML = `${cl.temperature_f.toFixed(1)}<small>°F</small>`;
+    $("tempC").textContent = `${cl.temperature_c.toFixed(1)} °C`;
+    $("climAge").textContent = `read ${ago(cl.age)}`;
+  }
+  drawHum(cl.ok ? cl.humidity : null);
+  // GPS
+  const inView = (gp.sats || []).length, heard = (gp.sats || []).filter((s) => s.snr).length;
+  $("gpsBig").textContent = gp.fix ? `${gp.used} sats` : heard ? "Searching" : "No sky";
+  $("gpsBig").style.color = gp.fix ? C.accent : heard ? C.warm : C.muted;
+  $("gpsSub").textContent = `${heard} heard of ${inView} in view${gp.antenna ? ` · ${gp.antenna.toLowerCase()}` : ""}`;
+  kv($("gpsKv"), [
+    gp.hdop != null && ["HDOP", gp.hdop.toFixed(1)],
+    gp.alt_m != null && ["Altitude", `${gp.alt_m} m`],
+    ["Sentences", `${gp.sentences}${gp.bad ? ` (${gp.bad} bad)` : ""}`],
+    ...Object.entries(SYS).map(([k, [n]]) => { const c = (gp.sats || []).filter((s) => s.id[0] === k).length; return c && [n, `${c} in view`]; }),
+  ]);
+  const pps = gp.pps || {};
+  if (pps.count !== lastPps && lastPps >= 0 && pps.pulsing) { const el = $("pps"); el.classList.add("beat"); setTimeout(() => el.classList.remove("beat"), 120); }
+  lastPps = pps.count;
+  $("ppsTxt").textContent = pps.pulsing ? `PPS ${pps.period_us ? `${((pps.period_us - 1e6)).toFixed(0)} µs` : "locked"}` : "PPS waiting for a fix";
+  kv($("whereKv"), [
+    gp.place && ["Town", gp.place],
+    gp.here && ["Here", `${gp.here.lat.toFixed(5)}, ${gp.here.lon.toFixed(5)}`],
+    gp.saved && ["Saved", `${gp.saved.lat.toFixed(5)}, ${gp.saved.lon.toFixed(5)}`],
+    !gp.here && !gp.saved && ["Place", "not known yet: needs a fix"],
+    gp.speed_kmh != null && gp.speed_kmh > 1 && ["Speed", `${gp.speed_kmh} km/h`],
+  ]);
+  // link
+  const byName = (n) => facetList.find((f) => f.name.toLowerCase() === (n || "").toLowerCase());
+  const via = byName(live?.presence?.facet)?.kind === "camera" ? byName(live?.presence?.facet) : null;
+  const mine = via ? byName(via.facet) : byName(live?.presence?.facet);
+  kv($("linkKv"), [
+    via && ["Through", `${via.name} (EyeBot)`],
+    ["Facet", via ? (via.facet || "the EyeBot belongs to no Facet") : live?.presence?.facet || "none chosen"],
+    mine && ["Persona", mine.persona || "—"],
+    mine && ["Room", mine.room || "—"],
+    live?.presence?.facet && !mine && ["On", "not on right now"],
+    ["ESP-NOW", ln.here ? "linked" : (mine && !mine.board) || info?.wifi?.ip ? "standby" : "looking"],
+    ["Channel", ln.channel],
+    ln.seen_s >= 0 && ["Heard", ago(ln.seen_s)],
+    ["Sent", `${ln.sent} events`],
+  ]);
+}
+
+// GPS clock: tick between updates.
+function renderClock() {
+  const u = live?.gps?.utc;
+  if (!u) { $("clock").textContent = "—"; $("clockSub").textContent = "no time from the sky yet"; return; }
+  const t = new Date(Date.parse(u) + (performance.now() - liveAt));
+  $("clock").textContent = t.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
+  $("clockSub").textContent = t.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" }) + " · " + u;
+}
+
+const s0 = (i) => i.settings || {};
+function renderInfo() {
+  if (!info) return;
+  $("name").textContent = info.name;
+  document.title = info.name;
+  $("where").textContent = [info.room || "no room set", s0(info).facet ? `belongs to ${s0(info).facet}` : "belongs to no Facet yet", info.host + ".local"].join(" · ");
+  kv($("devKv"), [["Firmware", info.firmware], ["IP", info.wifi?.ip], ["Network", info.wifi?.current], ["Free memory", `${Math.round(info.heap / 1024)} KB`]]);
+  const s = info.settings || {};
+  for (const [id, v] of [["fFacet", s.facet], ["fName", info.name], ["fRoom", info.room], ["fDesc", info.desc], ["fTools", s.tools], ["fQuiet", s.quiet_min]])
+    if (document.activeElement !== $(id)) $(id).value = v ?? "";
+  $("fReport").checked = !!s.report;
+  $("lastReport").textContent = s.last_event ? `Last: "${s.last_event}" ${ago(s.last_report_s)}: ${s.last_result}` : "";
+  $("known").innerHTML = (info.wifi?.networks || []).map((n) => `<li><span>${esc(n)}${n === info.wifi.current ? " ✓" : ""}</span><button class="btn" data-forget="${esc(n)}">Forget</button></li>`).join("");
+}
+
+
+// ---- the Facet board's own sensors (through this SenseBot): tilt, power, sound, turning ---------
+const soundTrace = [], turnTrace = [];
+let soundPeak = -100, soundPeakAt = 0;
+function drawTilt(t) {
+  const b = live?.board, m = b?.imu;
+  if (!m) return;
+  const cv = $("tilt"), c = cv.getContext("2d"), S = cv.width, o = S / 2, R = o - 8;
+  c.clearRect(0, 0, S, S);
+  c.save(); c.beginPath(); c.arc(o, o, R, 0, Math.PI * 2); c.clip();
+  // the horizon: sky above, ground below, turned by the roll and moved by the pitch
+  c.translate(o, o); c.rotate(-(m.roll || 0) * Math.PI / 180);
+  const off = Math.max(-R, Math.min(R, (m.pitch || 0) / 90 * R));
+  c.fillStyle = "#06140a"; c.fillRect(-S, -S, 2 * S, S + off);
+  c.fillStyle = "#140f05"; c.fillRect(-S, off, 2 * S, S);
+  c.strokeStyle = C.accent; c.lineWidth = 2; c.shadowColor = C.accent; c.shadowBlur = 10;
+  c.beginPath(); c.moveTo(-S, off); c.lineTo(S, off); c.stroke(); c.shadowBlur = 0;
+  c.strokeStyle = C.line; c.lineWidth = 1;
+  for (let k = -60; k <= 60; k += 30) { if (!k) continue; const y = off - k / 90 * R; c.beginPath(); c.moveTo(-24, y); c.lineTo(24, y); c.stroke(); }
+  c.restore();
+  // the board itself, fixed
+  c.strokeStyle = C.warm; c.lineWidth = 3; c.lineCap = "round";
+  c.beginPath(); c.moveTo(o - 46, o); c.lineTo(o - 14, o); c.moveTo(o + 14, o); c.lineTo(o + 46, o); c.stroke();
+  c.fillStyle = C.warm; c.beginPath(); c.arc(o, o, 4, 0, Math.PI * 2); c.fill();
+  c.strokeStyle = C.line; c.lineWidth = 2; c.beginPath(); c.arc(o, o, R, 0, Math.PI * 2); c.stroke();
+}
+function drawBatt(p) {
+  const cv = $("batt"), c = cv.getContext("2d"), s = cv.width, r = s / 2 - 8;
+  c.clearRect(0, 0, s, s);
+  c.lineWidth = 9; c.lineCap = "round";
+  c.strokeStyle = "#101a10"; c.beginPath(); c.arc(s / 2, s / 2, r, 0.75 * Math.PI, 2.25 * Math.PI); c.stroke();
+  const pct = p?.battery ? p.percent : null, col = pct == null ? C.accent : pct < 20 ? C.hot : pct < 50 ? C.warm : C.accent;
+  const frac = pct != null ? pct / 100 : p?.usb ? 1 : 0;
+  if (frac) { c.strokeStyle = col; c.shadowColor = col; c.shadowBlur = 10; c.beginPath(); c.arc(s / 2, s / 2, r, 0.75 * Math.PI, 0.75 * Math.PI + 1.5 * Math.PI * frac); c.stroke(); c.shadowBlur = 0; }
+  c.fillStyle = C.ink; c.font = "600 20px ui-monospace, monospace"; c.textAlign = "center";
+  c.fillText(pct != null ? `${pct}%` : p?.usb ? "USB" : "—", s / 2, s / 2 + 6);
+  c.fillStyle = C.muted; c.font = "11px ui-sans-serif, system-ui";
+  c.fillText(p?.battery ? (p.charging ? "charging" : p.charger || "battery") : "no battery", s / 2, s / 2 + 24);
+}
+function drawTrace(id, vals, lo, hi, col, fill) {
+  const [c, w, h] = ctx2d($(id));
+  c.clearRect(0, 0, w, h);
+  c.fillStyle = "#050905"; c.fillRect(0, 0, w, h);
+  c.strokeStyle = C.line; c.strokeRect(0.5, 0.5, w - 1, h - 1);
+  if (vals.length < 2) return;
+  c.beginPath();
+  vals.forEach((v, i) => { const x = w * i / 119, y = h - 2 - (h - 4) * Math.max(0, Math.min(1, (v - lo) / (hi - lo))); i ? c.lineTo(x, y) : c.moveTo(x, y); });
+  c.strokeStyle = col; c.lineWidth = 1.5; c.stroke();
+  c.lineTo(w * (vals.length - 1) / 119, h); c.lineTo(0, h); c.closePath();
+  const g = c.createLinearGradient(0, 0, 0, h); g.addColorStop(0, fill); g.addColorStop(1, "transparent"); c.fillStyle = g; c.fill();
+}
+function drawSound() {
+  const b = live?.board;
+  if (!b?.sound) return;
+  const [c, w, h] = ctx2d($("sound"));
+  c.clearRect(0, 0, w, h);
+  const db = b.sound.dbfs, frac = Math.max(0, Math.min(1, (db + 90) / 90));
+  const segs = 40, sw = w / segs;
+  for (let i = 0; i < segs; i++) {
+    const on = i / segs < frac, col = i > segs * 0.85 ? C.hot : i > segs * 0.65 ? C.warm : C.accent;
+    c.fillStyle = on ? col : "#0b120b"; c.globalAlpha = on ? 1 : 1;
+    c.fillRect(i * sw + 1, 4, sw - 2, h - 8);
+  }
+  const pk = Math.max(0, Math.min(1, (soundPeak + 90) / 90));
+  c.fillStyle = C.ink; c.fillRect(pk * w - 1, 0, 2, h);
+}
+function renderBoard() {
+  const b = live?.board;
+  $("boardCard").hidden = !b;
+  if (!b) return;
+  $("boardCard").classList.toggle("off", b.age_s > 10);
+  $("boardName").textContent = b.name || "";
+  $("boardAge").textContent = b.age_s > 3 ? `heard ${ago(b.age_s)}` : "live";
+  const m = b.imu || {}, p = b.power || {};
+  $("tiltTxt").textContent = m.pitch != null ? `pitch ${m.pitch.toFixed(0)}° · roll ${m.roll.toFixed(0)}°` : "no IMU";
+  kv($("boardKv"), [
+    p.battery && p.battery_mv && ["Battery", `${(p.battery_mv / 1000).toFixed(2)} V`],
+    p.usb_mv && ["USB", `${(p.usb_mv / 1000).toFixed(2)} V`],
+    p.system_mv && ["System", `${(p.system_mv / 1000).toFixed(2)} V`],
+    p.temperature_c != null && ["Power chip", `${(p.temperature_c * 9 / 5 + 32).toFixed(0)} °F`],
+    m.temperature_c != null && ["IMU", `${(m.temperature_c * 9 / 5 + 32).toFixed(0)} °F`],
+    b.uptime != null && ["Up", dur(b.uptime)],
+  ]);
+  drawBatt(p);
+  if (b.sound) {
+    const db = b.sound.dbfs, now = performance.now();
+    if (db > soundPeak || now - soundPeakAt > 3000) { soundPeak = db; soundPeakAt = now; }
+    $("soundTxt").textContent = `${db.toFixed(0)} dBFS`;
+    soundTrace.push(db); while (soundTrace.length > 120) soundTrace.shift();
+  }
+  if (m.turning_dps != null) {
+    turnTrace.push(m.turning_dps); while (turnTrace.length > 120) turnTrace.shift();
+    $("turnTxt").textContent = `${m.turning_dps.toFixed(1)} °/s`;
+    drawTrace("turn", turnTrace, 0, Math.max(30, ...turnTrace), C.cool, "rgba(90,209,240,.25)");
+  }
+}
+
+// ---- cards: fold by the heading, drag by the grip; both remembered in this browser ----------------
+function cardLayout(key, onUnfold) {
+  const grid = document.querySelector(".grid");
+  const cards = [...grid.querySelectorAll(":scope > .card[data-id]")];
+  const layout = (() => { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; } })();
+  const save = () => localStorage.setItem(key, JSON.stringify(layout));
+  let dragged = null;
+  for (const card of cards) {
+    const h = card.querySelector(":scope > h2");
+    if (!h) continue;
+    const grip = document.createElement("span");
+    grip.className = "grip"; grip.textContent = "⋮⋮"; grip.title = "Drag to move";
+    h.prepend(grip);
+    const chev = document.createElement("span");
+    chev.className = "chev"; chev.textContent = "▾";
+    h.append(chev);
+    h.title = "Fold or unfold";
+    h.addEventListener("click", (e) => {
+      if (e.target === grip || e.target.closest("a, button, input")) return;
+      card.classList.toggle("folded");
+      layout.folded = cards.filter((c) => c.classList.contains("folded")).map((c) => c.dataset.id);
+      save();
+      if (!card.classList.contains("folded") && onUnfold) onUnfold(card);
+    });
+    grip.addEventListener("mousedown", () => { card.draggable = true; });
+    grip.addEventListener("touchstart", () => { card.draggable = true; }, { passive: true });
+    card.addEventListener("dragstart", (e) => { dragged = card; card.classList.add("dragging"); e.dataTransfer.effectAllowed = "move"; });
+    card.addEventListener("dragend", () => {
+      card.draggable = false; card.classList.remove("dragging"); dragged = null;
+      for (const c of cards) c.classList.remove("drop-before", "drop-after");
+      layout.order = [...grid.querySelectorAll(":scope > .card[data-id]")].map((c) => c.dataset.id);
+      save();
+      if (onUnfold) onUnfold(null);
+    });
+    card.addEventListener("dragover", (e) => {
+      if (!dragged || dragged === card) return;
+      e.preventDefault();
+      const r = card.getBoundingClientRect(), after = e.clientX > r.left + r.width / 2;
+      card.classList.toggle("drop-after", after); card.classList.toggle("drop-before", !after);
+    });
+    card.addEventListener("dragleave", () => card.classList.remove("drop-before", "drop-after"));
+    card.addEventListener("drop", (e) => {
+      if (!dragged || dragged === card) return;
+      e.preventDefault();
+      const r = card.getBoundingClientRect();
+      if (e.clientX > r.left + r.width / 2) card.after(dragged); else card.before(dragged);
+    });
+  }
+  const byId = new Map(cards.map((c) => [c.dataset.id, c]));
+  for (const id of layout.order || []) if (byId.has(id)) grid.append(byId.get(id));
+  for (const c of cards) if (!(layout.order || []).includes(c.dataset.id)) grid.append(c);   // cards added since
+  for (const c of cards) c.classList.toggle("folded", (layout.folded || []).includes(c.dataset.id));
+  const reset = document.getElementById("layoutReset");
+  if (reset) reset.onclick = () => {
+    localStorage.removeItem(key);
+    for (const c of cards) { c.classList.remove("folded"); grid.append(c); }   // the page's own order
+    for (const k of Object.keys(layout)) delete layout[k];
+    if (onUnfold) onUnfold(null);
+  };
+}
+
+// ---- loops ----------------------------------------------------------------------------------
+async function pollLive() {
+  try { live = await api("/api/live"); liveAt = performance.now(); $("offline").hidden = true; render(); renderBoard(); }
+  catch { $("offline").hidden = false; }
+  setTimeout(pollLive, 250);
+}
+async function pollInfo() { try { info = await api("/api/info"); renderInfo(); loadFacets(); } catch {} setTimeout(pollInfo, 10000); }
+async function pollHist() { try { hist = await api("/api/history"); drawClimHist(); drawTimeline(); } catch {} setTimeout(pollHist, 60000); }
+function drawTimeline() {
+  const span = 3 * 3600, el = $("timeline");
+  el.innerHTML = (hist?.occupied || []).map(([from, to]) => {
+    const l = Math.max(0, 1 - from / span), r = 1 - to / span;
+    return r <= 0 ? "" : `<span style="left:${(l * 100).toFixed(2)}%;width:${Math.max((r - l) * 100, 0.4).toFixed(2)}%"></span>`;
+  }).join("");
+}
+function frame(t) {
+  drawRadar(t); drawGates(); drawTof(t); drawSky(t); drawSnr(); renderClock(); drawTilt(t); drawSound();
+  requestAnimationFrame(frame);
+}
+cardLayout("sensebot.layout", () => { drawClimHist(); });
+pollLive(); pollInfo(); pollHist(); requestAnimationFrame(frame);
+addEventListener("resize", drawClimHist);
+
+// ---- settings ---------------------------------------------------------------------------------
+$("gear").onclick = () => { const o = $("drawer").classList.toggle("open"); $("gear").setAttribute("aria-expanded", o); };
+const act = (fn, ok) => async () => { try { await fn(); toast(ok); info = await api("/api/info"); renderInfo(); } catch (e) { toast(e.message); } };
+$("saveDev").onclick = act(() => api("/api/device", { name: $("fName").value, room: $("fRoom").value, desc: $("fDesc").value }), "Saved");
+$("saveSense").onclick = act(() => api("/api/settings", { facet: $("fFacet").value.trim(), tools: $("fTools").value.trim(), report: $("fReport").checked, quiet_min: +$("fQuiet").value }), "Saved");
+// The Facets on now, from the tool server (it allows pages on the LAN to ask).
+let facetList = [];
+async function loadFacets() {
+  const tools = info?.settings?.tools;
+  if (!tools) { $("facetsNote").textContent = "Set the tool server below to pick from the Facets that are on."; return; }
+  try {
+    const list = facetList = await (await fetch(tools.replace(/\/$/, "") + "/facets")).json();
+    $("facets").innerHTML = list.filter((f) => f.kind === "face" || f.kind === "camera").map((f) => `<option value="${esc(f.name)}">${esc(f.kind === "camera" ? ["EyeBot", f.facet ? `belongs to ${f.facet}` : "belongs to no Facet"].join(" \u00b7 ") : [f.room, f.persona, f.board ? "board" : "app"].filter(Boolean).join(" \u00b7 "))}</option>`).join("");
+    const faces = list.filter((f) => f.kind === "face").map((f) => f.name), eyes = list.filter((f) => f.kind === "camera").map((f) => f.name);
+    $("facetsNote").textContent = (faces.length ? `Facets: ${faces.join(", ")}` : "No Facets are on right now.") + (eyes.length ? ` \u00b7 EyeBots (in one enclosure with a Facet): ${eyes.join(", ")}` : "");
+  } catch { $("facetsNote").textContent = "Couldn't ask the tool server which Facets are on: type the name."; }
+}
+$("gear").addEventListener("click", loadFacets);
+$("addWifi").onclick = act(() => api("/api/wifi", { ssid: $("fSsid").value, pass: $("fPass").value }).then(() => { $("fPass").value = ""; }), "Added: it's used when in range");
+$("forgetFace").onclick = act(() => api("/api/link", { forget: true }), "Forgotten: the next face heard pairs");
+$("savePin").onclick = act(async () => { const p = $("fPin").value; await api("/api/pin", { pin: p }); pin = p; localStorage.setItem("sensebot-pin", p); $("fPin").value = ""; }, "PIN set");
+$("restart").onclick = act(() => api("/api/restart", {}), "Restarting…");
+$("known").onclick = (e) => { const n = e.target.dataset.forget; if (n && confirm(`Forget ${n}?`)) act(() => api("/api/wifi", { forget: n }), "Forgotten")(); };
+$("scan").onclick = async () => {
+  toast("Scanning…");
+  try { const j = await api("/api/scan"); $("ssids").innerHTML = j.networks.map((n) => `<option value="${esc(n.ssid)}">${n.rssi} dBm</option>`).join(""); toast(`${j.networks.length} networks`); }
+  catch (e) { toast(e.message); }
+};
+</script>
+</body>
+</html>

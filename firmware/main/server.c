@@ -1,4 +1,7 @@
 #include "server.h"
+#include <math.h>
+#include "imu.h"
+#include "pmu.h"
 #include <ctype.h>
 #include <dirent.h>
 #include <stdio.h>
@@ -215,6 +218,24 @@ static esp_err_t on_info(httpd_req_t *req)
     cJSON_AddNumberToObject(ram, "internal_min", heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
     cJSON_AddNumberToObject(ram, "internal_block", heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
     cJSON_AddNumberToObject(ram, "psram_free", heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+    char *s = cJSON_PrintUnformatted(o);
+    cJSON_Delete(o);
+    esp_err_t r = reply(req, "200 OK", s);
+    free(s);
+    return r;
+}
+
+// The board's own sensors, open like /api/info (a SenseBot that belongs to this Facet shows them):
+// battery and power (AXP2101), tilt and turning (QMI8658), the room's sound level (the mics).
+static esp_err_t on_sensors(httpd_req_t *req)
+{
+    cJSON *o = cJSON_CreateObject(), *p = pmu_json(), *m = imu_json();
+    cJSON_AddStringToObject(o, "name", net_name());
+    if (p) cJSON_AddItemToObject(o, "power", p);
+    if (m) cJSON_AddItemToObject(o, "imu", m);
+    cJSON *snd = cJSON_AddObjectToObject(o, "sound");
+    cJSON_AddNumberToObject(snd, "dbfs", round((double)audio_mic_db() * 10) / 10);
+    cJSON_AddNumberToObject(o, "uptime", (double)(esp_timer_get_time() / 1000000));
     char *s = cJSON_PrintUnformatted(o);
     cJSON_Delete(o);
     esp_err_t r = reply(req, "200 OK", s);
@@ -708,7 +729,7 @@ esp_err_t server_start(void)
     cfg.stack_size = 6144;
     // The stack stays in internal RAM (the default): uploads and updates write flash, which a
     // task with a PSRAM stack can't do.
-    cfg.max_uri_handlers = 24;
+    cfg.max_uri_handlers = 26;
     cfg.recv_wait_timeout = 15;
     // Studio's idle connections: at most 5, the oldest closed for a new one, so the sockets the
     // brain needs for the model and tool servers are never all taken.
@@ -720,6 +741,7 @@ esp_err_t server_start(void)
     const httpd_uri_t routes[] = {
         {.uri = "/api/*", .method = HTTP_OPTIONS, .handler = on_options},
         {.uri = "/api/info", .method = HTTP_GET, .handler = on_info},
+        {.uri = "/api/sensors", .method = HTTP_GET, .handler = on_sensors},
         {.uri = "/api/files/*", .method = HTTP_PUT, .handler = pin_guard, .user_ctx = on_put},
         {.uri = "/api/files/*", .method = HTTP_DELETE, .handler = pin_guard, .user_ctx = on_delete},
         {.uri = "/api/wipe", .method = HTTP_POST, .handler = pin_guard, .user_ctx = on_wipe},

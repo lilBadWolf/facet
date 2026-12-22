@@ -93,9 +93,16 @@ don't have most of them: they're what ours adds ([what we run](stack.md#the-tool
   recording while it's transcribed, and wait for the answer 1.5 s at most. The People page uses
   `/voices/…`. Needs the voiceprint helper beside the server.
 - **Rooms:** `POST /presence?client=&room=` `{event: "arrived" | "here" | "empty", names, strangers}`
-  from the app's Always On camera; the server tells the other Facets in that room (the board at
+  from the app's Always On camera, EyeBots (`look`) and SenseBots (`sensor`), with `facet` for one
+  that belongs to a Facet; the server tells the other Facets in that room (the board at
   `POST /api/presence`, the app in its waiting request) and answers an `arrived` with whom to
   greet. See [architecture](architecture.md#rooms-and-arrivals).
+- **Sensors:** `room_climate` (optional `room`): the temperature (°F) and humidity from every
+  device with `climate` in its `caps` (piFacet's DHT22, SenseBots). `room_sensors` (optional
+  `room`): what each sensor device picks up now: whether someone is there (radar, moving or still,
+  how far), the rangefinder's distance, the climate, and whether a GPS has a fix and the town it
+  found (never coordinates). Any Facet can ask either. `GET /sensors` gives the same readings as
+  JSON, and `GET /place` the house's town. See [architecture](architecture.md#sensebot-sensor-stations).
 - **Integrations:** `GET /integrations`, and `/integrations/homeassistant` (address and token),
   `…/cameras` and `…/sensors` (which ones, in which room), for the Integrations page.
 - **The admin key:** the People page and Integrations need the server's admin key (put it in
@@ -130,11 +137,12 @@ question instead of 4 minutes.
 ## Where a Facet is
 
 Each Facet knows the town it's in, so "what's the weather?" needs no question back. On the
-**Devices** page, **Where it is** sets it by hand (this computer and each board); left blank, it
-is looked up from the internet address (geojs.io, else ipwho.is; no key) when the Facet comes
-online and every 6 hours. That lookup is city-level and often a town or two off, so it counts as
-"around" there, and one set by hand always wins. It changes at once, no restart, so a Facet that
-moves (GPS someday) just gets a new place.
+**Devices** page, **Where it is** sets it by hand (this computer and each board). Left blank, it
+asks the tool server's `GET /place` first: the town a device with a GPS found (piFacet's), exact,
+so it's said as "in" there; asked every 15 minutes until there is one, then kept for 6 hours.
+Without one, it's looked up from the internet address (geojs.io, else ipwho.is; no key) when the
+Facet comes online and every 6 hours. That lookup is city-level and often a town or two off, so it
+counts as "around" there. One set by hand always wins. It changes at once, no restart.
 
 Each turn's note says it ("You're in the Office, in Springfield, IL."), outside the cached
 prompt start. And when a tool gets a `location` the user didn't name in their last three

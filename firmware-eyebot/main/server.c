@@ -9,6 +9,7 @@
 //   POST /api/wifi     {"ssid", "pass"} adds a network; {"forget": "ssid"} drops one
 //   GET  /api/scan     networks in range
 //   POST /api/restart
+//   POST /api/ota       the app image as the body: a firmware update over Wi-Fi (../../firmware/common/facet_ota.h)
 // Watching is open on the LAN (the tool server fetches /capture with no PIN). With a PIN set,
 // every change carries it in an X-Facet-Pin header, as on the Facet board; five wrong in a row
 // and it refuses everyone for a minute.
@@ -23,6 +24,7 @@
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "eyebot.h"
+#include "facet_ota.h"
 
 static const char *TAG = "http";
 #define MAX_STREAMS 3
@@ -277,6 +279,8 @@ static esp_err_t on_restart(httpd_req_t *req)
     return reply(req, "200 OK", "{\"ok\":true}");
 }
 
+static esp_err_t on_ota(httpd_req_t *req) { return facet_ota(req, "eyebot", reply); }
+
 static esp_err_t on_options(httpd_req_t *req)
 {
     cors(req);
@@ -309,6 +313,7 @@ void server_start(void)
         { .uri = "/api/wifi", .method = HTTP_POST, .handler = pin_guard, .user_ctx = on_wifi },
         { .uri = "/api/scan", .method = HTTP_GET, .handler = pin_guard, .user_ctx = on_scan },
         { .uri = "/api/restart", .method = HTTP_POST, .handler = pin_guard, .user_ctx = on_restart },
+        { .uri = "/api/ota", .method = HTTP_POST, .handler = pin_guard, .user_ctx = on_ota },
     };
     for (size_t i = 0; i < sizeof(guarded) / sizeof(*guarded); i++) httpd_register_uri_handler(h, &guarded[i]);
     ESP_LOGI(TAG, "web server on port 80");

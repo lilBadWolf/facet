@@ -1,0 +1,82 @@
+# piFacet boot screen: the Waveshare Facets' boot box. A phosphor green outline on near-black, a
+# striped bar that fills with the boot, the percent beside the fill (on it, dark, once there's no
+# room), the Pi's name underneath, and a faint flicker. This is the first stretch, to UPTO percent
+# (Plymouth's estimate from the last boot's timings); the last frame stays up until the face's
+# kiosk page draws the same box and fills the rest as the Pi's services load (?from=30 there).
+BG_R = 0.035; BG_G = 0.035; BG_B = 0.027;
+LIME_R = 0.608; LIME_G = 0.878; LIME_B = 0.478;
+INK_R = 0.055; INK_G = 0.102; INK_B = 0.047;
+Window.SetBackgroundTopColor(BG_R, BG_G, BG_B);
+Window.SetBackgroundBottomColor(BG_R, BG_G, BG_B);
+
+BW = 360; BH = 80; FW = BW - 10; UPTO = 30;
+bx = Window.GetX() + Math.Int((Window.GetWidth() - BW) / 2);
+by = Window.GetY() + Math.Int((Window.GetHeight() - BH) / 2);
+
+box = Sprite(Image("box.png"));
+box.SetPosition(bx, by, 10);
+fill = Sprite(Image("fill.png"));
+fill.SetPosition(bx + 5, by + 5, 11);
+cover_image = Image("cover.png");
+cover = Sprite();
+cover.SetPosition(bx + 5, by + 5, 12);
+pct = Sprite();
+pct.SetZ(13);
+
+name_image = Image.Text("HOSTNAME", LIME_R, LIME_G, LIME_B, 1, "Sans Bold 22");
+name = Sprite(name_image);
+name.SetPosition(bx + Math.Int((BW - name_image.GetWidth()) / 2), by + BH + 22, 10);
+
+target = 0; shown = 0; last_fw = -1; last_pct = -1; frames = 0;
+
+fun draw() {
+    fw = Math.Int(FW * shown / 100);
+    if (fw != last_fw) {
+        last_fw = fw;
+        if (fw < FW) { cover.SetImage(cover_image.Scale(FW - fw, BH - 10)); cover.SetOpacity(1); }
+        else cover.SetOpacity(0);
+        cover.SetPosition(bx + 5 + fw, by + 5, 12);
+    }
+    p = Math.Int(shown);
+    if (p != last_pct) {
+        last_pct = p;
+        text = p + "%";
+        light = Image.Text(text, LIME_R, LIME_G, LIME_B, 1, "Sans Bold 26");
+        x = bx + 5 + fw + 10;
+        if (x + light.GetWidth() > bx + BW - 12) {          # no room after the fill: on it, dark
+            dark = Image.Text(text, INK_R, INK_G, INK_B, 1, "Sans Bold 26");
+            pct.SetImage(dark);
+            x = bx + 5 + fw - 10 - dark.GetWidth();
+        } else pct.SetImage(light);
+        pct.SetPosition(x, by + Math.Int((BH - pct.GetImage().GetHeight()) / 2), 13);
+    }
+}
+
+fun progress_callback(duration, progress) {
+    if (progress * UPTO > target) target = progress * UPTO;
+}
+Plymouth.SetBootProgressFunction(progress_callback);
+
+fun refresh_callback() {
+    # quickly toward the estimate, then creep while waiting (never quite full until the end)
+    if (shown < target) shown = Math.Min(target, shown + Math.Max(0.5, (target - shown) * 0.1));
+    else if (shown < UPTO - 2) shown = shown + 0.02;
+    frames++;
+    if (frames % 5 == 0) {
+        o = 0.88 + Math.Random() * 0.12;
+        box.SetOpacity(o); fill.SetOpacity(o); pct.SetOpacity(o);
+    }
+    draw();
+}
+Plymouth.SetRefreshFunction(refresh_callback);
+
+fun quit_callback() {
+    shown = UPTO; draw();
+    box.SetOpacity(1); fill.SetOpacity(1); pct.SetOpacity(1);
+}
+Plymouth.SetQuitFunction(quit_callback);
+
+# Shutting down or rebooting: the box, full.
+if (Plymouth.GetMode() == "shutdown" || Plymouth.GetMode() == "reboot") {
+    shown = 100; target = 100; UPTO = 100;
+}

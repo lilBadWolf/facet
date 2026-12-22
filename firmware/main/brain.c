@@ -1595,10 +1595,34 @@ static bool client_url(const char *path, char *out, size_t n)
     return server_url(q, out, n);
 }
 
+static bool server_url(const char *path, char *out, size_t n);
+
+// The house's GPS: the town a device with "location" found (a piFacet's), from the tool server's
+// GET /place. Exact, so it's said as "in" there. True once it has one.
+static bool place_from_tools(void)
+{
+    char url[224], buf[256];
+    if (!server_url("/place", url, sizeof(url))) return false;
+    esp_http_client_config_t cfg = { .url = url, .timeout_ms = 5000 };
+    esp_http_client_handle_t h = esp_http_client_init(&cfg);
+    if (!h) return false;
+    int n = -1;
+    if (esp_http_client_open(h, 0) == ESP_OK && esp_http_client_fetch_headers(h) >= 0 && esp_http_client_get_status_code(h) == 200)
+        n = esp_http_client_read_response(h, buf, sizeof(buf) - 1);
+    esp_http_client_cleanup(h);
+    if (n <= 0) return false;
+    buf[n] = 0;
+    cJSON *j = cJSON_Parse(buf);
+    const char *place = cJSON_GetStringValue(cJSON_GetObjectItem(j, "place"));
+    bool ok = place && *place && dev_set_place(place, "gps") == ESP_OK;
+    cJSON_Delete(j);
+    return ok;
+}
+
 // Where it is, roughly, from its internet address: a city and region from a free lookup service
 // (no key), the second when the first doesn't answer. Often a town or two off, so a place set by
 // hand (Devices page) always wins. True once it has one.
-static bool look_up_place(void)
+static bool look_up_ip_place(void)
 {
     static const char *const URLS[] = { "https://get.geojs.io/v1/ip/geo.json", "https://ipwho.is/" };
     EXT_RAM_BSS_ATTR static char buf[2048];
@@ -1623,6 +1647,14 @@ static bool look_up_place(void)
     }
     ESP_LOGW(TAG, "couldn't look up where it is");
     return false;
+}
+
+// Seconds until the next look: the house's GPS first (kept 6 hours); a guess from the internet
+// address asks again for GPS in an hour; nothing at all, in 10 minutes.
+static int look_up_place(void)
+{
+    if (place_from_tools()) return 6 * 3600;
+    return look_up_ip_place() ? 3600 : 600;
 }
 
 // POST to the tool server; the answer in resp (n bytes, or -1).
@@ -1687,7 +1719,7 @@ static void reminder_task(void *arg)
             dev_place(place, sizeof(place), src, sizeof(src));
             if (strcmp(src, "set") && (tick >= place_due || (!place[0] && tick - place_tried >= 60))) {
                 place_tried = tick;
-                place_due = tick + (look_up_place() ? 6 * 3600 : 600);
+                place_due = tick + look_up_place();
             }
         }
         if (tick % 20 == 0 && net_connected()) mcp_check();   // a list from Devices; back to the first server

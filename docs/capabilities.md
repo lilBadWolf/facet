@@ -37,6 +37,12 @@ The QMI8658 (accelerometer + gyro) enables cheap, delightful interactions:
 - **Tap** gestures (double-tap to talk).
 - **Orientation**: rotate the UI if it's mounted sideways in a body.
 
+Read today: `GET /api/sensors` (open, no PIN) gives the IMU's tilt (`pitch`, `roll`), raw
+`accel_g` and `gyro_dps` (the gyro's bias is measured at start), `turning_dps` and its
+temperature, beside the PMU's (`power`: battery or USB, the USB, system and battery voltages,
+percent, the chip's temperature) and the microphone's level (`sound.dbfs`). A SenseBot that
+belongs to the board shows them on its dashboard.
+
 ### 4. Built-in battery management
 The AXP2101 PMU plus a Li-ion connector makes it **portable**, a face you can carry around
 the house. Battery percentage and charging state are readable, so a persona can complain:
@@ -113,6 +119,11 @@ extracts them, and the face sends them over ESP-NOW. Later, use proper LLM tool 
 - **Safety:** anything that moves takes `"ms"` and stops by itself when the time runs out.
   Every node also stops its outputs whenever it loses the face, so a dropped link or a router
   changing channel can't leave a runaway robot.
+
+**A C3 as a sensor station:** a SenseBot ([architecture](architecture.md#sensebot-sensor-stations),
+[wiring](wiring.md#sensebot-esp32-c3-super-mini)) is a C3 with a radar, a laser rangefinder, a
+DHT22 and a GPS. It reports over Wi-Fi to the tool server and uses this link (as a `senses`
+node) only when Wi-Fi is down.
 
 **Hardware notes for C3 nodes:**
 - Power motors from their own supply, never through the C3's 3.3 V regulator. Share ground.

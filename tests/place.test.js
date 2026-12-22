@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { placeFrom, placeOf, namedLately, fixLocation, lookUpPlace } from "../web/place.js";
+import { placeFrom, placeOf, namedLately, fixLocation, lookUpPlace, placeFromTools } from "../web/place.js";
 
 test("a lookup's answer as a place", () => {
   assert.equal(placeFrom({ city: "Decatur", region: "Illinois" }), "Decatur, Illinois");
@@ -13,6 +13,7 @@ test("set by hand wins over the lookup, which is only roughly there", () => {
   assert.deepEqual(placeOf({ home: "Springfield, IL" }, { place: "Decatur, Illinois" }), { place: "Springfield, IL", approx: false });
   assert.deepEqual(placeOf({}, { place: "Decatur, Illinois" }), { place: "Decatur, Illinois", approx: true });
   assert.deepEqual(placeOf({}, null), { place: "", approx: false });
+  assert.deepEqual(placeOf({}, { place: "Decatur, IL", gps: true }), { place: "Decatur, IL", approx: false });
 });
 
 test("a place the user didn't name becomes where the Facet is", () => {
@@ -39,4 +40,13 @@ test("the lookup tries the next service when one fails", async () => {
   assert.equal(await lookUpPlace(get), "Decatur, Illinois");
   assert.equal(seen.length, 2);
   assert.equal(await lookUpPlace(async () => ({ ok: false })), "");
+});
+
+test("the house's GPS comes through the tool server's /place", async () => {
+  const seen = [];
+  const get = async (url) => { seen.push(url); return { ok: true, json: async () => ({ place: "Decatur, IL", from: "piFacet camera" }) }; };
+  assert.equal(await placeFromTools("http://tools.local:8282/", get), "Decatur, IL");
+  assert.deepEqual(seen, ["http://tools.local:8282/place"]);
+  assert.equal(await placeFromTools("http://tools.local:8282", async () => ({ ok: true, json: async () => ({}) })), "");
+  assert.equal(await placeFromTools("", get), "");
 });

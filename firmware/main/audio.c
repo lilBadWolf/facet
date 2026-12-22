@@ -35,7 +35,7 @@ static RingbufHandle_t s_play;
 static volatile bool s_recording, s_flush;
 static int16_t *s_rec;
 static volatile size_t s_rec_len;
-static volatile float s_level, s_bright, s_mic_level;
+static volatile float s_level, s_bright, s_mic_level, s_mic_db = -100;
 static float s_gain = BOOST;
 static vad_t s_vad;
 static volatile bool s_listening;
@@ -95,6 +95,12 @@ static void recorder_task(void *arg)
         int16_t mono[FRAME];
         for (int i = 0; i < FRAME; i++) mono[i] = (stereo[2 * i] + stereo[2 * i + 1]) / 2;
         s_mic_level = envelope(mono, FRAME, NULL);
+        {
+            double sq = 0;
+            for (int i = 0; i < FRAME; i++) sq += (double)mono[i] * mono[i];
+            float db = 10.f * log10f((float)(sq / FRAME) / (32768.f * 32768.f) + 1e-10f);
+            s_mic_db = db > s_mic_db ? db : s_mic_db * 0.9f + db * 0.1f;   // quick up, slow down
+        }
         if (s_recording && s_rec_len + FRAME <= REC_MAX_SAMPLES) {
             memcpy(s_rec + s_rec_len, mono, sizeof(mono));
             s_rec_len += FRAME;
@@ -206,3 +212,4 @@ bool audio_is_playing(void)
 float audio_level(void) { return s_level; }
 float audio_brightness(void) { return s_bright; }
 float audio_mic_level(void) { return s_mic_level; }
+float audio_mic_db(void) { return s_mic_db; }

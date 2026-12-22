@@ -15,6 +15,7 @@ firmware/managed_components/
 firmware/sdkconfig
 firmware/sdkconfig.local
 firmware-eyebot/sdkconfig.local
+firmware-sensebot/sdkconfig.local
 firmware/pack.local.json
 firmware/sdkconfig.old
 firmware/dependencies.lock

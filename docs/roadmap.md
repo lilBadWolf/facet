@@ -79,6 +79,7 @@ Audio never leaves the device until the wake word is heard.
 - [x] Web and desktop: several webcams; `look` picks one by name
 - [x] The house's cameras on the tool server (`camera_list`, `camera_look`; Settings adds and removes them), for every Facet
 - [x] EyeBot camera nodes (ESP32-CAM, `firmware-eyebot/`): `/capture` for `look`, live view, RTSP, motion reported to the room watch
+- [x] piFacet (`pifacet/`): a Raspberry Pi as a Facet face on its screen (cage + Chromium kiosk) and an EyeBot camera (`pieye.py`)
 - [ ] Camera node for the board: an ESP32-S3 camera board, `GET /capture` JPEG for `look`,
       face position over ESP-NOW for the eyes
 - [x] Pictures in the C brain: `camera_look`'s picture goes to the vision model, like the web's
@@ -93,7 +94,13 @@ Audio never leaves the device until the wake word is heard.
 - [x] Rooms: only the Facets in the camera's room respond; one greets, the others wake; Home Assistant motion sensors count too
 - [x] Integrations page: this computer's camera, the house's cameras, Home Assistant's cameras and motion sensors
 - [x] Share the app's camera with the other Facets
-- [ ] Camera boards report arrivals for their room (`/presence`), like the app's camera
+- [x] Camera boards report arrivals for their room (`/presence`), like the app's camera
+- [x] SenseBot sensor stations (ESP32-C3 Super Mini, `firmware-sensebot/`): radar presence, laser distance, climate, GPS + PPS; dashboard
+- [x] Cameras and sensors belong to a Facet (or a SenseBot to an EyeBot, for one case holding all three): only that Facet hears them
+- [x] `room_climate` and `room_sensors` for every Facet; `GET /facets`, `/sensors`, `/place`
+- [x] EyeBots and SenseBots update over Wi-Fi (`POST /api/ota`), refusing another device's firmware
+- [x] piFacet's GPS: a stratum 1 clock locked to the pulse, and the house's town for every Facet (said as "in" there)
+- [ ] piFacet: read a lidar and a radar like a SenseBot's ([wiring](wiring.md#pifacet-raspberry-pi-5))
 - [ ] Suggest a Facet's room from a camera picture (the person confirms it)
 - [ ] Spots in a room ("on the couch", "at the desk"), named once, so a persona knows where someone is
 
@@ -129,6 +136,12 @@ Audio never leaves the device until the wake word is heard.
       channel following, pairing, stop-on-silence ([details](capabilities.md#the-c3-super-minis-body-nodes))
 - [ ] Bring-up: face beacons visible, a C3 finds it, follows a router channel change
 - [x] Node firmware template (`firmware-node/`): link, pairing, status LED
+- [x] A `senses` node in use: a SenseBot sends presence to its board over ESP-NOW when Wi-Fi is down
+- [x] Board sensors at `GET /api/sensors` (IMU, PMU, microphone level), shown on its SenseBot's dashboard
+- [x] Towns offline: the tool server's `/town` answers from GeoNames, for SenseBots and the Pi
+- [x] Device dashboards' cards fold and move, remembered per browser
+- [ ] Turn the face with the board (IMU decides which way is down)
+- [ ] Test the SenseBot's ESP-NOW fallback end to end (Wi-Fi off)
 - [ ] Node profiles: servo / DC motor / WS2812
 - [ ] Action tags in persona output (`[nod]`, `[turn:left]`) → ESP-NOW commands
 - [ ] LLM tool calling for structured movement

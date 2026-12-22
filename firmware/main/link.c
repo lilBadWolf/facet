@@ -14,6 +14,7 @@
 #include "esp_now.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
+#include "cJSON.h"
 #include "facet.h"
 #include "facet_link.h"
 
@@ -100,10 +101,24 @@ static void remember_node(const uint8_t *mac, uint8_t role, const link_hello_t *
     xSemaphoreGive(s_lock);
 }
 
-// Override in another file to react to node events (bump sensor, PIR...).
+// Node events. A senses node (a SenseBot set to this Facet) sends presence here only when it can't
+// reach the tool server (no Wi-Fi, or the server's down): {"presence":"arrived"|"empty"}, taken
+// like the tool server's POST /api/presence. Readings ({"t":…,"rh":…}) are only logged for now.
+// Override in another file to react to other nodes (bump sensor, PIR...).
 __attribute__((weak)) void link_on_event(uint8_t role, const char *json)
 {
-    ESP_LOGI(TAG, "event from role %d: %s", role, json);
+    if (role == LINK_ROLE_SENSES) {
+        cJSON *j = cJSON_Parse(json);
+        const char *ev = cJSON_GetStringValue(cJSON_GetObjectItem(j, "presence"));
+        if (ev && (!strcmp(ev, "arrived") || !strcmp(ev, "empty"))) {
+            ESP_LOGI(TAG, "presence over ESP-NOW: %s", ev);
+            brain_presence(ev, "", 0, false);
+            cJSON_Delete(j);
+            return;
+        }
+        cJSON_Delete(j);
+    }
+    ESP_LOGD(TAG, "event from role %d: %s", role, json);
 }
 
 static void handle(const rx_t *rx)

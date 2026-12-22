@@ -55,6 +55,9 @@ they know by face and voice. [What we run locally](stack.md) lists its parts.
   Integrations once. There, *This computer's camera* turns on Look, Always On and sharing, and
   *Home Assistant* takes its address and a long-lived token (made under your Home Assistant
   profile → Security), then the cameras and motion sensors to use, each with its room.
+- Towns without the internet: put GeoNames' `cities1000.txt` and `admin1CodesASCII.txt`
+  (from download.geonames.org/export/dump/, unzip the first) in the server's data folder under
+  `geonames/`, and restart it. SenseBots and the Pi ask it for the town a GPS found.
 - Voices need the voiceprint helper beside the tool server; faces need OpenCV's YuNet and SFace
   models in its data folder. Without them the rest works, and the People page says what's off.
 
@@ -341,6 +344,28 @@ idf.py -p COM6 flash monitor
 With the face running, the node's LED blinks fast while it searches, then pulses once it's
 connected, and stays lit while the face is speaking. Hold **BOOT** for 3 s to make it
 forget its face and pair with the next one it hears.
+
+### SenseBot (ESP32-C3 Super Mini sensor station)
+Wire the sensors as in [wiring](wiring.md#sensebot-esp32-c3-super-mini), then build and flash
+(ESP-IDF 5.5, or the Docker build):
+```powershell
+cd D:\Projects\waveshare\firmware-sensebot
+idf.py set-target esp32c3
+idf.py build
+idf.py -p COM8 flash monitor          # the Super Mini's own USB port
+```
+Wi-Fi: put `CONFIG_FACET_WIFI_SSID`/`PASSWORD` (and `CONFIG_FACET_TOOLS_URL`) in
+`firmware-sensebot/sdkconfig.local` (git-ignored) before building, or add networks later from
+its dashboard. Then open `http://sensebot-xxxx.local/` (the last four of its MAC), set a PIN,
+its room, and **Belongs to**: the Facet (or the EyeBot in the same case) it reports to.
+
+Later updates go over Wi-Fi, no USB:
+```bash
+curl -X POST -H "X-Facet-Pin: <pin>" --data-binary @build/sensebot.bin http://sensebot-xxxx.local/api/ota
+```
+The same works for an EyeBot (`build/eyebot.bin`, `/api/ota`); each refuses the other's image.
+An EyeBot from before Wi-Fi updates needs one last USB flash (`flash.py eyebot --app` keeps its
+Wi-Fi, PIN and name).
 
 ### Publish for the browser flasher
 From an ESP-IDF shell (Git Bash works for the script): `./tools/release_firmware.sh`.

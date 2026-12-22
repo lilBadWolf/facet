@@ -55,6 +55,7 @@ typedef struct {
     uint8_t sensitivity;    // 1 low, 2 medium, 3 high
     uint8_t quiet_min;      // minutes without movement before the room counts as empty
     char tools[URL_MAX_LEN + 1];   // tool server base URL (motion reports), "" = none
+    char facet[NAME_MAX_LEN + 1];  // the Facet this EyeBot belongs to (one enclosure): only it hears, "" = the room
 } eye_settings_t;
 
 typedef struct { const char *id; const char *label; int fs; } eye_size_t;

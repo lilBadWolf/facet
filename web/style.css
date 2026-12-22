@@ -70,6 +70,19 @@ body.framed .overlay { inset: 3.2%; border-radius: 7%; }
 body.framed #replay { right: 6.5%; bottom: 6.5%; }
 body.kiosk.nocursor #replay { opacity: 0; }
 
+/* Persona arrows: kiosk only (the chips do it otherwise), in the face's bottom corners, faint until
+   pressed. They stay visible without a cursor: a touchscreen never has one. */
+.pstep { position: absolute; bottom: 3%; z-index: 3; width: 36px; height: 36px; padding: 0;
+  display: grid; place-items: center; border-radius: 50%; border: 1px solid rgba(255,255,255,.14);
+  background: rgba(0,0,0,.45); color: var(--ink); opacity: .4; cursor: pointer;
+  transition: opacity .2s, transform .15s; -webkit-tap-highlight-color: transparent; }
+.pstep:hover, .pstep:active { opacity: 1; }
+.pstep:active { transform: scale(.9); }
+#prevPersona { left: 3%; }
+#nextPersona { right: 3%; }
+.pstep[hidden], body:not(.kiosk) .pstep { display: none; }
+body.kiosk.steps #replay { bottom: calc(3% + 48px); }
+
 /* Sleep (power off): same glass look as Replay, in the top-right row beside Fullscreen and Settings.
    Kiosk hides that row, so there it takes the corner by itself. Shown only while Facet is on. */
 #sleep { position: fixed; top: 14px; right: 110px; z-index: 3; width: 40px; height: 40px; padding: 0;
@@ -223,6 +236,8 @@ body.nocursor, body.nocursor * { cursor: none !important; }
   #controls { grid-column: 2; grid-row: 3; flex-direction: column; }
   #talk { justify-content: center; }
   #status { grid-column: 2; grid-row: 4; white-space: normal; height: auto; max-height: 4.2em; text-align: left; }
+  /* Kiosk hides the controls column: the face takes the whole width (a Pi's 800x480 screen). */
+  body.app.kiosk #stage { display: block; padding: 0; }
 }
 #talk .label-short { display: none; }
 @media (max-width: 420px) {

@@ -80,6 +80,8 @@ const DEFAULT_PALETTE = { primary: "#7FE7FF", accent: "#FFFFFF", glow: "#1C8FB0"
 
 const FADE_OUT = 1.2, FADE_IN = 2.4;   // seconds: the fade between personas, down then up (as the board)
 
+const ASLEEP_FPS = 12;
+
 export class Face {
   constructor(canvas, opts = {}) {
     this.canvas = canvas;
@@ -103,6 +105,7 @@ export class Face {
     this.glitch = 0;
     this.scan = this.makeScanlines();
     this.last = performance.now();
+    this.maxFps = 0;              // a cap while awake (0: the display's rate); asleep it's ASLEEP_FPS
     this.frame = this.frame.bind(this);
     // still: no animation loop; renderPose() draws exact poses (Studio's device export).
     this.still = !!opts.still;
@@ -186,14 +189,21 @@ export class Face {
 
   // ---- animation ----------------------------------------------------------
   frame(now) {
-    const dt = Math.min(0.05, (now - this.last) / 1000);
+    requestAnimationFrame(this.frame);
+    // Asleep, breathing and drifting z's are slow: a dozen frames a second look the same as sixty
+    // and cost a fraction (a Pi's screen, a laptop's battery). A persona change still runs smooth.
+    const cap = this.state === "asleep" && !this.transition ? ASLEEP_FPS : this.maxFps;
+    if (cap && now - this.last < 1000 / cap - 2) return;
+    const dt = Math.min(cap ? 0.25 : 0.05, (now - this.last) / 1000);
     this.last = now; this.t += dt;
     this.updateTargets(dt);
-    for (const s of Object.values(this.p)) s.step(dt);
+    // Springs in steps of 1/60 s at most: the stiff ones (eyelids, k 900) blow up past ~0.06 s
+    // and stretch an image persona into streaks.
+    const n = Math.ceil(dt * 60), h = dt / n;
+    for (const s of Object.values(this.p)) for (let i = 0; i < n; i++) s.step(h);
     this.glitch = Math.max(0, this.glitch - dt * 2.5);
     if (this.transition) this.stepTransition(dt);
     this.draw();
-    requestAnimationFrame(this.frame);
   }
 
   updateTargets(dt) {
@@ -402,16 +412,22 @@ export class Face {
     // like the entire monitor is the tube, not just the 480x480 face square).
     const ox = (W - 480 * s) / 2, oy = (H - 480 * s) / 2;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
+    // Asleep the face draws at a low rate (ASLEEP_FPS): moving overlays would step visibly, so
+    // the scanlines hold still and the rolling band and flicker rest.
+    const calm = this.state === "asleep" && !this.transition;
     this.scanPat ||= ctx.createPattern(this.scan, "repeat");
-    this.scanPat.setTransform(new DOMMatrix().translate(0, oy + ((this.t * 18) % 4) * s).scale(s));
+    this.scanPat.setTransform(new DOMMatrix().translate(0, oy + (calm ? 0 : (this.t * 18) % 4) * s).scale(s));
     ctx.globalAlpha = look.scanlines; ctx.fillStyle = this.scanPat; ctx.fillRect(0, 0, W, H);
     // slow rolling refresh band
+    if (!calm) {
     const bandY = oy + (((this.t * 60) % 640) - 80) * s, bh = 50 * s;
     const band = ctx.createLinearGradient(0, bandY - bh, 0, bandY + bh);
     band.addColorStop(0, "rgba(255,255,255,0)"); band.addColorStop(0.5, "rgba(255,255,255,0.05)"); band.addColorStop(1, "rgba(255,255,255,0)");
     ctx.globalAlpha = 1; ctx.fillStyle = band; ctx.fillRect(0, bandY - bh, W, bh * 2);
+    }
+    ctx.globalAlpha = 1;
     // phosphor flicker
-    ctx.fillStyle = `rgba(0,0,0,${this.still ? 0.045 : 0.03 + Math.random() * 0.03})`; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = `rgba(0,0,0,${this.still || calm ? 0.045 : 0.03 + Math.random() * 0.03})`; ctx.fillRect(0, 0, W, H);
     const outer = this.round ? 245 * s : Math.max(340 * s, Math.hypot(W, H) * 0.55);
     const vg = ctx.createRadialGradient(W / 2, H / 2, 150 * s, W / 2, H / 2, outer);
     vg.addColorStop(0, "rgba(0,0,0,0)"); vg.addColorStop(1, "rgba(0,0,0,0.75)");

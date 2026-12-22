@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=piFacet
+Description=The Facet boot box: a phosphor green bar on near-black, like the Waveshare Facets
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/pifacet
+ScriptFile=/usr/share/plymouth/themes/pifacet/pifacet.script

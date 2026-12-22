@@ -85,7 +85,7 @@ void dev_host(char *out, size_t len)
     while (k && slug[k - 1] == '-') k--;
     slug[k] = 0;
     if (!k) strlcpy(out, s_default_host, len);
-    else if (k >= 6 && !strcmp(slug + k - 6, "eyebot")) strlcpy(out, slug, len);
+    else if (strstr(slug, "eyebot")) strlcpy(out, slug, len);   // "EyeBot 8008" -> eyebot-8008
     else snprintf(out, len, "%s-eyebot", slug);
 }
 
@@ -145,7 +145,7 @@ void net_announce(void)
     const char *caps = cs.motion ? "camera,stream,rtsp,motion" : "camera,stream,rtsp";
     mdns_txt_item_t txt[] = {
         { "kind", "camera" }, { "room", s_room }, { "caps", caps }, { "desc", s_desc },
-        { "snap", "/capture" }, { "api", "1" },
+        { "snap", "/capture" }, { "api", "1" }, { "facet", cs.facet },   // whom it belongs to
     };
     size_t n = sizeof(txt) / sizeof(*txt);
     if (!added) {

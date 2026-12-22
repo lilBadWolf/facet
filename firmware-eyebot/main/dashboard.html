@@ -6,6 +6,7 @@
 <title>EyeBot</title>
 <link rel="icon" href="data:,">
 <style>
+[hidden] { display: none !important; }
   /* The Facet app's look: same palette, round gear, settings drawer from the right with
      collapsible sections. */
   :root { --accent:#7fe07a; --ink:#d9e6d6; --muted:#7d8b7a; --panel:#0d120d; --line:#1f2a1f; --warn:#f0b35a; color-scheme:dark; }
@@ -108,6 +109,8 @@
     <label class="range">Room counts as empty after <output data-for="quiet_min"></output>
       <input type="range" min="1" max="30" data-cam="quiet_min"></label>
     <label>Tool server <input type="url" data-cam="tools" placeholder="http://192.168.1.10:8282"></label>
+    <label>Belongs to (one enclosure: only this Facet hears its motion; empty: the whole room)
+      <input data-cam="facet" list="facetList" maxlength="32" placeholder="the room"></label><datalist id="facetList"></datalist>
     <div class="meter"><div id="motionMeter"></div></div>
     <p class="muted" id="motionInfo"></p>
   </details>
@@ -136,7 +139,7 @@
     <label class="range">Color <output data-for="saturation"></output><input type="range" min="-2" max="2" data-cam="saturation"></label>
     <label class="check"><input type="checkbox" data-cam="hmirror"> Mirror</label>
     <label class="check"><input type="checkbox" data-cam="vflip"> Upside down</label>
-    <label class="range">Light while watched <output data-for="light"></output><input type="range" min="0" max="100" step="5" data-cam="light"></label>
+    <label class="range" id="lightRow">Light while watched <output data-for="light"></output><input type="range" min="0" max="100" step="5" data-cam="light"></label>
   </details>
 
   <details class="sec" id="d-device" open>
@@ -152,10 +155,13 @@
     <summary><h2>Wi-Fi</h2><span class="note" id="wifiNote"></span></summary>
     <div class="kv" id="wifiNow"></div>
     <ul id="known"></ul>
+    <div id="wifiEdit">
     <label>Network <input type="text" id="ssid" list="scanList" maxlength="32"></label>
     <datalist id="scanList"></datalist>
     <label>Password <input type="password" id="pass" maxlength="64"></label>
     <div class="row"><button class="btn main" id="addWifi">Add network</button><button class="btn" id="scanBtn">Look for networks</button></div>
+    </div>
+    <p class="muted" id="wifiOwn" hidden>This camera's computer keeps its own Wi-Fi settings.</p>
   </details>
 
   <details class="sec" id="d-system">
@@ -232,6 +238,7 @@ function fillCam(c) {
     if (key in SHOW) showValue(key, el.value);
   }
   $('sensor').textContent = c.ok ? c.sensor : 'not working';
+  $('lightRow').hidden = !('light' in c);   // a Pi camera has no light
 }
 
 function ago(s) { return s < 0 ? 'never' : s < 60 ? `${s} s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`; }
@@ -265,6 +272,8 @@ function render() {
     const kb = document.createElement('b'); kb.textContent = k; const vs = document.createElement('span'); vs.textContent = v;
     $('wifiNow').append(kb, vs);
   }
+  const own = i.wifi.manage === false;      // a Pi: NetworkManager keeps its Wi-Fi
+  $('wifiEdit').hidden = own; $('wifiOwn').hidden = !own;
   const ul = $('known'); ul.innerHTML = '';
   for (const n of i.wifi.networks) {
     const li = document.createElement('li'); const s = document.createElement('span'); s.textContent = n;
@@ -273,9 +282,20 @@ function render() {
     li.append(s, x); ul.append(li);
   }
   $('pinState').textContent = i.pin ? 'Changes here need the PIN.' : 'No PIN: anyone on your network can change these settings.';
-  $('sys').textContent = `Firmware ${i.firmware} · up ${since(i.uptime)} · ${Math.round(i.psram / 1024)} KB PSRAM free`;
+  $('sys').textContent = `Firmware ${i.firmware} · up ${since(i.uptime)} · ${i.psram != null ? Math.round(i.psram / 1024) + ' KB PSRAM' : Math.round(i.mem / 1048576) + ' MB memory'} free`;
 }
 
+// The Facets on now, from the tool server (it lets LAN pages ask), for "Belongs to".
+async function loadFacets() {
+  const t = info?.camera?.tools;
+  if (!t) return;
+  try {
+    const list = await (await fetch(t.replace(/\/$/, '') + '/facets')).json();
+    $('facetList').innerHTML = list.filter((f) => f.kind === 'face')
+      .map((f) => `<option value="${f.name.replace(/"/g, '&quot;')}">${[f.room, f.persona].filter(Boolean).join(' · ')}</option>`).join('');
+  } catch {}
+}
+setTimeout(loadFacets, 1500); setInterval(loadFacets, 30000);
 async function refresh() {
   try { info = await api('/api/info'); render(); } catch (e) { $('status').textContent = 'not answering'; }
 }

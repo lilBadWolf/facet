@@ -1,0 +1,13 @@
+# Restarts the face on the screen when its page stops answering (kiosk_watchdog.py). install.sh
+# fills in USER and installs it as a system service.
+[Unit]
+Description=piFacet: restart the screen's face when its page hangs (a white screen)
+After=pifacet-kiosk.service
+
+[Service]
+ExecStart=/usr/bin/python3 /home/USER/pifacet/kiosk_watchdog.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

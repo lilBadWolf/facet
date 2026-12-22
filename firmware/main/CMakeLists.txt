@@ -11,7 +11,7 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
 endif()
 
 idf_component_register(
-    SRCS "main.c" "net.c" "link.c" "audio.c" "brain.c" "text.c" "face.c" "pack.c" "pmu.c" "storage.c" "server.c" "sprites.c" "mcp.c" "lv_mem_psram.c" "wyoming.c" "vad.c" "improv.c" "devcfg.c" "ready.c"
+    SRCS "main.c" "net.c" "link.c" "audio.c" "brain.c" "text.c" "face.c" "pack.c" "pmu.c" "imu.c" "storage.c" "server.c" "sprites.c" "mcp.c" "lv_mem_psram.c" "wyoming.c" "vad.c" "improv.c" "devcfg.c" "ready.c"
     # ../common holds facet_link.h, the ESP-NOW protocol shared with firmware-node/.
     INCLUDE_DIRS "." "../common"
     REQUIRES json esp_http_client esp-tls esp_http_server esp_wifi esp_timer nvs_flash esp_driver_gpio esp_driver_usb_serial_jtag esp_app_format app_update mbedtls fatfs

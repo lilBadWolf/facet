@@ -1,7 +1,7 @@
 // Wires the face, the brain (model servers) and browser audio together.
 
 import "./keys.js";   // first: moves saved data from older key names
-import { PLACE_KEY, LOOKUP_EVERY, lookUpPlace, placeOf } from "./place.js";
+import { PLACE_KEY, LOOKUP_EVERY, lookUpPlace, placeFromTools, placeOf } from "./place.js";
 import { Face, EXPRESSIONS } from "./face.js";
 import { Brain } from "./brain.js";
 import { toolLabel } from "./mcp.js";
@@ -19,8 +19,10 @@ import { Presence, arrivalText } from "./presence.js";
 import { faceCrop, webPictureOk, findPicture } from "./picture.js";
 
 const $ = (id) => document.getElementById(id);
-const pack = onlyAvailable(await loadPack());   // built-in + Studio personas, minus hidden ones
 const qs = new URLSearchParams(location.search);
+// A Pi's kiosk (?boot=<its name>&from=<pct>): the boot box (boot.js, before anything else).
+const boot = window.facetBoot || null;          // boot.js put it up before the first paint
+const pack = onlyAvailable(await loadPack());   // built-in + Studio personas, minus hidden ones
 
 // ---- settings (store.js; ?server=URL uses just that server for this visit) ---------------
 const settings = loadSettings(pack);
@@ -36,6 +38,8 @@ function persist() {
 }
 
 const face = new Face($("face"));
+// ?fps=N caps the drawing while awake (a Pi's kiosk asks for 30); asleep it's capped anyway.
+face.maxFps = Math.max(0, Number(qs.get("fps")) || 0);
 const brain = new Brain(pack, settings);
 const audio = new AudioIO();
 const startId = qs.get("persona") || localStorage.getItem("facet.persona") || pack.settings.default_persona;
@@ -295,6 +299,10 @@ function replay() {
 }
 $("replay").onclick = (e) => { e.currentTarget.blur(); replay(); };
 
+// What the face is doing, for a piFacet's little OLED (pifacet/oled.py reads it over the kiosk's
+// debugging port): its state, the persona, and the sound levels that move its mouth and mic ring.
+window.facetState = () => ({ state: face.state, persona: brain.persona?.name || "", level: face.audioLevel || 0,
+  mic: face.micLevel || 0, awake: powered });
 // lip-sync + mic level, every frame
 (function tick() {
   audio.sample();
@@ -390,12 +398,12 @@ async function powerOn() {
   else if (moved.length) status(`Found the model server at its new address: ${moved.join(", ")}.`);
   else if (servers.onFallback) status(`${hostOf(servers.inUse[0].url)} isn't answering: using ${host}.`);
   else if (!hasStt) status(`Voice input needs the speech-to-text model “${stt}” on ${host}. Typing works now.`);
-  else status("Hold the button or Space to talk.");
+  else status(document.body.classList.contains("kiosk") ? "Hold the face to talk." : "Hold the button or Space to talk.");
   noteServer();
   brain.startKeepalive(120000, hasStt);
   // The tool server in use, connected now; then the chat model reads the persona's prompt and
   // tools ahead of the first question (on a Pi that's most of the wait).
-  checkTools().then(() => brain.tools()).then(() => powered && brain.warmChat());
+  checkTools().then(() => brain.tools()).then(() => { refreshClimate(); return powered && brain.warmChat(); });
   if (wakeQuietly) { wakeQuietly = false; sayArrival(); }   // woken by someone coming in: greet them, not a hello to the room
   else brain.greet(brain.persona.id);
   sayReminders();          // any that arrived just before it went to sleep
@@ -454,7 +462,8 @@ async function talkStart() {
   talking = true;
   $("talk").classList.add("on");
   try { await audio.enableMic(); } catch (e) {
-    status(`Microphone unavailable: ${e.message}. Use http://localhost or https.`, true);
+    status(e.name === "NotFoundError" ? "No microphone: plug one in, then hold again."
+      : `Microphone unavailable: ${e.message}. Use http://localhost or https.`, true);
     talking = false; $("talk").classList.remove("on"); return;
   }
   if (!powered) { audio.disableMic(); return; }   // put to sleep while the permission prompt was up
@@ -481,6 +490,25 @@ talk.addEventListener("pointercancel", talkStop);
 $("face").addEventListener("pointerdown", (e) => { $("face").setPointerCapture(e.pointerId); talkStart(); });
 $("face").addEventListener("pointerup", talkStop);
 
+// The next or previous persona (arrow keys, the kiosk's corner arrows): it greets when on, and
+// just takes the screen while asleep.
+function stepPersona(dir) {
+  const n = pack.personas.length;
+  if (n < 2) return;
+  const i = pack.personas.findIndex((p) => p.id === brain.persona.id);
+  const next = pack.personas[(i + dir + n) % n];
+  swipeDir = dir;
+  if (powered) { audio.stopPlayback(); brain.greet(next.id); }
+  else brain.setPersona(next.id);
+}
+for (const [id, dir] of [["prevPersona", -1], ["nextPersona", 1]]) {
+  const b = $(id);
+  b.hidden = pack.personas.length < 2;
+  b.addEventListener("pointerdown", (e) => e.stopPropagation());   // not a tap on the face
+  b.onclick = (e) => { e.stopPropagation(); b.blur(); stepPersona(dir); };
+}
+document.body.classList.toggle("steps", pack.personas.length > 1);
+
 addEventListener("keydown", (e) => {
   if (e.target.tagName === "INPUT") return;
   if (e.code === "Space") {
@@ -489,13 +517,7 @@ addEventListener("keydown", (e) => {
     if (document.activeElement?.tagName === "BUTTON") document.activeElement.blur();
     if (!e.repeat) talkStart();
   }
-  if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
-    const i = pack.personas.findIndex((p) => p.id === brain.persona.id);
-    const n = (i + (e.key === "ArrowRight" ? 1 : -1) + pack.personas.length) % pack.personas.length;
-    swipeDir = e.key === "ArrowRight" ? 1 : -1;
-    if (powered) { audio.stopPlayback(); brain.greet(pack.personas[n].id); }
-    else { brain.setPersona(pack.personas[n].id); }
-  }
+  if (e.key === "ArrowRight" || e.key === "ArrowLeft") stepPersona(e.key === "ArrowRight" ? 1 : -1);
   if (e.key.toLowerCase() === "r" && !e.repeat && !e.ctrlKey && !e.metaKey) replay();
   const k = Number(e.key);
   if (k >= 1 && k <= Object.keys(EXPRESSIONS).length) face.setExpression(Object.keys(EXPRESSIONS)[k - 1]);
@@ -1198,7 +1220,27 @@ setInterval(() => {
   if (face.state !== "idle" || audio.playing) return;
   sleep();
 }, 30000);
-brain.extraNotes = () => [presence.note() || roomLine(), peopleLine()];
+brain.extraNotes = () => [presence.note() || roomLine(), peopleLine(), climateLine()];
+// How warm and humid this face's room is, from a sensor there (room_climate on the tool server: a
+// piFacet's DHT22, say), for each turn's note, so the persona knows without a lookup. Asked again
+// when it's 5 minutes old, for the next turn; nothing when the room has no sensor.
+let climate = { line: "", at: 0 }, climateAsking = false;
+async function refreshClimate() {
+  const room = settings.facetRoom;
+  if (climateAsking || !room || !brain.mcp) return;
+  climateAsking = true;
+  try {
+    const t = (await brain.mcp.callTool("room_climate", { room }, AbortSignal.timeout(15000))).trim();
+    const m = t.match(/^[^:\n]+: (\d+°F(?:, \d+% humidity)?)\.$/);
+    climate = { line: m ? `It's ${m[1]} in the ${room.replace(/^the /i, "")} right now (its own sensor).` : "", at: Date.now() };
+  } catch {
+    climate = { line: "", at: Date.now() };   // an older tool server, or none: ask again later
+  } finally { climateAsking = false; }
+}
+function climateLine() {
+  if (Date.now() - climate.at > 5 * 60000) refreshClimate();
+  return Date.now() - climate.at < 20 * 60000 ? climate.line : "";
+}
 // Who's in the room, by name (this camera's looks, or another camera here): their memories come first.
 brain.present = () => {
   const names = presence.here ? [...presence.people.keys()] : [];
@@ -1227,11 +1269,18 @@ brain.identifyVoice = async (wav) => {
 // Where this face is (the note's "You're in the Office, on the desktop computer."): brain.js hereLine.
 brain.here = () => ({ room: settings.facetRoom, ...placeOf(settings, storedPlace()),
   device: shared ? "" : invokeAvailable() ? "the desktop computer" : "a web browser" });
-// Where in the world, while not set on the Devices page: looked up now and every 6 hours.
+// Where in the world, while not set on the Devices page: the house's GPS when the tool server
+// knows it (asked every 15 minutes until it does), else looked up from the internet address
+// every 6 hours.
 function storedPlace() { try { return JSON.parse(localStorage.getItem(PLACE_KEY) || "null"); } catch { return null; } }
 async function refreshPlace() {
   const had = storedPlace();
-  if (shared || settings.home || (had && Date.now() - had.at < LOOKUP_EVERY)) return;
+  if (shared || settings.home) return;
+  const fresh = had && Date.now() - had.at < LOOKUP_EVERY;
+  if (fresh && had.gps) return;
+  const gps = await placeFromTools(reminderBase());
+  if (gps) { localStorage.setItem(PLACE_KEY, JSON.stringify({ place: gps, at: Date.now(), gps: true })); return; }
+  if (fresh) return;
   const place = await lookUpPlace();
   if (place) localStorage.setItem(PLACE_KEY, JSON.stringify({ place, at: Date.now() }));
 }
@@ -1384,7 +1433,8 @@ addEventListener("keydown", (e) => {
   else if (desktopWin && e.key === "F11") { e.preventDefault(); setKiosk(!kiosk); }
   else if (desktopWin && e.key === "Escape" && kiosk) setKiosk(false);
 });
-addEventListener("pointermove", () => {
+addEventListener("pointermove", (e) => {
+  if (e.pointerType === "touch") return;   // a finger on a touchscreen has no cursor to show
   document.body.classList.remove("nocursor");
   clearTimeout(cursorTimer);
   cursorTimer = setTimeout(() => document.body.classList.add("nocursor"), 2500);
@@ -1393,8 +1443,34 @@ $("kiosk").onclick = () => setKiosk(true);
 // ?kiosk=1 lays out fullscreen immediately; real fullscreen needs a gesture, so it's
 // requested again when the user first taps to wake it.
 if (qs.get("kiosk")) {
-  document.body.classList.add("kiosk");
+  document.body.classList.add("kiosk", "nocursor");   // no cursor until a mouse moves
   $("power").addEventListener("click", () => setKiosk(true), { once: true });
 }
 fitCanvas();
 if (!powered) status(ASLEEP);   // it starts asleep
+
+// ---- a Pi's boot ------------------------------------------------------------------------
+// The box carries on from the Pi's boot screen and fills as the Pi's own services come up (its
+// /boot: the chat model, speech, the tool server, ...), saying which it's waiting on. Then, as
+// the Facets do, NO SIGNAL covers the face until a model server answers.
+if (boot) (async () => {
+  const from = Number(qs.get("from")) || 0, started = Date.now();
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  boot.set(from + 4, from + 10);                    // the page and its personas are in
+  for (;;) {
+    const s = await fetch("/boot", { cache: "no-store" }).then((r) => r.ok ? r.json() : null).catch(() => null);
+    if (!s) break;                                  // not a Pi's server: nothing to wait for
+    const p = from + 4 + (95 - from - 4) * s.share;
+    boot.set(p, p + 6);
+    const next = s.steps.find((x) => !x.ready);
+    boot.what(next ? `loading ${next.label}` : "");
+    if (!next || Date.now() - started > 240000) break;   // one that never comes up doesn't hold the face
+    await sleep(1000);
+  }
+  boot.what("");
+  await checkServers();
+  await boot.finish();
+  while (!servers.anyOk) { boot.signal(true); await sleep(5000); await checkServers(); }
+  boot.signal(false);
+  boot.hide();
+})();

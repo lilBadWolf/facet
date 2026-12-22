@@ -19,6 +19,7 @@
 #include <time.h>
 #include "facet.h"
 #include "pmu.h"
+#include "imu.h"
 #include "server.h"
 #include "storage.h"
 #include "ready.h"
@@ -284,6 +285,7 @@ void app_main(void)
     xTaskCreate(mark_good_later, "ota_ok", 3072, NULL, 2, NULL);
     // Power chip first: the display and radio draw more than its defaults allow on USB alone.
     if (pmu_init() != ESP_OK) ESP_LOGW(TAG, "power chip not configured; carrying on");
+    imu_init();
     storage_init();   // the pack, voices and faces sent from Studio (the built-in pack if none)
     ready_init();     // a microSD card, if one is in: ready-made lines from Studio
     ESP_ERROR_CHECK(pack_load());

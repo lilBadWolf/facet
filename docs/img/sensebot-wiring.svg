@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1030 690" width="1030" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif" font-size="13">
+<rect width="1030" height="690" rx="14" fill="#ffffff"/>
+<text x="20" y="28" font-size="17" font-weight="700" fill="#191919">SenseBot wiring: ESP32-C3 Super Mini (top view, USB-C up)</text>
+<polyline points="20,182 1010,182" fill="none" stroke="#e03131" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="22" y="177" font-size="11" font-weight="700" fill="#e03131">5V</text>
+<polyline points="20,202 1010,202" fill="none" stroke="#f08c00" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="22" y="197" font-size="11" font-weight="700" fill="#f08c00">3.3V</text>
+<polyline points="20,222 1010,222" fill="none" stroke="#343a40" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="22" y="217" font-size="11" font-weight="700" fill="#343a40">GND</text>
+<rect x="40" y="46" width="170" height="96" rx="9" fill="#f4f6f8" stroke="#adb5bd"/>
+<text x="125.0" y="72" text-anchor="middle" font-weight="700" fill="#191919">DHT22 / AM2302</text>
+<text x="125.0" y="90" text-anchor="middle" font-size="11" fill="#666">temperature, humidity</text>
+<text x="70" y="128" text-anchor="middle" font-size="11" font-family="ui-monospace, Consolas, monospace" fill="#191919">VCC</text>
+<rect x="65" y="137" width="10" height="7" fill="#868e96"/>
+<text x="125" y="128" text-anchor="middle" font-size="11" font-family="ui-monospace, Consolas, monospace" fill="#191919">OUT</text>
+<rect x="120" y="137" width="10" height="7" fill="#868e96"/>
+<text x="180" y="128" text-anchor="middle" font-size="11" font-family="ui-monospace, Consolas, monospace" fill="#191919">GND</text>
+<rect x="175" y="137" width="10" height="7" fill="#868e96"/>
+<rect x="235" y="46" width="170" height="96" rx="9" fill="#f4f6f8" stroke="#adb5bd"/>
+<text x="320.0" y="72" text-anchor="middle" font-weight="700" fill="#191919">TOF400C / VL53L1X</text>
+<text x="320.0" y="90" text-anchor="middle" font-size="11" fill="#666">laser distance (I2C)</text>
+<text x="260" y="128" text-anchor="middle" font-size="11" font-family="ui-monospace, Consolas, monospace" fill="#191919">VIN</text>
+<rect x="255" y="137" width="10" height="7" fill="#868e96"/>
+<text x="295" y="128" text-anchor="middle" font-size="11" font-family="ui-monospace, Consolas, monospace" fill="#191919">GND</text>
+<rect x="290" y="137" width="10" height="7" fill="#868e96"/>
+<text x="330" y="128" text-anchor="middle" font-size="11" font-family="ui-monospace, Consolas, monospace" fill="#191919">SDA</text>
+<rect x="325" y="137" width="10" height="7" fill="#868e96"/>
+<text x="365" y="128" text-anchor="middle" font-size="11" font-family="ui-monospace, Consolas, monospace" fill="#191919">SCL</text>
+<rect x="360" y="137" width="10" height="7" fill="#868e96"/>
+<rect x="585" y="46" width="175" height="96" rx="9" fill="#f4f6f8" stroke="#adb5bd"/>
+<text x="672.5" y="72" text-anchor="middle" font-weight="700" fill="#191919">LD2410C</text>
+<text x="672.5" y="90" text-anchor="middle" font-size="11" fill="#666">mmWave radar (UART)</text>
+<text x="610" y="128" text-anchor="middle" font-size="11" font-family="ui-monospace, Consolas, monospace" fill="#191919">VCC</text>
+<rect x="605" y="137" width="10" height="7" fill="#868e96"/>
+<text x="655" y="128" text-anchor="middle" font-size="11" font-family="ui-monospace, Consolas, monospace" fill="#191919">GND</text>
+<rect x="650" y="137" width="10" height="7" fill="#868e96"/>
+<text x="700" y="128" text-anchor="middle" font-size="11" font-family="ui-monospace, Consolas, monospace" fill="#191919">TX</text>
+<rect x="695" y="137" width="10" height="7" fill="#868e96"/>
+<text x="745" y="128" text-anchor="middle" font-size="11" font-family="ui-monospace, Consolas, monospace" fill="#191919">RX</text>
+<rect x="740" y="137" width="10" height="7" fill="#868e96"/>
+<rect x="790" y="46" width="200" height="96" rx="9" fill="#f4f6f8" stroke="#adb5bd"/>
+<text x="890.0" y="72" text-anchor="middle" font-weight="700" fill="#191919">ATGM336H</text>
+<text x="890.0" y="90" text-anchor="middle" font-size="11" fill="#666">GPS + PPS (UART)</text>
+<text x="815" y="128" text-anchor="middle" font-size="11" font-family="ui-monospace, Consolas, monospace" fill="#191919">VCC</text>
+<rect x="810" y="137" width="10" height="7" fill="#868e96"/>
+<text x="850" y="128" text-anchor="middle" font-size="11" font-family="ui-monospace, Consolas, monospace" fill="#191919">GND</text>
+<rect x="845" y="137" width="10" height="7" fill="#868e96"/>
+<text x="885" y="128" text-anchor="middle" font-size="11" font-family="ui-monospace, Consolas, monospace" fill="#191919">PPS</text>
+<rect x="880" y="137" width="10" height="7" fill="#868e96"/>
+<text x="920" y="128" text-anchor="middle" font-size="11" font-family="ui-monospace, Consolas, monospace" fill="#191919">TX</text>
+<rect x="915" y="137" width="10" height="7" fill="#868e96"/>
+<text x="955" y="128" text-anchor="middle" font-size="11" font-family="ui-monospace, Consolas, monospace" fill="#191919">RX</text>
+<rect x="950" y="137" width="10" height="7" fill="#868e96"/>
+<polyline points="70,144 70,202" fill="none" stroke="#f08c00" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="70" cy="202" r="5" fill="#f08c00"/>
+<polyline points="180,144 180,222" fill="none" stroke="#343a40" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="180" cy="222" r="5" fill="#343a40"/>
+<polyline points="260,144 260,202" fill="none" stroke="#f08c00" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="260" cy="202" r="5" fill="#f08c00"/>
+<polyline points="295,144 295,222" fill="none" stroke="#343a40" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="295" cy="222" r="5" fill="#343a40"/>
+<polyline points="610,144 610,182" fill="none" stroke="#e03131" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="610" cy="182" r="5" fill="#e03131"/>
+<polyline points="655,144 655,222" fill="none" stroke="#343a40" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="655" cy="222" r="5" fill="#343a40"/>
+<polyline points="815,144 815,182" fill="none" stroke="#e03131" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="815" cy="182" r="5" fill="#e03131"/>
+<polyline points="850,144 850,222" fill="none" stroke="#343a40" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="850" cy="222" r="5" fill="#343a40"/>
+<rect x="440" y="300" width="120" height="310" rx="10" fill="#1f2a44" stroke="#0b1220"/>
+<rect x="478.0" y="288" width="44" height="22" rx="6" fill="#adb5bd"/>
+<text x="500.0" y="600" text-anchor="middle" font-size="11" fill="#dee2e6">C3 Super Mini</text>
+<circle cx="440" cy="330" r="6" fill="#ffd43b" stroke="#0b1220"/><text x="452" y="334" font-size="11" font-family="ui-monospace, Consolas, monospace" fill="#f8f9fa">5V</text>
+<circle cx="440" cy="366" r="6" fill="#ffd43b" stroke="#0b1220"/><text x="452" y="370" font-size="11" font-family="ui-monospace, Consolas, monospace" fill="#f8f9fa">GND</text>
+<circle cx="440" cy="402" r="6" fill="#ffd43b" stroke="#0b1220"/><text x="452" y="406" font-size="11" font-family="ui-monospace, Consolas, monospace" fill="#f8f9fa">3V3</text>
+<circle cx="440" cy="438" r="6" fill="#ffd43b" stroke="#0b1220"/><text x="452" y="442" font-size="11" font-family="ui-monospace, Consolas, monospace" fill="#f8f9fa">GPIO4</text>
+<circle cx="440" cy="474" r="6" fill="#ffd43b" stroke="#0b1220"/><text x="452" y="478" font-size="11" font-family="ui-monospace, Consolas, monospace" fill="#f8f9fa">GPIO3</text>
+<circle cx="440" cy="510" r="6" fill="#ffd43b" stroke="#0b1220"/><text x="452" y="514" font-size="11" font-family="ui-monospace, Consolas, monospace" fill="#f8f9fa">GPIO2</text>
+<circle cx="440" cy="546" r="6" fill="#ffd43b" stroke="#0b1220"/><text x="452" y="550" font-size="11" font-family="ui-monospace, Consolas, monospace" fill="#f8f9fa">GPIO1</text>
+<circle cx="440" cy="582" r="6" fill="#ffd43b" stroke="#0b1220"/><text x="452" y="586" font-size="11" font-family="ui-monospace, Consolas, monospace" fill="#f8f9fa">GPIO0</text>
+<circle cx="560" cy="330" r="6" fill="#ffd43b" stroke="#0b1220"/><text x="548" y="334" text-anchor="end" font-size="11" font-family="ui-monospace, Consolas, monospace" fill="#f8f9fa">GPIO5</text>
+<circle cx="560" cy="366" r="6" fill="#ffd43b" stroke="#0b1220"/><text x="548" y="370" text-anchor="end" font-size="11" font-family="ui-monospace, Consolas, monospace" fill="#f8f9fa">GPIO6</text>
+<circle cx="560" cy="402" r="6" fill="#ffd43b" stroke="#0b1220"/><text x="548" y="406" text-anchor="end" font-size="11" font-family="ui-monospace, Consolas, monospace" fill="#f8f9fa">GPIO7</text>
+<circle cx="560" cy="438" r="6" fill="#ffd43b" stroke="#0b1220"/><text x="548" y="442" text-anchor="end" font-size="11" font-family="ui-monospace, Consolas, monospace" fill="#f8f9fa">GPIO8</text>
+<circle cx="560" cy="474" r="6" fill="#ffd43b" stroke="#0b1220"/><text x="548" y="478" text-anchor="end" font-size="11" font-family="ui-monospace, Consolas, monospace" fill="#f8f9fa">GPIO9</text>
+<circle cx="560" cy="510" r="6" fill="#ffd43b" stroke="#0b1220"/><text x="548" y="514" text-anchor="end" font-size="11" font-family="ui-monospace, Consolas, monospace" fill="#f8f9fa">GPIO10</text>
+<circle cx="560" cy="546" r="6" fill="#ffd43b" stroke="#0b1220"/><text x="548" y="550" text-anchor="end" font-size="11" font-family="ui-monospace, Consolas, monospace" fill="#f8f9fa">GPIO20</text>
+<circle cx="560" cy="582" r="6" fill="#ffd43b" stroke="#0b1220"/><text x="548" y="586" text-anchor="end" font-size="11" font-family="ui-monospace, Consolas, monospace" fill="#f8f9fa">GPIO21</text>
+<polyline points="440,330 425,330 425,182" fill="none" stroke="#e03131" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="425" cy="182" r="5" fill="#e03131"/>
+<polyline points="440,366 415,366 415,222" fill="none" stroke="#343a40" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="415" cy="222" r="5" fill="#343a40"/>
+<polyline points="440,402 405,402 405,202" fill="none" stroke="#f08c00" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="405" cy="202" r="5" fill="#f08c00"/>
+<polyline points="125,144 125,474 440,474" fill="none" stroke="#2f9e44" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="330,144 330,438 440,438" fill="none" stroke="#1c7ed6" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="365,144 365,262 590,262 590,330 560,330" fill="none" stroke="#7048e8" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="700,144 700,366 560,366" fill="none" stroke="#0ca678" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="745,144 745,402 560,402" fill="none" stroke="#15aabf" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="885,144 885,510 560,510" fill="none" stroke="#c2255c" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="920,144 920,546 560,546" fill="none" stroke="#e8590c" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="955,144 955,582 560,582" fill="none" stroke="#d9480f" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="20" y="640" font-size="12" fill="#495057">Module TX goes to a board RX pin and module RX to a board TX pin (GPIO20 is UART0 RX, GPIO21 UART0 TX).</text>
+<text x="20" y="658" font-size="12" fill="#495057">The radar and the GPS need 5 V; the DHT22 and the VL53L1X run on 3.3 V. Leave the radar's OUT and the VL53L1X's XSHUT/IRQ unconnected.</text>
+<text x="20" y="676" font-size="12" fill="#495057">GPIO2, 8 and 9 are strapping pins (GPIO8 is the onboard LED): keep them free. Some clones mirror the sides: go by the labels printed on the board.</text>
+</svg>

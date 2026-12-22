@@ -1,7 +1,8 @@
 // Where a Facet is in the world ("Springfield, IL"), so the weather and places nearby need no
 // question back. Set by hand on the Devices page (this computer: settings.home; a board: its
-// own), else looked up from the internet address: city-level, often a town or two off, so it
-// counts as "around" there. GPS someday. Like firmware/main/brain.c look_up_place and fix_location.
+// own), else the house's GPS (a piFacet's, through the tool server's /place: exact, "in" there),
+// else looked up from the internet address: city-level, often a town or two off, so it counts as
+// "around" there. Like firmware/main/brain.c look_up_place and fix_location.
 
 export const PLACE_KEY = "facet.place";            // the last lookup: { place, at }
 export const LOOKUP_EVERY = 6 * 3600 * 1000;
@@ -12,6 +13,16 @@ const SERVICES = ["https://get.geojs.io/v1/ip/geo.json", "https://ipwho.is/"];
 export function placeFrom(j) {
   const city = typeof j?.city === "string" ? j.city.trim() : "", region = typeof j?.region === "string" ? j.region.trim() : "";
   return city ? (region && region !== city ? `${city}, ${region}` : city) : "";
+}
+
+// The house's own GPS: the town a device with "location" found, through the tool server.
+export async function placeFromTools(origin, get = fetch) {
+  if (!origin) return "";
+  try {
+    const r = await get(origin.replace(/\/$/, "") + "/place", { signal: AbortSignal.timeout(5000) });
+    const j = r.ok ? await r.json() : {};
+    return typeof j?.place === "string" ? j.place.trim() : "";
+  } catch { return ""; }
 }
 
 export async function lookUpPlace(get = fetch) {
@@ -25,10 +36,10 @@ export async function lookUpPlace(get = fetch) {
   return "";
 }
 
-// Where this computer is: { place, approx } (approx: looked up, not set).
+// Where this computer is: { place, approx } (approx: guessed from the internet address).
 export function placeOf(settings, stored) {
   if (settings?.home) return { place: settings.home, approx: false };
-  return stored?.place ? { place: stored.place, approx: true } : { place: "", approx: false };
+  return stored?.place ? { place: stored.place, approx: !stored.gps } : { place: "", approx: false };
 }
 
 // Words that name no place in particular ("wherever you are", "your current location").

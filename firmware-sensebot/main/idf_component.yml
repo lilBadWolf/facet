@@ -1,0 +1,3 @@
+dependencies:
+  idf: ">=5.5"
+  espressif/mdns: "^1.4"         # sensor-xxxx.local, and the _facet._tcp announcement

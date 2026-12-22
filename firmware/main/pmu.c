@@ -7,6 +7,7 @@
 #include "driver/i2c_master.h"
 #include "esp_check.h"
 #include "esp_log.h"
+#include <math.h>
 
 static const char *TAG = "pmu";
 
@@ -42,6 +43,55 @@ static void log_sources(void)
         if (r_on & (1 << b)) ESP_LOGI(TAG, "powered on by: %s", on[b]);
     for (int b = 0; b < 8 && r_off > 0; b++)
         if (r_off & (1 << b)) ESP_LOGW(TAG, "last power-off: %s", off[b]);
+}
+
+// ---- what it measures: battery, USB input, the system rail, its own temperature ----
+#define REG_STATUS1   0x00   // bit 5 VBUS good, bit 3 battery present
+#define REG_STATUS2   0x01   // bits 6:5: 01 charging, 10 discharging; bits 2:0 charger state
+#define REG_ADC_EN    0x30   // bit 0 battery V, 2 VBUS V, 3 VSYS V, 4 die temperature
+#define REG_GAUGE     0x18   // bit 3: the fuel gauge on
+#define REG_VBAT_H    0x34
+#define REG_VBUS_H    0x38
+#define REG_VSYS_H    0x3A
+#define REG_TDIE_H    0x3C
+#define REG_BAT_PCT   0xA4
+
+static int rd14(uint8_t reg_h, uint8_t mask)
+{
+    int h = rd(reg_h), l = rd(reg_h + 1);
+    return h < 0 || l < 0 ? -1 : ((h & mask) << 8) | l;
+}
+
+cJSON *pmu_json(void)
+{
+    if (!s_dev) return NULL;
+    static bool measuring;
+    if (!measuring) {
+        int a = rd(REG_ADC_EN), g = rd(REG_GAUGE);
+        if (a >= 0) wr(REG_ADC_EN, a | 0x1D);
+        if (g >= 0) wr(REG_GAUGE, g | 0x08);
+        measuring = true;
+    }
+    int s1 = rd(REG_STATUS1), s2 = rd(REG_STATUS2);
+    if (s1 < 0 || s2 < 0) return NULL;
+    static const char *state[8] = {"trickle", "pre-charge", "charging", "topping off", "full", "not charging", "?", "?"};
+    bool bat = s1 & 0x08, usb = s1 & 0x20;
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddBoolToObject(o, "battery", bat);
+    cJSON_AddBoolToObject(o, "usb", usb);
+    if (bat) {
+        int pct = rd(REG_BAT_PCT), mv = rd14(REG_VBAT_H, 0x1F);
+        if (pct >= 0 && pct <= 100) cJSON_AddNumberToObject(o, "percent", pct);
+        if (mv > 0) cJSON_AddNumberToObject(o, "battery_mv", mv);
+        int c = (s2 >> 5) & 3;
+        cJSON_AddBoolToObject(o, "charging", c == 1);
+        cJSON_AddStringToObject(o, "charger", c == 2 ? "discharging" : state[s2 & 7]);
+    }
+    int vbus = rd14(REG_VBUS_H, 0x3F), vsys = rd14(REG_VSYS_H, 0x3F), t = rd14(REG_TDIE_H, 0x3F);
+    if (usb && vbus > 0) cJSON_AddNumberToObject(o, "usb_mv", vbus);
+    if (vsys > 0) cJSON_AddNumberToObject(o, "system_mv", vsys);
+    if (t > 0) cJSON_AddNumberToObject(o, "temperature_c", round((22.0 + (7274 - t) / 20.0) * 10) / 10);
+    return o;
 }
 
 esp_err_t pmu_init(void)

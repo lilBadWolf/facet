@@ -26,6 +26,7 @@ bool audio_is_playing(void);
 float audio_level(void);        // 0..1 envelope of what is playing now (lip-sync)
 float audio_brightness(void);   // 0..1 spectral brightness proxy (ee vs oo)
 float audio_mic_level(void);    // 0..1 while recording
+float audio_mic_db(void);       // the room's sound level now, dBFS (about -90 quiet .. 0 loudest)
 // Hands-free recording ended by the voice detector: waits up to wait_ms for speech, then
 // stops silence_ms after it. Poll the result; on LISTEN_END take the words with audio_record_stop().
 typedef enum { LISTEN_IDLE, LISTEN_WAITING, LISTEN_HEARD, LISTEN_END, LISTEN_TIMEOUT } listen_result_t;

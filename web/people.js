@@ -13,6 +13,13 @@ import { ToolServers } from "./toolservers.js";
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => Object.assign(document.createElement(tag), cls ? { className: cls } : {}, text != null ? { textContent: text } : {});
 
+// Inside another page (the piFacet dashboard's People tab): ?embed=1 drops the link back to the face;
+// ?snap=<url> takes pictures from that camera's snapshot URL instead of this computer's webcam.
+const qs = new URLSearchParams(location.search);
+const embedded = !!qs.get("embed"), snapUrl = qs.get("snap") || "";
+if (embedded) document.querySelector(".back")?.remove();
+if (snapUrl) $("take").textContent = "📷 Picture from the camera";
+
 const pack = await loadPack();
 const settings = loadSettings(pack);
 // The tool server this computer uses (toolservers.js): with fallback, the first that answers.
@@ -44,7 +51,8 @@ async function call(path, method = "GET", body) {
   if (!r.ok) throw new Error(r.status === 401 ? NEEDS_KEY : `the tool server answered ${r.status}`);
   return r.json();
 }
-const NEEDS_KEY = "the tool server wants its admin key: put it in Integrations (Settings → Admin)";
+const NEEDS_KEY = embedded ? "the tool server wants its admin key: enter it above"
+  : "the tool server wants its admin key: put it in Integrations (Settings → Admin)";
 
 async function load() {
   if (!base) { $("state").textContent = "No tool server is set: Settings → Tools on the face page."; return; }
@@ -63,7 +71,8 @@ async function load() {
       : people.length ? "" : "Nobody yet: faces show up here after a persona looks at someone, voices after someone talks.";
     $("record").hidden = !voicesReady;
   } catch (e) {
-    $("state").textContent = e.message === NEEDS_KEY ? "This page needs the tool server's admin key: put it in Integrations (Settings → Admin)."
+    $("state").textContent = e.message === NEEDS_KEY ? (embedded ? "This page needs the tool server's admin key: enter it above."
+      : "This page needs the tool server's admin key: put it in Integrations (Settings → Admin).")
       : `Couldn't reach the tool server (${e.message}).`;
     people = [];
   }
@@ -259,6 +268,15 @@ $("upload").onchange = async () => {
   $("upload").value = "";
 };
 $("take").onclick = async () => {
+  if (snapUrl) {                       // one picture from the camera, as it sees the room now
+    $("added").textContent = "Taking a picture…";
+    try {
+      const r = await fetch(`${snapUrl}${snapUrl.includes("?") ? "&" : "?"}t=${Date.now()}`, { cache: "no-store" });
+      if (!r.ok) throw new Error(`the camera answered ${r.status}`);
+      await offer(await r.blob());
+    } catch (e) { $("added").textContent = `Camera: ${e.message}.`; }
+    return;
+  }
   try {
     // The camera picked for this computer (Integrations), else the default one.
     const cam = JSON.parse(localStorage.getItem("facet.camera") || "{}").cameras?.find((c) => c.kind === "local" && c.on && c.deviceId);

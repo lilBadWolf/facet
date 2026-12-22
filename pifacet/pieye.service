@@ -1,0 +1,12 @@
+[Unit]
+Description=pieye: the Pi camera as an EyeBot (dashboard and MJPEG on :8081, RTSP on :554, motion)
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 %h/pifacet/pieye.py --port 8081 --rtsp-port 554
+Restart=always
+RestartSec=3
+Nice=5
+
+[Install]
+WantedBy=default.target
