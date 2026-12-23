@@ -7,12 +7,12 @@ something, and the rest of the time a slow round of pages, with a showpiece now 
   thinking   dots in orbit
   speaking   the voice as bars, scrolling, under the persona's name
   otherwise  the time, the room's temperature and humidity (with the last two hours), the Pi's
-             CPU, memory and heat, the persona and address, and a roulette wheel with the ball rolling
-             (with a warp-in when this starts)
+             CPU, memory and heat, the persona and address, the GPS sky (when gpsd is there), and a
+             roulette wheel with the ball rolling (with a warp-in when this starts)
 
 Where it comes from: the face's state over the kiosk's debugging port (window.facetState(), app.js),
-the boot steps from the face's server (/boot), the climate from pieye (/api/climate), the rest
-from /proc. Asleep, the screen dims. Run: python3 oled.py [--bus 1] [--addr 0x3c]
+the boot steps from the face's server (/boot), the climate from pieye (/api/climate), the
+satellites from gpsd (127.0.0.1:2947), the rest from /proc. Asleep, the screen dims. Run: python3 oled.py [--bus 1] [--addr 0x3c]
 I2C at 400 kHz (dtparam=i2c_arm_baudrate=400000 in config.txt) lets the wheel turn at 20 fps; at
 the default 100 kHz a full frame takes ~0.1 s.
 """
@@ -102,6 +102,7 @@ class World:
         self.soc = 0.0
         self.ip = ""
         self.levels = deque([0.0] * 32, maxlen=32)
+        self.gps = None               # {"mode", "sats", "hdop", "at"} while gpsd answers
         self.session = None
 
     async def http(self):
@@ -168,6 +169,35 @@ class World:
             except OSError:
                 self.ip = ""
             await asyncio.sleep(2)
+
+    async def watch_gps(self):
+        """Satellites and the fix from gpsd: SKY reports (with the satellite list now and then) and TPV."""
+        while True:
+            try:
+                r, w = await asyncio.wait_for(asyncio.open_connection("127.0.0.1", 2947), 5)
+                w.write(b'?WATCH={"enable":true,"json":true}\n')
+                await w.drain()
+                g = {"mode": 0, "sats": [], "hdop": None, "at": time.monotonic()}
+                while True:
+                    line = await asyncio.wait_for(r.readline(), 30)
+                    if not line:
+                        raise ConnectionError
+                    j = json.loads(line)
+                    if j.get("class") == "TPV":
+                        g["mode"] = j.get("mode", 0)
+                    elif j.get("class") == "SKY":
+                        if "hdop" in j:
+                            g["hdop"] = j["hdop"]
+                        if "satellites" in j:
+                            g["sats"] = [(x["az"], x["el"], x.get("ss", 0) or 0, x.get("used", False))
+                                         for x in j["satellites"] if "az" in x and "el" in x]
+                    else:
+                        continue
+                    g["at"] = time.monotonic()
+                    self.gps = dict(g)
+            except Exception:
+                self.gps = None
+                await asyncio.sleep(10)
 
     async def watch_face(self):
         """The face's state, ten times a second, over the kiosk's debugging port."""
@@ -329,6 +359,52 @@ def who_page(world, t):
     return img
 
 
+def sky_page(world, t):
+    """The GPS sky from straight below: north up, the horizon the outer ring, 30° and 60° up the
+    inner ones. Used for the fix: filled; heard: a ring; only expected there: a dot. A sweep goes
+    round and each satellite it passes that's heard pings."""
+    img, d = canvas()
+    g = world.gps or {"mode": 0, "sats": [], "hdop": None}
+    cx, cy, R = 31, 32, 30
+    for k in (1.0, 2 / 3, 1 / 3):
+        r = R * k
+        d.ellipse((cx - r, cy - r, cx + r, cy + r), outline=1)
+    for x in range(cx - R, cx + R + 1, 3):                    # dotted crosshair
+        d.point((x, cy), fill=1)
+    for y in range(cy - R, cy + R + 1, 3):
+        d.point((cx, y), fill=1)
+    d.rectangle((cx - 3, 0, cx + 3, 8), fill=0)
+    d.text((cx - 2, -1), "N", font=TINY, fill=1)
+    sweep = (t * 1.3) % math.tau
+    d.line((cx, cy, cx + R * math.sin(sweep), cy - R * math.cos(sweep)), fill=1)
+    for az, el, ss, used in g["sats"]:
+        a, r = math.radians(az), R * (90 - max(0, min(90, el))) / 90
+        x, y = cx + r * math.sin(a), cy - r * math.cos(a)
+        if used or ss > 0:
+            d.ellipse((x - 3, y - 3, x + 3, y + 3), fill=0, outline=1)
+            if used:
+                d.ellipse((x - 2, y - 2, x + 2, y + 2), fill=1)
+            since = (sweep - a) % math.tau
+            if since < 0.8:                                   # the ping, just behind the sweep
+                p = 4 + since * 8
+                d.ellipse((x - p, y - p, x + p, y + p), outline=1)
+        else:
+            d.rectangle((x - 1, y - 1, x, y), fill=1)
+    used = sum(1 for s in g["sats"] if s[3])
+    heard = sum(1 for s in g["sats"] if s[2] > 0 or s[3])
+    x0 = 68
+    d.text((x0, 0), "GPS", font=TINY, fill=1)
+    fix = {2: "2D FIX", 3: "3D FIX"}.get(g["mode"], "NO FIX")
+    d.text((x0, 10), fix, font=MID, fill=1)
+    d.text((x0, 28), f"{used} used", font=SMALL, fill=1)
+    d.text((x0, 40), f"{heard}/{len(g['sats'])} heard", font=SMALL, fill=1)
+    if g["hdop"] is not None and g["mode"] >= 2:
+        d.text((x0, 53), f"hdop {g['hdop']:.1f}", font=TINY, fill=1)
+    elif not heard:
+        d.text((x0, 53), "searching" + "." * (int(t * 2) % 4), font=TINY, fill=1)
+    return img
+
+
 # A roulette wheel, seen from a little above: 37 pockets (one zero) turning one way, the ball the
 # other way round the track. It slows, drops, bounces into a pocket, rides the wheel round while
 # the pocket flashes, and goes again. All from the time alone, so any t draws its frame.
@@ -437,8 +513,14 @@ class Intro:
         return img
 
 
-ROUND = [(clock_page, 9), (climate_page, 9), (pi_page, 7), (wheel_page, 14), (who_page, 6), (climate_page, 7)]
-ANIMATED = {wheel_page, boot_page, listening_page, thinking_page, speaking_page}
+ROUND = [(clock_page, 9), (climate_page, 9), (pi_page, 7), (sky_page, 10), (wheel_page, 14), (who_page, 6),
+         (climate_page, 7)]
+ANIMATED = {wheel_page, boot_page, listening_page, thinking_page, speaking_page, sky_page}
+
+
+def wanted(page, world):
+    """A page with nothing to show is skipped: the sky without gpsd."""
+    return page is not sky_page or world.gps is not None
 
 
 def slide(a, b, k):
@@ -471,6 +553,8 @@ async def run(oled, world):
             if now - page_at > secs:
                 old = page(world, t)
                 i += 1
+                while not wanted(ROUND[i % len(ROUND)][0], world):
+                    i += 1
                 page_at = now
                 page, secs = ROUND[i % len(ROUND)]
                 for k in range(1, 9):                     # the slide between pages
@@ -486,13 +570,14 @@ async def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--bus", type=int, default=1)
     p.add_argument("--addr", type=lambda s: int(s, 0), default=0x3C)
-    p.add_argument("--still", help="draw one page to this PNG (scaled up) and exit: boot, clock, climate, pi, wheel, who, listening, thinking, speaking, intro")
+    p.add_argument("--still", help="draw one page to this PNG (scaled up) and exit: boot, clock, climate, pi, sky, wheel, who, listening, thinking, speaking, intro")
     a = p.parse_args()
     world = World()
     if a.still:
         return await still(world, a.still)
     oled = Oled(a.bus, a.addr)
-    tasks = [asyncio.create_task(c) for c in (world.watch_boot(), world.watch_climate(), world.watch_pi(), world.watch_face())]
+    tasks = [asyncio.create_task(c) for c in (world.watch_boot(), world.watch_climate(), world.watch_pi(), world.watch_face(),
+                                                         world.watch_gps())]
     try:
         await run(oled, world)
     finally:
@@ -509,7 +594,10 @@ async def still(world, what):
     world.face = {"state": "speaking", "persona": "Yes Man", "level": 0.3, "mic": 0.2, "awake": True}
     world.boot = {"share": 0.46, "what": "voice and listening"}
     world.levels.extend(abs(math.sin(i * 0.7)) * 0.35 for i in range(32))
-    pages = {"boot": boot_page, "clock": clock_page, "climate": climate_page, "pi": pi_page, "wheel": wheel_page,
+    world.gps = {"mode": 3, "hdop": 1.1, "sats": [(48, 12, 0, False), (213, 23, 31, True), (39, 58, 38, True),
+                 (120, 70, 27, True), (300, 35, 22, False), (250, 5, 0, False), (170, 40, 33, True), (80, 30, 0, False)]}
+    pages = {"boot": boot_page, "clock": clock_page, "climate": climate_page, "pi": pi_page, "sky": sky_page,
+             "wheel": wheel_page,
              "who": who_page, "listening": listening_page, "thinking": thinking_page, "speaking": speaking_page}
     for name in what.split(","):
         if name == "intro":
