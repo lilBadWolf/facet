@@ -103,6 +103,7 @@ Audio never leaves the device until the wake word is heard.
 - [ ] piFacet: read a lidar and a radar like a SenseBot's ([wiring](wiring.md#pifacet-raspberry-pi-5))
 - [ ] piFacet's robot body: a balancing robot on two wheels ([design, parts and what's left](robot.md))
 - [ ] A little robot body for the Waveshare board, for a desk ([design, parts and what's left](little-robot.md))
+- [ ] A body for the EyeBots, for a desk or a wall ([design, parts and what's left](eyebot-body.md))
 - [ ] Suggest a Facet's room from a camera picture (the person confirms it)
 - [ ] Spots in a room ("on the couch", "at the desk"), named once, so a persona knows where someone is
 
