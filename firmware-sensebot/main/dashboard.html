@@ -121,7 +121,6 @@ label.check input { accent-color:var(--accent); width:16px; height:16px; margin:
 <div class="page">
   <header>
     <h1 id="name">SenseBot</h1>
-    <span class="muted" id="where"></span>
     <div class="chips" id="chips"></div>
     <span class="muted mono" id="up" style="margin-left:auto"></span>
     <button id="layoutReset" type="button" title="Every card back where it was, unfolded">Reset layout</button>
@@ -552,6 +551,14 @@ function drawSnr() {
 
 // ---- the numbers ------------------------------------------------------------------------------
 let lastPps = -1;
+// How it's in touch with its Facet right now: over Wi-Fi (its board answers this SenseBot, asked each
+// second; an app Facet has no board, so it's on and the tool server took the last report) or ESP-NOW.
+function faceVia(L) {
+  const app = facetList.find((f) => f.kind === "face" && !f.board && f.name.toLowerCase() === (L.presence?.facet || "").toLowerCase());
+  const wifi = L.board ? L.board.age_s <= 10 : app && L.presence.last_result === "sent";
+  return [wifi && "Wi-Fi", L.link?.here && "ESP-NOW"].filter(Boolean);
+}
+
 function render() {
   const L = live; if (!L) return;
   const r = L.radar || {}, d = L.distance || {}, cl = L.climate || {}, gp = L.gps || {}, pr = L.presence || {}, ln = L.link || {};
@@ -559,8 +566,9 @@ function render() {
   $("tofCard").classList.toggle("off", !d.ok);
   $("climCard").classList.toggle("off", !cl.ok);
   $("gpsCard").classList.toggle("off", !gp.ok);
-  $("chips").innerHTML = [["climate", cl.ok], ["presence", r.ok], ["distance", d.ok], ["location", gp.ok], ["fix", gp.fix], ["pps", gp.pps?.pulsing], ["direct link", ln.here]]
-    .map(([n, on]) => `<span class="chip ${on ? "on" : ""}">${n}</span>`).join("");
+  const face = faceVia(L);
+  $("chips").innerHTML = [["climate", cl.ok], ["presence", r.ok], ["distance", d.ok], ["location", gp.ok], ["fix", gp.fix], ["pps", gp.pps?.pulsing], ["face", face.length, face.length ? `Hearing its Facet over ${face.join(" and ")}` : "Not in touch with its Facet"]]
+    .map(([n, on, tip]) => `<span class="chip ${on ? "on" : ""}"${tip ? ` title="${tip}"` : ""}>${n}</span>`).join("");
   $("up").textContent = `up ${dur(L.uptime)}${L.rssi ? ` · ${L.rssi} dBm` : ""}`;
   // radar
   $("radarFrames").textContent = r.frames ? `${r.frames} frames` : "";
@@ -639,7 +647,6 @@ function renderInfo() {
   if (!info) return;
   $("name").textContent = info.name;
   document.title = info.name;
-  $("where").textContent = [info.room || "no room set", s0(info).facet ? `belongs to ${s0(info).facet}` : "belongs to no Facet yet"].join(" · ");
   kv($("devKv"), [["Firmware", info.firmware], ["IP", info.wifi?.ip], ["Network", info.wifi?.current], ["Free memory", `${Math.round(info.heap / 1024)} KB`]]);
   const s = info.settings || {};
   for (const [id, v] of [["fFacet", s.facet], ["fName", info.name], ["fRoom", info.room], ["fDesc", info.desc], ["fTools", s.tools], ["fQuiet", s.quiet_min]])
