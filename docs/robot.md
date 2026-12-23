@@ -23,11 +23,11 @@ both C3 boards isn't written yet ([still to do](#still-to-do)).
 
 ## Files
 
-In [`hardware/robot/`](../hardware/robot/):
+In [`printables/robot/`](../printables/robot/):
 
 | File | For |
 |---|---|
-| [`pifacet-robot.step`](../hardware/robot/pifacet-robot.step) | The whole assembly as exact CAD solids, in mm, bought parts included. Opens in Fusion, FreeCAD, SolidWorks and Onshape. Use this one to change or measure the design |
+| [`pifacet-robot.step`](../printables/robot/pifacet-robot.step) | The whole assembly as exact CAD solids, in mm, bought parts included. Opens in Fusion, FreeCAD, SolidWorks and Onshape. Use this one to change or measure the design |
 | `pifacet-robot-print-plate-1-petg.3mf` to `-6-petg.3mf` | The printed parts, laid out on a 256 × 256 mm bed, ready to slice |
 | `pifacet-robot-print-plate-7-tpu.3mf` | The antenna ornament, in flexible filament |
 

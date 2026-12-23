@@ -21,12 +21,12 @@ test-fitted. [Measure your unit](#measure-before-ordering) first.
 
 ## Files
 
-In [`hardware/little-robot/`](../hardware/little-robot/), all STEP, in mm:
+In [`printables/little-robot/`](../printables/little-robot/), all STEP, in mm:
 
 | File | For |
 |---|---|
-| [`little-facet-robot.step`](../hardware/little-robot/little-facet-robot.step) | The whole assembly, bought parts included. Use this one to change or measure the design |
-| [`print/`](../hardware/little-robot/print/) | One file per printed part, to send to a print service. Order two of the arm and two of the hand, one of everything else |
+| [`little-facet-robot.step`](../printables/little-robot/little-facet-robot.step) | The whole assembly, bought parts included. Use this one to change or measure the design |
+| [`print/`](../printables/little-robot/print/) | One file per printed part, to send to a print service. Order two of the arm and two of the hand, one of everything else |
 
 ## Hardware list
 

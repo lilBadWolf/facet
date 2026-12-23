@@ -22,12 +22,12 @@ photos. [Measure your boards](#measure-before-ordering) first.
 
 ## Files
 
-In [`hardware/eyebot/`](../hardware/eyebot/), all STEP, in mm:
+In [`printables/eyebot/`](../printables/eyebot/), all STEP, in mm:
 
 | File | For |
 |---|---|
-| [`eyebot.step`](../hardware/eyebot/eyebot.step) | Everything, bought parts included. It's shown on the desk stand, with the other camera set, the blank sign and both wall arms beside it. Use this one to change or measure the design |
-| [`print/`](../hardware/eyebot/print/) | One file per printed part, to send to a print service. Order only the ones for your camera board and stand |
+| [`eyebot.step`](../printables/eyebot/eyebot.step) | Everything, bought parts included. It's shown on the desk stand, with the other camera set, the blank sign and both wall arms beside it. Use this one to change or measure the design |
+| [`print/`](../printables/eyebot/print/) | One file per printed part, to send to a print service. Order only the ones for your camera board and stand |
 
 ## Pick a camera board
 
