@@ -127,6 +127,7 @@ docs/            what we run, architecture, hardware, wiring, capabilities, face
 - [Wiring](docs/wiring.md): the sensors on a SenseBot (ESP32-C3 Super Mini) and on piFacet's Raspberry Pi
 - [Robot](docs/robot.md): a balancing body for piFacet: CAD and print files, hardware list, wiring and assembly (designed, not built yet)
 - [Little robot](docs/little-robot.md): a desk body for the Waveshare board that doesn't move: CAD and print files, hardware list and assembly (designed, not built yet)
+- [Print requirements](docs/print-requirements.md): material, accuracy and finish for all the printed bodies, to send to a print service for a quote ([PDF](docs/print-requirements.pdf))
 - [Capabilities & ideas](docs/capabilities.md): the board's sweet spots, and the C3 Super Mini and Pi plan
 - [Tools (MCP)](docs/tools.md): personas look things up (time, web, Wikipedia, math) via an MCP server on the LAN, and what Facet uses from it
 - [Face engine](docs/face-engine.md): rigs, springs, lip-sync, and the device rendering plan

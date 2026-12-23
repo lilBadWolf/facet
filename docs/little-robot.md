@@ -44,6 +44,8 @@ In [`hardware/little-robot/`](../hardware/little-robot/), all STEP, in mm:
 
 ### Printed parts
 
+To ask for a quote before sharing the design, send [Print requirements](print-requirements.md).
+
 Made for a print service, not a home printer: SLS or MJF in PA12 nylon, dyed or painted. Upload the
 STEP files in millimeters, and ask them to clear loose powder from the wheel, the shoulders and the
 small holes. If they smooth the parts, ask whether sizes change: the screw holes must stay 2.7 mm.

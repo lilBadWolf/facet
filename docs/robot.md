@@ -87,6 +87,9 @@ STEP carries the shapes and where they go, but not the joints' motion or the pri
 
 ### Printing and fasteners
 
+For a print service, send [Print requirements](print-requirements.md) first. The figures below are
+for filament.
+
 About 1.1 kg of PETG and 5 g of TPU, plus supports: two 1 kg spools of PETG leave room for a few
 failed prints.
 
@@ -264,6 +267,9 @@ assumption (0.118 N·m stall), not a measurement.
 ## Still to do
 
 - [ ] Measure the real parts and correct the model
+- [ ] Before ordering it in nylon: powder printing makes the parts solid, about 230 g heavier than
+      filament, much of it high up in the arms and forearms. Hollow the thick parts, then test the balance
+      and the insert holes again
 - [ ] Balance C3 firmware: balancing, driving, steering, encoders
 - [ ] Sensor C3 firmware: both radars, the VL53L7CX and the servo sweep
 - [ ] Prove two INMP441 and two MAX98357A together on the Pi 5's one I2S bus (`googlevoicehat-soundcard` is the likely overlay to start from)
