@@ -63,6 +63,25 @@
       Power it from a USB port or 5 V supply that gives at least 500 mA: on weak power the camera misses its setup.</p>
   </div>
 
+  <div class="card">
+    <h2>SenseBot sensor station</h2>
+    <p class="muted">For an <strong>ESP32-C3 Super Mini</strong> with any of: a DHT22, a VL53L1X laser rangefinder, an LD2410C radar, an ATGM336H GPS.
+      How to wire it: <a href="https://github.com/lilBadWolf/facet/blob/main/docs/wiring.md">wiring</a>.</p>
+    <ol>
+      <li>Plug the Super Mini in with a USB <em>data</em> cable.</li>
+      <li>Click <strong>Install</strong> and pick its serial port.</li>
+      <li>When it's done, choose <strong>Connect to Wi-Fi</strong> and enter your network.</li>
+      <li>Choose <strong>Visit device</strong> for its dashboard: radar, presence, distance, climate, the GPS sky, its room,
+        and which Facet (or EyeBot) it belongs to. It shows only the sensors that answer.</li>
+    </ol>
+    <esp-web-install-button manifest="firmware/sensebot-manifest.json">
+      <button slot="activate">Install SenseBot firmware</button>
+      <span slot="unsupported">Your browser can't flash devices. Use Chrome or Edge on a desktop.</span>
+      <span slot="not-allowed">Flashing needs https:// or http://localhost.</span>
+    </esp-web-install-button>
+    <p class="muted">If it won't connect: hold <strong>BOOT</strong>, tap <strong>RESET</strong>, release BOOT, and try again.</p>
+  </div>
+
   <p class="muted">The desktop app comes with the released firmware. Building from source,
     <code>tools/release_firmware.sh</code> puts yours in <code>web/firmware/</code>; until it exists, a button reports a missing manifest.</p>
   <p><a href="index.html">← back to the face</a></p>

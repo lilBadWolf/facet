@@ -45,3 +45,4 @@ desktop/src-tauri/icons/android/
 desktop/src-tauri/icons/ios/
 firmware/version.txt
 firmware-eyebot/version.txt
+firmware-sensebot/version.txt

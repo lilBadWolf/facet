@@ -1,5 +1,5 @@
 name: publish
-# Every push to main: test, build the board firmware (the face and the EyeBot cameras), build the desktop app for Windows, macOS
+# Every push to main: test, build the board firmware (the face, the EyeBot cameras and the SenseBot sensor stations), build the desktop app for Windows, macOS
 # and Linux with that firmware inside (for its flasher), and publish all of it as the GitHub
 # Release app-v<version> (version from desktop/src-tauri/tauri.conf.json; RELEASE.md is the notes).
 # Installed apps update from that release's latest.json, signed with TAURI_SIGNING_PRIVATE_KEY.
@@ -41,6 +41,7 @@ jobs:
           python tools/build_pack.py
           node -p "require('./desktop/src-tauri/tauri.conf.json').version" > firmware/version.txt
           cp firmware/version.txt firmware-eyebot/version.txt
+          cp firmware/version.txt firmware-sensebot/version.txt
       - uses: espressif/esp-idf-ci-action@v1
         with:
           esp_idf_version: v5.5.2
@@ -104,6 +105,39 @@ jobs:
                 { "path": "eyebot-partition-table.bin", "offset": 32768 },
                 { "path": "eyebot-ota_data_initial.bin", "offset": 61440 },
                 { "path": "eyebot-app.bin", "offset": 131072 }
+              ] }
+            ]
+          }
+          EOF
+      # The SenseBot sensor stations (ESP32-C3 Super Mini): their image and flasher manifest.
+      - uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v5.5.2
+          target: esp32c3
+          path: firmware-sensebot
+          command: idf.py build && idf.py merge-bin -o sensebot-merged.bin
+      - name: SenseBot image and flasher manifest
+        run: |
+          VERSION="$(cat firmware/version.txt)"
+          B=firmware-sensebot/build
+          # As for the others: sensebot.bin is the whole image from 0x0; the flasher writes the
+          # pieces (the C3's bootloader sits at 0x0) and keeps NVS.
+          cp $B/sensebot-merged.bin out/sensebot.bin
+          cp $B/bootloader/bootloader.bin out/sensebot-bootloader.bin
+          cp $B/partition_table/partition-table.bin out/sensebot-partition-table.bin
+          cp $B/ota_data_initial.bin out/sensebot-ota_data_initial.bin
+          cp $B/sensebot.bin out/sensebot-app.bin
+          cat > out/sensebot-manifest.json <<EOF
+          {
+            "name": "SenseBot",
+            "version": "$VERSION",
+            "new_install_prompt_erase": true,
+            "builds": [
+              { "chipFamily": "ESP32-C3", "parts": [
+                { "path": "sensebot-bootloader.bin", "offset": 0 },
+                { "path": "sensebot-partition-table.bin", "offset": 32768 },
+                { "path": "sensebot-ota_data_initial.bin", "offset": 61440 },
+                { "path": "sensebot-app.bin", "offset": 131072 }
               ] }
             ]
           }
@@ -198,5 +232,7 @@ jobs:
           TAG="app-v$(node -p "require('./desktop/src-tauri/tauri.conf.json').version")"
           cp firmware-out/facet.bin "firmware-out/facet-esp32s3-${TAG#app-}.bin"
           cp firmware-out/eyebot.bin "firmware-out/eyebot-esp32cam-${TAG#app-}.bin"
+          cp firmware-out/sensebot.bin "firmware-out/sensebot-esp32c3-${TAG#app-}.bin"
           gh release upload "$TAG" "firmware-out/facet-esp32s3-${TAG#app-}.bin" "firmware-out/eyebot-esp32cam-${TAG#app-}.bin" \
+            "firmware-out/sensebot-esp32c3-${TAG#app-}.bin" \
             --repo "$GITHUB_REPOSITORY" --clobber
