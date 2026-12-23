@@ -101,6 +101,7 @@ Audio never leaves the device until the wake word is heard.
 - [x] EyeBots and SenseBots update over Wi-Fi (`POST /api/ota`), refusing another device's firmware
 - [x] piFacet's GPS: a stratum 1 clock locked to the pulse, and the house's town for every Facet (said as "in" there)
 - [ ] piFacet: read a lidar and a radar like a SenseBot's ([wiring](wiring.md#pifacet-raspberry-pi-5))
+- [ ] piFacet's robot body: a balancing robot on two wheels ([design, parts and what's left](robot.md))
 - [ ] Suggest a Facet's room from a camera picture (the person confirms it)
 - [ ] Spots in a room ("on the couch", "at the desk"), named once, so a persona knows where someone is
 

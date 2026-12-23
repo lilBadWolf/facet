@@ -1,0 +1,195 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1030 660" width="1030" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif" font-size="13">
+<title>Robot wiring: Raspberry Pi 5, 40-pin header (USB and Ethernet ports at the bottom)</title>
+<rect width="1030" height="660" rx="14" fill="#ffffff"/>
+<text x="20" y="30" font-size="17" font-weight="700" fill="#191919" text-anchor="start">Robot wiring: Raspberry Pi 5, 40-pin header (USB and Ethernet ports at the bottom)</text>
+<rect x="480" y="54" width="70" height="526" rx="8" fill="#1f2a44" stroke="none" stroke-width="2"/>
+<circle cx="495" cy="70" r="8" fill="#f08c00" stroke="#0b1220"/>
+<text x="495" y="73.5" font-size="9" font-weight="700" fill="#191919" text-anchor="middle">1</text>
+<text x="471" y="74" font-size="11" font-weight="700" fill="#191919" text-anchor="end" font-family="ui-monospace, Consolas, monospace">3V3</text>
+<polyline points="405,70 412,70" fill="none" stroke="#adb5bd" stroke-width="1.5"/>
+<rect x="328.7" y="60" width="76.30000000000001" height="20" rx="10" fill="#2f9e44" stroke="none" stroke-width="0"/>
+<text x="366.85" y="74" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">DHT22 VCC</text>
+<circle cx="535" cy="70" r="8" fill="#e03131" stroke="#0b1220"/>
+<text x="535" y="73.5" font-size="9" font-weight="700" fill="#fff" text-anchor="middle">2</text>
+<text x="559" y="74" font-size="11" font-weight="700" fill="#191919" text-anchor="start" font-family="ui-monospace, Consolas, monospace">5V</text>
+<polyline points="618,70 625,70" fill="none" stroke="#adb5bd" stroke-width="1.5"/>
+<rect x="625" y="60" width="83.0" height="20" rx="10" fill="#c2255c" stroke="none" stroke-width="0"/>
+<text x="666.5" y="74" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">AMP VIN x2</text>
+<circle cx="495" cy="96" r="8" fill="#ffd43b" stroke="#0b1220"/>
+<text x="495" y="99.5" font-size="9" font-weight="700" fill="#191919" text-anchor="middle">3</text>
+<text x="471" y="100" font-size="11" font-weight="700" fill="#191919" text-anchor="end" font-family="ui-monospace, Consolas, monospace">GPIO2</text>
+<polyline points="405,96 412,96" fill="none" stroke="#adb5bd" stroke-width="1.5"/>
+<rect x="342.1" y="86" width="62.9" height="20" rx="10" fill="#1c7ed6" stroke="none" stroke-width="0"/>
+<text x="373.55" y="100" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">UPS SDA</text>
+<circle cx="535" cy="96" r="8" fill="#e03131" stroke="#0b1220"/>
+<text x="535" y="99.5" font-size="9" font-weight="700" fill="#fff" text-anchor="middle">4</text>
+<text x="559" y="100" font-size="11" font-weight="700" fill="#191919" text-anchor="start" font-family="ui-monospace, Consolas, monospace">5V</text>
+<polyline points="618,96 625,96" fill="none" stroke="#adb5bd" stroke-width="1.5"/>
+<rect x="625" y="86" width="62.9" height="20" rx="10" fill="#495057" stroke="none" stroke-width="0"/>
+<text x="656.45" y="100" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">SERVO +</text>
+<circle cx="495" cy="122" r="8" fill="#ffd43b" stroke="#0b1220"/>
+<text x="495" y="125.5" font-size="9" font-weight="700" fill="#191919" text-anchor="middle">5</text>
+<text x="471" y="126" font-size="11" font-weight="700" fill="#191919" text-anchor="end" font-family="ui-monospace, Consolas, monospace">GPIO3</text>
+<polyline points="405,122 412,122" fill="none" stroke="#adb5bd" stroke-width="1.5"/>
+<rect x="342.1" y="112" width="62.9" height="20" rx="10" fill="#1c7ed6" stroke="none" stroke-width="0"/>
+<text x="373.55" y="126" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">UPS SCL</text>
+<circle cx="535" cy="122" r="8" fill="#343a40" stroke="#0b1220"/>
+<text x="535" y="125.5" font-size="9" font-weight="700" fill="#fff" text-anchor="middle">6</text>
+<text x="559" y="126" font-size="11" font-weight="700" fill="#191919" text-anchor="start" font-family="ui-monospace, Consolas, monospace">GND</text>
+<polyline points="618,122 625,122" fill="none" stroke="#adb5bd" stroke-width="1.5"/>
+<rect x="625" y="112" width="62.9" height="20" rx="10" fill="#1c7ed6" stroke="none" stroke-width="0"/>
+<text x="656.45" y="126" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">UPS GND</text>
+<circle cx="495" cy="148" r="8" fill="#ffd43b" stroke="#0b1220"/>
+<text x="495" y="151.5" font-size="9" font-weight="700" fill="#191919" text-anchor="middle">7</text>
+<text x="471" y="152" font-size="11" font-weight="700" fill="#191919" text-anchor="end" font-family="ui-monospace, Consolas, monospace">GPIO4</text>
+<polyline points="405,148 412,148" fill="none" stroke="#adb5bd" stroke-width="1.5"/>
+<rect x="322.0" y="138" width="83.0" height="20" rx="10" fill="#2f9e44" stroke="none" stroke-width="0"/>
+<text x="363.5" y="152" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">DHT22 DATA</text>
+<circle cx="535" cy="148" r="8" fill="#ffd43b" stroke="#0b1220"/>
+<text x="535" y="151.5" font-size="9" font-weight="700" fill="#191919" text-anchor="middle">8</text>
+<text x="559" y="152" font-size="11" font-weight="700" fill="#191919" text-anchor="start" font-family="ui-monospace, Consolas, monospace">GPIO14</text>
+<polyline points="618,148 625,148" fill="none" stroke="#adb5bd" stroke-width="1.5"/>
+<rect x="625" y="138" width="56.2" height="20" rx="10" fill="#e8590c" stroke="none" stroke-width="0"/>
+<text x="653.1" y="152" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">GPS RX</text>
+<circle cx="495" cy="174" r="8" fill="#343a40" stroke="#0b1220"/>
+<text x="495" y="177.5" font-size="9" font-weight="700" fill="#fff" text-anchor="middle">9</text>
+<text x="471" y="178" font-size="11" font-weight="700" fill="#191919" text-anchor="end" font-family="ui-monospace, Consolas, monospace">GND</text>
+<polyline points="405,174 412,174" fill="none" stroke="#adb5bd" stroke-width="1.5"/>
+<rect x="328.7" y="164" width="76.30000000000001" height="20" rx="10" fill="#2f9e44" stroke="none" stroke-width="0"/>
+<text x="366.85" y="178" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">DHT22 GND</text>
+<circle cx="535" cy="174" r="8" fill="#ffd43b" stroke="#0b1220"/>
+<text x="535" y="177.5" font-size="9" font-weight="700" fill="#191919" text-anchor="middle">10</text>
+<text x="559" y="178" font-size="11" font-weight="700" fill="#191919" text-anchor="start" font-family="ui-monospace, Consolas, monospace">GPIO15</text>
+<polyline points="618,174 625,174" fill="none" stroke="#adb5bd" stroke-width="1.5"/>
+<rect x="625" y="164" width="56.2" height="20" rx="10" fill="#e8590c" stroke="none" stroke-width="0"/>
+<text x="653.1" y="178" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">GPS TX</text>
+<circle cx="495" cy="200" r="8" fill="#ffd43b" stroke="#0b1220"/>
+<text x="495" y="203.5" font-size="9" font-weight="700" fill="#191919" text-anchor="middle">11</text>
+<text x="471" y="204" font-size="11" font-weight="700" fill="#191919" text-anchor="end" font-family="ui-monospace, Consolas, monospace">GPIO17</text>
+<polyline points="405,200 412,200" fill="none" stroke="#adb5bd" stroke-width="1.5"/>
+<rect x="342.1" y="190" width="62.9" height="20" rx="10" fill="#e8590c" stroke="none" stroke-width="0"/>
+<text x="373.55" y="204" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">GPS PPS</text>
+<circle cx="535" cy="200" r="8" fill="#ffd43b" stroke="#0b1220"/>
+<text x="535" y="203.5" font-size="9" font-weight="700" fill="#191919" text-anchor="middle">12</text>
+<text x="559" y="204" font-size="11" font-weight="700" fill="#191919" text-anchor="start" font-family="ui-monospace, Consolas, monospace">GPIO18</text>
+<polyline points="618,200 625,200" fill="none" stroke="#adb5bd" stroke-width="1.5"/>
+<rect x="625" y="190" width="89.7" height="20" rx="10" fill="#c2255c" stroke="none" stroke-width="0"/>
+<text x="669.85" y="204" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">AMP BCLK x2</text>
+<rect x="722.7" y="190" width="83.0" height="20" rx="10" fill="#7048e8" stroke="none" stroke-width="0"/>
+<text x="764.2" y="204" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">MIC SCK x2</text>
+<circle cx="495" cy="226" r="8" fill="#ffd43b" stroke="#0b1220"/>
+<text x="495" y="229.5" font-size="9" font-weight="700" fill="#191919" text-anchor="middle">13</text>
+<text x="471" y="230" font-size="11" font-weight="400" fill="#868e96" text-anchor="end" font-family="ui-monospace, Consolas, monospace">GPIO27</text>
+<circle cx="535" cy="226" r="8" fill="#343a40" stroke="#0b1220"/>
+<text x="535" y="229.5" font-size="9" font-weight="700" fill="#fff" text-anchor="middle">14</text>
+<text x="559" y="230" font-size="11" font-weight="700" fill="#191919" text-anchor="start" font-family="ui-monospace, Consolas, monospace">GND</text>
+<polyline points="618,226 625,226" fill="none" stroke="#adb5bd" stroke-width="1.5"/>
+<rect x="625" y="216" width="62.9" height="20" rx="10" fill="#e8590c" stroke="none" stroke-width="0"/>
+<text x="656.45" y="230" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">GPS GND</text>
+<circle cx="495" cy="252" r="8" fill="#ffd43b" stroke="#0b1220"/>
+<text x="495" y="255.5" font-size="9" font-weight="700" fill="#191919" text-anchor="middle">15</text>
+<text x="471" y="256" font-size="11" font-weight="400" fill="#868e96" text-anchor="end" font-family="ui-monospace, Consolas, monospace">GPIO22</text>
+<circle cx="535" cy="252" r="8" fill="#ffd43b" stroke="#0b1220"/>
+<text x="535" y="255.5" font-size="9" font-weight="700" fill="#191919" text-anchor="middle">16</text>
+<text x="559" y="256" font-size="11" font-weight="400" fill="#868e96" text-anchor="start" font-family="ui-monospace, Consolas, monospace">GPIO23</text>
+<circle cx="495" cy="278" r="8" fill="#f08c00" stroke="#0b1220"/>
+<text x="495" y="281.5" font-size="9" font-weight="700" fill="#191919" text-anchor="middle">17</text>
+<text x="471" y="282" font-size="11" font-weight="700" fill="#191919" text-anchor="end" font-family="ui-monospace, Consolas, monospace">3V3</text>
+<polyline points="405,278 412,278" fill="none" stroke="#adb5bd" stroke-width="1.5"/>
+<rect x="342.1" y="268" width="62.9" height="20" rx="10" fill="#e8590c" stroke="none" stroke-width="0"/>
+<text x="373.55" y="282" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">GPS VCC</text>
+<rect x="251.10000000000002" y="268" width="83.0" height="20" rx="10" fill="#7048e8" stroke="none" stroke-width="0"/>
+<text x="292.6" y="282" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">MIC VDD x2</text>
+<circle cx="535" cy="278" r="8" fill="#ffd43b" stroke="#0b1220"/>
+<text x="535" y="281.5" font-size="9" font-weight="700" fill="#191919" text-anchor="middle">18</text>
+<text x="559" y="282" font-size="11" font-weight="400" fill="#868e96" text-anchor="start" font-family="ui-monospace, Consolas, monospace">GPIO24</text>
+<circle cx="495" cy="304" r="8" fill="#ffd43b" stroke="#0b1220"/>
+<text x="495" y="307.5" font-size="9" font-weight="700" fill="#191919" text-anchor="middle">19</text>
+<text x="471" y="308" font-size="11" font-weight="400" fill="#868e96" text-anchor="end" font-family="ui-monospace, Consolas, monospace">GPIO10</text>
+<circle cx="535" cy="304" r="8" fill="#343a40" stroke="#0b1220"/>
+<text x="535" y="307.5" font-size="9" font-weight="700" fill="#fff" text-anchor="middle">20</text>
+<text x="559" y="308" font-size="11" font-weight="700" fill="#191919" text-anchor="start" font-family="ui-monospace, Consolas, monospace">GND</text>
+<polyline points="618,304 625,304" fill="none" stroke="#adb5bd" stroke-width="1.5"/>
+<rect x="625" y="294" width="76.30000000000001" height="20" rx="10" fill="#495057" stroke="none" stroke-width="0"/>
+<text x="663.15" y="308" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">SERVO GND</text>
+<circle cx="495" cy="330" r="8" fill="#ffd43b" stroke="#0b1220"/>
+<text x="495" y="333.5" font-size="9" font-weight="700" fill="#191919" text-anchor="middle">21</text>
+<text x="471" y="334" font-size="11" font-weight="400" fill="#868e96" text-anchor="end" font-family="ui-monospace, Consolas, monospace">GPIO9</text>
+<circle cx="535" cy="330" r="8" fill="#ffd43b" stroke="#0b1220"/>
+<text x="535" y="333.5" font-size="9" font-weight="700" fill="#191919" text-anchor="middle">22</text>
+<text x="559" y="334" font-size="11" font-weight="400" fill="#868e96" text-anchor="start" font-family="ui-monospace, Consolas, monospace">GPIO25</text>
+<circle cx="495" cy="356" r="8" fill="#ffd43b" stroke="#0b1220"/>
+<text x="495" y="359.5" font-size="9" font-weight="700" fill="#191919" text-anchor="middle">23</text>
+<text x="471" y="360" font-size="11" font-weight="400" fill="#868e96" text-anchor="end" font-family="ui-monospace, Consolas, monospace">GPIO11</text>
+<circle cx="535" cy="356" r="8" fill="#ffd43b" stroke="#0b1220"/>
+<text x="535" y="359.5" font-size="9" font-weight="700" fill="#191919" text-anchor="middle">24</text>
+<text x="559" y="360" font-size="11" font-weight="400" fill="#868e96" text-anchor="start" font-family="ui-monospace, Consolas, monospace">GPIO8</text>
+<circle cx="495" cy="382" r="8" fill="#343a40" stroke="#0b1220"/>
+<text x="495" y="385.5" font-size="9" font-weight="700" fill="#fff" text-anchor="middle">25</text>
+<text x="471" y="386" font-size="11" font-weight="700" fill="#191919" text-anchor="end" font-family="ui-monospace, Consolas, monospace">GND</text>
+<polyline points="405,382 412,382" fill="none" stroke="#adb5bd" stroke-width="1.5"/>
+<rect x="322.0" y="372" width="83.0" height="20" rx="10" fill="#c2255c" stroke="none" stroke-width="0"/>
+<text x="363.5" y="386" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">AMP GND x2</text>
+<circle cx="535" cy="382" r="8" fill="#ffd43b" stroke="#0b1220"/>
+<text x="535" y="385.5" font-size="9" font-weight="700" fill="#191919" text-anchor="middle">26</text>
+<text x="559" y="386" font-size="11" font-weight="400" fill="#868e96" text-anchor="start" font-family="ui-monospace, Consolas, monospace">GPIO7</text>
+<circle cx="495" cy="408" r="8" fill="#ffd43b" stroke="#0b1220"/>
+<text x="495" y="411.5" font-size="9" font-weight="700" fill="#191919" text-anchor="middle">27</text>
+<text x="471" y="412" font-size="11" font-weight="400" fill="#868e96" text-anchor="end" font-family="ui-monospace, Consolas, monospace">GPIO0</text>
+<circle cx="535" cy="408" r="8" fill="#ffd43b" stroke="#0b1220"/>
+<text x="535" y="411.5" font-size="9" font-weight="700" fill="#191919" text-anchor="middle">28</text>
+<text x="559" y="412" font-size="11" font-weight="400" fill="#868e96" text-anchor="start" font-family="ui-monospace, Consolas, monospace">GPIO1</text>
+<circle cx="495" cy="434" r="8" fill="#ffd43b" stroke="#0b1220"/>
+<text x="495" y="437.5" font-size="9" font-weight="700" fill="#191919" text-anchor="middle">29</text>
+<text x="471" y="438" font-size="11" font-weight="400" fill="#868e96" text-anchor="end" font-family="ui-monospace, Consolas, monospace">GPIO5</text>
+<circle cx="535" cy="434" r="8" fill="#343a40" stroke="#0b1220"/>
+<text x="535" y="437.5" font-size="9" font-weight="700" fill="#fff" text-anchor="middle">30</text>
+<text x="559" y="438" font-size="11" font-weight="400" fill="#868e96" text-anchor="start" font-family="ui-monospace, Consolas, monospace">GND</text>
+<circle cx="495" cy="460" r="8" fill="#ffd43b" stroke="#0b1220"/>
+<text x="495" y="463.5" font-size="9" font-weight="700" fill="#191919" text-anchor="middle">31</text>
+<text x="471" y="464" font-size="11" font-weight="400" fill="#868e96" text-anchor="end" font-family="ui-monospace, Consolas, monospace">GPIO6</text>
+<circle cx="535" cy="460" r="8" fill="#ffd43b" stroke="#0b1220"/>
+<text x="535" y="463.5" font-size="9" font-weight="700" fill="#191919" text-anchor="middle">32</text>
+<text x="559" y="464" font-size="11" font-weight="400" fill="#868e96" text-anchor="start" font-family="ui-monospace, Consolas, monospace">GPIO12</text>
+<circle cx="495" cy="486" r="8" fill="#ffd43b" stroke="#0b1220"/>
+<text x="495" y="489.5" font-size="9" font-weight="700" fill="#191919" text-anchor="middle">33</text>
+<text x="471" y="490" font-size="11" font-weight="400" fill="#868e96" text-anchor="end" font-family="ui-monospace, Consolas, monospace">GPIO13</text>
+<circle cx="535" cy="486" r="8" fill="#343a40" stroke="#0b1220"/>
+<text x="535" y="489.5" font-size="9" font-weight="700" fill="#fff" text-anchor="middle">34</text>
+<text x="559" y="490" font-size="11" font-weight="400" fill="#868e96" text-anchor="start" font-family="ui-monospace, Consolas, monospace">GND</text>
+<circle cx="495" cy="512" r="8" fill="#ffd43b" stroke="#0b1220"/>
+<text x="495" y="515.5" font-size="9" font-weight="700" fill="#191919" text-anchor="middle">35</text>
+<text x="471" y="516" font-size="11" font-weight="700" fill="#191919" text-anchor="end" font-family="ui-monospace, Consolas, monospace">GPIO19</text>
+<polyline points="405,512 412,512" fill="none" stroke="#adb5bd" stroke-width="1.5"/>
+<rect x="322.0" y="502" width="83.0" height="20" rx="10" fill="#c2255c" stroke="none" stroke-width="0"/>
+<text x="363.5" y="516" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">AMP LRC x2</text>
+<rect x="237.7" y="502" width="76.30000000000001" height="20" rx="10" fill="#7048e8" stroke="none" stroke-width="0"/>
+<text x="275.85" y="516" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">MIC WS x2</text>
+<circle cx="535" cy="512" r="8" fill="#ffd43b" stroke="#0b1220"/>
+<text x="535" y="515.5" font-size="9" font-weight="700" fill="#191919" text-anchor="middle">36</text>
+<text x="559" y="516" font-size="11" font-weight="400" fill="#868e96" text-anchor="start" font-family="ui-monospace, Consolas, monospace">GPIO16</text>
+<circle cx="495" cy="538" r="8" fill="#ffd43b" stroke="#0b1220"/>
+<text x="495" y="541.5" font-size="9" font-weight="700" fill="#191919" text-anchor="middle">37</text>
+<text x="471" y="542" font-size="11" font-weight="400" fill="#868e96" text-anchor="end" font-family="ui-monospace, Consolas, monospace">GPIO26</text>
+<circle cx="535" cy="538" r="8" fill="#ffd43b" stroke="#0b1220"/>
+<text x="535" y="541.5" font-size="9" font-weight="700" fill="#191919" text-anchor="middle">38</text>
+<text x="559" y="542" font-size="11" font-weight="700" fill="#191919" text-anchor="start" font-family="ui-monospace, Consolas, monospace">GPIO20</text>
+<polyline points="618,538 625,538" fill="none" stroke="#adb5bd" stroke-width="1.5"/>
+<rect x="625" y="528" width="76.30000000000001" height="20" rx="10" fill="#7048e8" stroke="none" stroke-width="0"/>
+<text x="663.15" y="542" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">MIC SD x2</text>
+<circle cx="495" cy="564" r="8" fill="#343a40" stroke="#0b1220"/>
+<text x="495" y="567.5" font-size="9" font-weight="700" fill="#fff" text-anchor="middle">39</text>
+<text x="471" y="568" font-size="11" font-weight="700" fill="#191919" text-anchor="end" font-family="ui-monospace, Consolas, monospace">GND</text>
+<polyline points="405,564 412,564" fill="none" stroke="#adb5bd" stroke-width="1.5"/>
+<rect x="322.0" y="554" width="83.0" height="20" rx="10" fill="#7048e8" stroke="none" stroke-width="0"/>
+<text x="363.5" y="568" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">MIC GND x2</text>
+<circle cx="535" cy="564" r="8" fill="#ffd43b" stroke="#0b1220"/>
+<text x="535" y="567.5" font-size="9" font-weight="700" fill="#191919" text-anchor="middle">40</text>
+<text x="559" y="568" font-size="11" font-weight="700" fill="#191919" text-anchor="start" font-family="ui-monospace, Consolas, monospace">GPIO21</text>
+<polyline points="618,564 625,564" fill="none" stroke="#adb5bd" stroke-width="1.5"/>
+<rect x="625" y="554" width="83.0" height="20" rx="10" fill="#c2255c" stroke="none" stroke-width="0"/>
+<text x="666.5" y="568" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">AMP DIN x2</text>
+<text x="20" y="606" font-size="12" font-weight="400" fill="#191919" text-anchor="start">x2: both boards join on that pin. MIC SD is shared: L/R tied to GND on one mic and to 3V3 on the other.</text>
+<text x="20" y="626" font-size="12" font-weight="400" fill="#191919" text-anchor="start">Not on the header: USB-C power from the UPS, screen on CAM/DISP 0, camera on CAM/DISP 1, both ESP32-C3 boards on USB.</text>
+<text x="20" y="646" font-size="12" font-weight="600" fill="#191919" text-anchor="start">Microphones take 3.3 V only. Any GND pin will do for a ground.</text>
+</svg>

@@ -61,7 +61,8 @@ Raspberry Pi 5). The firmware and `pieye.py` expect exactly these pins.
 | 32 | GPIO12 (TXD4) | LD2410C RX *(planned)* |
 | 33 | GPIO13 (RXD4) | LD2410C TX *(planned)* |
 
-The DSI screen and the camera use their own ribbon connectors, not the header.
+The DSI screen and the camera use their own ribbon connectors, not the header. In the
+[robot body](robot.md#wiring) the header is wired differently.
 
 `/boot/firmware/config.txt`:
 

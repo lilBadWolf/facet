@@ -125,6 +125,7 @@ docs/            what we run, architecture, hardware, wiring, capabilities, face
 - [Architecture](docs/architecture.md): how the pieces fit, cameras, rooms, people and voices, and the latency budget
 - [Hardware](docs/hardware.md): the board, its pin map, and what to verify on arrival
 - [Wiring](docs/wiring.md): the sensors on a SenseBot (ESP32-C3 Super Mini) and on piFacet's Raspberry Pi
+- [Robot](docs/robot.md): a balancing body for piFacet: CAD and print files, hardware list, wiring and assembly (designed, not built yet)
 - [Capabilities & ideas](docs/capabilities.md): the board's sweet spots, and the C3 Super Mini and Pi plan
 - [Tools (MCP)](docs/tools.md): personas look things up (time, web, Wikipedia, math) via an MCP server on the LAN, and what Facet uses from it
 - [Face engine](docs/face-engine.md): rigs, springs, lip-sync, and the device rendering plan
