@@ -35,6 +35,8 @@
     display:flex; align-items:center; justify-content:center; }
   .view img { width:100%; height:100%; object-fit:contain; display:block; }
   .view .idle { position:absolute; color:var(--muted); }
+  .view.still .idle { bottom:10px; right:10px; padding:3px 9px; border-radius:999px; font-size:12px; color:var(--ink);
+    background:#000a; border:1px solid var(--line); }
   .badge { position:absolute; top:10px; left:10px; padding:3px 9px; border-radius:999px; font-size:12px; background:#000a; border:1px solid var(--line); }
   .badge.on { color:#000; background:var(--warn); border-color:var(--warn); }
   .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:10px; }
@@ -69,6 +71,9 @@
   #known li { display:flex; align-items:center; justify-content:space-between; padding:6px 10px; margin:4px 0;
     border:1px solid var(--line); border-radius:8px; background:var(--panel); font-size:14px; }
   #known li button { padding:2px 8px; font-size:12px; }
+  /* Shown inside another dashboard (/?embed, piFacet's Camera tab), which has its own header. */
+  .embed header { display:none; }
+  @media (max-width:1012px) { .embed .page { padding-right:66px; } }   /* clear of the gear */
   #toast { position:fixed; bottom:18px; left:50%; transform:translateX(-50%); background:var(--panel); border:1px solid var(--line);
     padding:8px 16px; border-radius:10px; opacity:0; transition:opacity .3s; z-index:4; pointer-events:none; }
   #toast.show { opacity:1; }
@@ -90,9 +95,9 @@
 
   <details class="sec" id="s-live" open>
     <summary><h2>Live</h2><span class="note" id="fps"></span></summary>
-    <div class="view">
+    <div class="view" id="view">
       <span class="idle" id="idle">Paused</span>
-      <img id="live" alt="">
+      <img id="live" alt="" hidden>
       <span class="badge" id="motionBadge">Motion: off</span>
     </div>
     <div class="row">
@@ -109,7 +114,7 @@
     <label class="range">Room counts as empty after <output data-for="quiet_min"></output>
       <input type="range" min="1" max="30" data-cam="quiet_min"></label>
     <label>Tool server <input type="url" data-cam="tools" placeholder="http://192.168.1.10:8282"></label>
-    <label>Belongs to (one enclosure: only this Facet hears its motion; empty: the whole room)
+    <label id="facetRow">Belongs to (one enclosure: only this Facet hears its motion; empty: the whole room)
       <input data-cam="facet" list="facetList" maxlength="32" placeholder="the room"></label><datalist id="facetList"></datalist>
     <div class="meter"><div id="motionMeter"></div></div>
     <p class="muted" id="motionInfo"></p>
@@ -177,6 +182,7 @@
 <script>
 const $ = id => document.getElementById(id);
 let info = null, playing = false, editing = false;
+document.documentElement.classList.toggle('embed', new URLSearchParams(location.search).has('embed'));
 
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2500); }
 
@@ -220,10 +226,32 @@ async function api(path, body, method) {
 
 function setPlaying(on) {
   playing = on;
-  $('live').src = on ? '/stream?t=' + Date.now() : '';
-  $('idle').style.display = on ? 'none' : '';
   $('playBtn').textContent = on ? 'Pause' : 'Watch live';
+  $('idle').hidden = on;
+  if (on) { $('live').hidden = false; $('live').src = '/stream?t=' + Date.now(); } else still();
 }
+
+// Not watching live: one picture, taken when the preview comes into view and on Pause. Pointing the
+// image at it also ends the stream; the last frame stays up until the picture arrives.
+function still() {
+  if (playing) return;
+  $('live').src = '/capture?t=' + Date.now();
+}
+$('live').onload = () => {
+  $('live').hidden = false;
+  if (playing) return;
+  $('view').classList.add('still');
+  $('idle').textContent = 'Paused · ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+};
+$('live').onerror = () => {
+  if (playing) { setTimeout(() => playing && setPlaying(true), 2000); return; }
+  $('live').hidden = true;
+  $('view').classList.remove('still');
+  $('idle').textContent = 'Paused · no picture';
+};
+let inView = false;
+new IntersectionObserver(es => { inView = es[es.length - 1].isIntersecting; if (inView) still(); }).observe($('view'));
+document.addEventListener('visibilitychange', () => { if (!document.hidden && inView) still(); });
 
 const SHOW = { quiet_min: v => `${v} min`, light: v => v ? `${v}%` : 'off', quality: v => v,
   brightness: v => (v > 0 ? '+' : '') + v, contrast: v => (v > 0 ? '+' : '') + v, saturation: v => (v > 0 ? '+' : '') + v };
@@ -239,6 +267,7 @@ function fillCam(c) {
   }
   $('sensor').textContent = c.ok ? c.sensor : 'not working';
   $('lightRow').hidden = !('light' in c);   // a Pi camera has no light
+  $('facetRow').hidden = !('facet' in c);   // nor a Facet of its own
 }
 
 function ago(s) { return s < 0 ? 'never' : s < 60 ? `${s} s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`; }
@@ -297,7 +326,7 @@ async function loadFacets() {
 }
 setTimeout(loadFacets, 1500); setInterval(loadFacets, 30000);
 async function refresh() {
-  try { info = await api('/api/info'); render(); } catch (e) { $('status').textContent = 'not answering'; }
+  try { info = await api('/api/info'); render(); } catch (e) { $('status').textContent = $('fps').textContent = 'not answering'; }
 }
 
 for (const el of document.querySelectorAll('[data-cam]')) {
@@ -330,7 +359,6 @@ $('savePin').onclick = () => { const p = $('newPin').value;
   api('/api/pin', { pin: p }).then(() => { if (p) sessionStorage.setItem('eyebotPin', p); else sessionStorage.removeItem('eyebotPin');
     $('newPin').value = ''; toast(p ? 'PIN set' : 'PIN removed'); refresh(); }).catch(e => toast(e.message)); };
 $('restartBtn').onclick = () => { if (confirm('Restart this EyeBot?')) api('/api/restart', {}).then(() => toast('Restarting…')).catch(e => toast(e.message)); };
-$('live').onerror = () => { if (playing) setTimeout(() => playing && setPlaying(true), 2000); };
 
 refresh();
 setInterval(refresh, 2000);
