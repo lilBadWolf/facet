@@ -65,7 +65,9 @@ static esp_err_t send_frame(const uint8_t *mac, uint8_t type, uint8_t role, cons
 static void send_beacon(void)
 {
     link_beacon_t b = { .uptime_ms = (uint32_t)(esp_timer_get_time() / 1000) };
-    strlcpy(b.name, "facet", sizeof(b.name));   // TODO: the device-name setting (M3)
+    char host[DEVICE_NAME_MAX + 8];
+    net_host(host, sizeof(host));
+    strlcpy(b.name, host, sizeof(b.name));      // a long one is cut: nodes compare that much of it
     send_frame(BROADCAST, LINK_BEACON, LINK_ROLE_ANY, &b, sizeof(b));
 }
 
@@ -169,6 +171,7 @@ static void link_task(void *arg)
 
 esp_err_t link_start(void)
 {
+    net_name();     // read from flash now: link_task's stack is in PSRAM, where flash can't be read
     s_lock = xSemaphoreCreateMutex();
     s_rx = xQueueCreate(16, sizeof(rx_t));
     esp_err_t err = esp_now_init();

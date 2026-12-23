@@ -559,7 +559,7 @@ function render() {
   $("tofCard").classList.toggle("off", !d.ok);
   $("climCard").classList.toggle("off", !cl.ok);
   $("gpsCard").classList.toggle("off", !gp.ok);
-  $("chips").innerHTML = [["climate", cl.ok], ["presence", r.ok], ["distance", d.ok], ["location", gp.ok], ["fix", gp.fix], ["pps", gp.pps?.pulsing], ["face", ln.here]]
+  $("chips").innerHTML = [["climate", cl.ok], ["presence", r.ok], ["distance", d.ok], ["location", gp.ok], ["fix", gp.fix], ["pps", gp.pps?.pulsing], ["direct link", ln.here]]
     .map(([n, on]) => `<span class="chip ${on ? "on" : ""}">${n}</span>`).join("");
   $("up").textContent = `up ${dur(L.uptime)}${L.rssi ? ` · ${L.rssi} dBm` : ""}`;
   // radar
@@ -639,7 +639,7 @@ function renderInfo() {
   if (!info) return;
   $("name").textContent = info.name;
   document.title = info.name;
-  $("where").textContent = [info.room || "no room set", s0(info).facet ? `belongs to ${s0(info).facet}` : "belongs to no Facet yet", info.host + ".local"].join(" · ");
+  $("where").textContent = [info.room || "no room set", s0(info).facet ? `belongs to ${s0(info).facet}` : "belongs to no Facet yet"].join(" · ");
   kv($("devKv"), [["Firmware", info.firmware], ["IP", info.wifi?.ip], ["Network", info.wifi?.current], ["Free memory", `${Math.round(info.heap / 1024)} KB`]]);
   const s = info.settings || {};
   for (const [id, v] of [["fFacet", s.facet], ["fName", info.name], ["fRoom", info.room], ["fDesc", info.desc], ["fTools", s.tools], ["fQuiet", s.quiet_min]])

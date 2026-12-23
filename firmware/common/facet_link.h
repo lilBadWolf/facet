@@ -53,7 +53,7 @@ typedef struct __attribute__((packed)) {
 } link_hdr_t;
 
 typedef struct __attribute__((packed)) {
-    char     name[LINK_NAME_LEN];   // the face's device name (its mDNS hostname)
+    char     name[LINK_NAME_LEN];   // the face's mDNS hostname, cut to 15 characters
     uint32_t uptime_ms;
 } link_beacon_t;
 

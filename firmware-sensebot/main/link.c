@@ -4,8 +4,8 @@
 // Unlike the firmware-node template, the SenseBot is on Wi-Fi, so it can't sweep channels to
 // find the face: the radio stays on its router's channel. It hears a face that's on the same
 // channel (the same network, as a rule), and pairs only with the Facet it belongs to (the setting
-// "facet", e.g. "PDQ-88B-1"). A board's beacon carries its hostname ("facet"), not its Facet name,
-// so the SenseBot looks its Facet up over mDNS (_facet._tcp instance -> hostname) and matches the
+// "facet", e.g. "PDQ-88B-1"). A board's beacon carries its hostname ("pdq-88b-1-facet",
+// cut to 15 characters), not its Facet name, so the SenseBot looks its Facet up over mDNS (_facet._tcp instance -> hostname) and matches the
 // beacon against either. The pairing is kept in NVS "link". It says hello
 // every 2 s, and sends events:
 //   {"presence":"arrived"|"empty","room":"office"}        when the tool server couldn't be told
@@ -83,7 +83,12 @@ bool link_name_is_facet(const char *name)
     squash(a, sizeof(a), name);
     squash(b, sizeof(b), s.facet);
     squash(c, sizeof(c), known_host());
-    return b[0] && a[0] && (!strcmp(a, b) || (c[0] && !strcmp(a, c)));
+    if (b[0] && a[0] && (!strcmp(a, b) || (c[0] && !strcmp(a, c)))) return true;
+    // A beacon has room for only the start of a long hostname: compare that much.
+    char cut[LINK_NAME_LEN];
+    strlcpy(cut, known_host(), sizeof(cut));
+    squash(c, sizeof(c), cut);
+    return b[0] && strlen(name) == LINK_NAME_LEN - 1 && c[0] && !strcmp(a, c);
 }
 
 static const char *txt_of(const mdns_result_t *r, const char *key)

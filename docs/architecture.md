@@ -354,7 +354,7 @@ Build like the EyeBot (`idf.py set-target esp32c3 && idf.py build`); flash with 
 - **ESP-NOW, only as a fallback**: while the tool server answers, the SenseBot sends nothing over
   ESP-NOW. When it can't (no Wi-Fi), presence goes straight to its Facet board as a `senses`
   node (`{"presence": "arrived" | "empty"}`, which the board's `link.c` hands to the brain like
-  a camera's arrival). A board beacons its hostname, not its Facet name, so the SenseBot looks the
+  a camera's arrival). A board beacons its hostname (the first 15 characters), not its Facet name, so the SenseBot looks the
   name up over mDNS (and follows an EyeBot's `facet` one hop) and keeps the answer in NVS; offline
   for 45 s, it sweeps the Wi-Fi channels to find the board.
 - **GPS**: the clock is set from it, and 60 good fixes averaged are kept as the place (NVS).
