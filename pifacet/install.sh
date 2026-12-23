@@ -30,8 +30,14 @@ if (( $(cat /proc/sys/net/ipv4/ip_unprivileged_port_start) > 554 )); then
   sudo /usr/sbin/sysctl -q -p /etc/sysctl.d/60-pifacet-ports.conf
 fi
 
-# Sound through PipeWire: a USB microphone (or speaker) plugged in becomes the default by itself,
-# and Chromium finds it through pipewire-pulse.
+# Sound through PipeWire: a USB microphone plugged in becomes the default by itself, and any USB
+# speaker becomes the default output, ahead of HDMI (51-pifacet-speakers.conf); Chromium finds
+# them through pipewire-pulse. bash ~/pifacet/speakers.sh [test] shows what it found.
+mkdir -p ~/.config/wireplumber/wireplumber.conf.d
+if ! cmp -s 51-pifacet-speakers.conf ~/.config/wireplumber/wireplumber.conf.d/51-pifacet-speakers.conf; then
+  cp 51-pifacet-speakers.conf ~/.config/wireplumber/wireplumber.conf.d/
+  systemctl --user restart wireplumber 2>/dev/null || true
+fi
 systemctl --user enable --now pipewire pipewire-pulse wireplumber
 
 # The camera and the face's page server: user services, running without a login.

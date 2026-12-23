@@ -12,6 +12,7 @@ tar -cz --exclude=web/firmware \
   web \
   -C pifacet pieye.py oled.py webserve.py invisible_cursor.py kiosk_watchdog.py \
     pieye.service oled.service pifacet-web.service pifacet-kiosk.service pifacet-watchdog.service install.sh boot \
+    51-pifacet-speakers.conf speakers.sh \
   -C "$root/firmware-eyebot/main" dashboard.html |
   ssh "$host" 'mkdir -p ~/pifacet && rm -rf ~/pifacet/web && tar -xz -C ~/pifacet &&
     if [ -f ~/pifacet/pack.json ]; then cp ~/pifacet/pack.json ~/pifacet/web/pack.json; fi'
