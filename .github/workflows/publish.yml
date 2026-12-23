@@ -206,12 +206,15 @@ jobs:
           releaseBody: ${{ env.RELEASE_BODY }}
           releaseDraft: false
           prerelease: false
+          # finish writes the one latest.json; the platforms writing theirs at once is what raced
+          uploadUpdaterJson: false
           args: ${{ matrix.args }}
 
   finish:
     # Once every platform is up: one latest.json for the updater (the matrix jobs race to write
     # theirs), and the firmware image beside the installers.
     needs: desktop
+    if: ${{ !cancelled() }}   # one platform failing still gets the others an updater and the firmware
     runs-on: ubuntu-latest
     permissions:
       contents: write
