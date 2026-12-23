@@ -25,7 +25,10 @@
       "allow": [
         {
           "url": "https://login.tailscale.com/*"
-        }
+        },
+        { "url": "http://*.local/*" },
+        { "url": "http://192.168.*/*" },
+        { "url": "http://10.*/*" }
       ]
     }
   ]

@@ -364,8 +364,13 @@ Build like the EyeBot (`idf.py set-target esp32c3 && idf.py build`); flash with 
   board it belongs to (found over mDNS, through an EyeBot if need be) for `GET /api/sensors`
   once a second and shows it as the **Facet board** card: tilt (a horizon), battery or USB,
   the power chip's and IMU's temperatures, the microphone's level and how fast it's turning.
+- **Radar views**: a scope of the radar's own view (±60°) with its range bands glowing by energy, the
+  laser's narrow beam to what it hits, and fading arcs where things were; and **Range over time**, a
+  waterfall (distance across, two minutes down) of what the radar felt, moving or still, with the
+  laser's hits. The LD2410C knows how far, not which way, so nothing is drawn at an angle.
 - **Cards** on the dashboard fold by their heading and move by their grip (⋮⋮); the browser
-  remembers both, and **Reset layout** puts them back. Every device dashboard works this way.
+  remembers both, and **Reset layout** puts them back. Folded, a card keeps one line per heading
+  with what it says now ("OCCUPIED · for 26s"). Every device dashboard works this way.
 - **Updates over Wi-Fi**: `POST /api/ota`, as on an EyeBot.
 - The console is on USB-Serial-JTAG (UART0 is the GPS's), so the web flasher's Wi-Fi setup
   (Improv) talks over the USB port.

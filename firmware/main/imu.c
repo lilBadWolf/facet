@@ -63,6 +63,14 @@ esp_err_t imu_init(void)
     return ESP_OK;
 }
 
+bool imu_gravity(float g[3])
+{
+    uint8_t b[6];
+    if (!s_dev || rd(REG_TEMP_L + 2, b, sizeof(b))) return false;
+    for (int i = 0; i < 3; i++) g[i] = (int16_t)(b[2 * i] | (b[2 * i + 1] << 8)) / 8192.0f;
+    return true;
+}
+
 cJSON *imu_json(void)
 {
     if (!s_dev) return NULL;

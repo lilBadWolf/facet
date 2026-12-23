@@ -166,6 +166,31 @@ esp_err_t dev_set_flag(dev_flag_t f, bool on)
     return ESP_OK;
 }
 
+// Which way the face is turned: -1 by the IMU (the default), else 0..3 quarter turns clockwise,
+// fixed. A u8 in NVS ("rot", 255 or missing: by the IMU).
+static int s_rot = -2;
+
+int dev_rotation(void)
+{
+    if (s_rot == -2) { int v = load("rot", 255, 0, 3); s_rot = v > 3 ? -1 : v; }
+    return s_rot;
+}
+
+esp_err_t dev_set_rotation(int r)
+{
+    if (r < -1 || r > 3) return ESP_ERR_INVALID_ARG;
+    if (dev_rotation() == r) return ESP_OK;
+    nvs_handle_t h;
+    esp_err_t err = nvs_open("dev", NVS_READWRITE, &h);
+    if (err != ESP_OK) return err;
+    err = nvs_set_u8(h, "rot", r < 0 ? 255 : r);
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    if (err != ESP_OK) return err;
+    s_rot = r;
+    return ESP_OK;
+}
+
 // Which tools the chat model gets (brain.c tools_mode): 0 none, 1 the short list, 2 all; -1
 // until set on this board (Devices page), when the pack's tools.mode rules. A u8 in NVS.
 static int s_tmode = -2;

@@ -35,7 +35,9 @@ The QMI8658 (accelerometer + gyro) enables cheap, delightful interactions:
 - **Pick it up** to wake it from screensaver.
 - **Tilt**: the eyes counter-rotate to stay level, like a real head.
 - **Tap** gestures (double-tap to talk).
-- **Orientation**: rotate the UI if it's mounted sideways in a body.
+- **Orientation** (done): the face turns with the board, a quarter turn at a time, once it's clearly on
+  a new edge. LVGL draws it turned and each strip is turned before it's sent; the CO5300's own
+  MADCTL turn can't be undone once set. `POST /api/device {"rotation": "auto" | 0 | 90 | 180 | 270}`.
 
 Read today: `GET /api/sensors` (open, no PIN) gives the IMU's tilt (`pitch`, `roll`), raw
 `accel_g` and `gyro_dps` (the gyro's bias is measured at start), `turning_dps` and its

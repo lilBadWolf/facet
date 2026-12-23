@@ -140,7 +140,9 @@ Audio never leaves the device until the wake word is heard.
 - [x] Board sensors at `GET /api/sensors` (IMU, PMU, microphone level), shown on its SenseBot's dashboard
 - [x] Towns offline: the tool server's `/town` answers from GeoNames, for SenseBots and the Pi
 - [x] Device dashboards' cards fold and move, remembered per browser
-- [ ] Turn the face with the board (IMU decides which way is down)
+- [x] Turn the face with the board (IMU decides which way is down; `rotation` auto/0/90/180/270 in `/api/device`)
+- [x] Devices page tabs: Facets, EyeBots, SenseBots, and a way to the Flasher
+- [ ] SenseBot room map: the laser on a servo sweep, an LD2450 for people's positions (parts due)
 - [ ] Test the SenseBot's ESP-NOW fallback end to end (Wi-Fi off)
 - [ ] Node profiles: servo / DC motor / WS2812
 - [ ] Action tags in persona output (`[nod]`, `[turn:left]`) → ESP-NOW commands

@@ -91,8 +91,9 @@ pub struct Device {
     pub info: serde_json::Value,
 }
 
-/// Find Facet boards: port 80, asked for /api/info, which answers {"device":"facet", …}
-/// (firmware/main/server.c). Studio sends personas to the one picked.
+/// Find Facet boards, EyeBots and SenseBots: port 80, asked for /api/info, which answers
+/// {"device":"facet" | "eyebot" | "sensebot", …}. Studio sends personas to the Facet picked; the
+/// Devices page lists the others on their own tabs.
 pub async fn scan_devices() -> Vec<Device> {
     let open = listening(&[80]).await;
     let client = match reqwest::Client::builder().timeout(ASK).build() {
@@ -105,7 +106,7 @@ pub async fn scan_devices() -> Vec<Device> {
             async move {
                 let body = client.get(format!("http://{addr}/api/info")).send().await.ok()?.bytes().await.ok()?;
                 let info: serde_json::Value = serde_json::from_slice(&body).ok()?;
-                (info.get("device")?.as_str()? == "facet").then(|| Device { address: addr.ip().to_string(), info })
+                matches!(info.get("device")?.as_str()?, "facet" | "eyebot" | "sensebot").then(|| Device { address: addr.ip().to_string(), info })
             }
         })
         .buffer_unordered(32)

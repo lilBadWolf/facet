@@ -88,6 +88,19 @@
   .srv-row .btn { padding: 3px 9px; }
   #srv-fallback-more, #tsc-fallback-more { margin-left: 26px; }
   #srv-state.err, #tsc-state.err { color: #ff8a80; }
+  /* tabs: Facets, EyeBots, SenseBots; the Flasher is its own page */
+  .tabs { display: flex; gap: 6px; align-items: center; flex-basis: 100%; }
+  .tabs [role=tab] { padding: 6px 14px; border-radius: 999px; border: 1px solid var(--line); background: transparent;
+    color: var(--muted); cursor: pointer; font: inherit; font-size: 14px; }
+  .tabs [role=tab]:hover { color: var(--ink); }
+  .tabs [role=tab][aria-selected=true] { color: #000; background: var(--accent); border-color: var(--accent); }
+  .tabs .flasher { margin-left: auto; text-decoration: none; font-size: 14px; }
+  .node { display: flex; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+  .node:first-child { border-top: 0; }
+  .node .who { flex: 1; min-width: 0; }
+  .node .who b { display: block; }
+  .node .who small { color: var(--muted); font-size: 12px; }
+  .node .off { color: #ffcc80; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -96,8 +109,27 @@
   <a class="back" href="index.html">‹ Face</a>
   <h1>Devices</h1>
   <p id="dev-msg" role="status"></p>
+  <nav class="tabs" role="tablist" aria-label="Kinds of device">
+    <button role="tab" type="button" data-tab="facets" aria-selected="true">Facets</button>
+    <button role="tab" type="button" data-tab="eyebot" aria-selected="false">EyeBots</button>
+    <button role="tab" type="button" data-tab="sensebot" aria-selected="false">SenseBots</button>
+    <a class="btn flasher" href="flash.html" title="Put firmware on a Facet board, an EyeBot or a SenseBot over USB">Flasher ›</a>
+  </nav>
 </div>
-<main>
+<main id="tab-nodes" hidden>
+  <section class="card wide" aria-labelledby="nodes-title">
+    <h2 id="nodes-title">Your EyeBots</h2>
+    <div id="nodes-list"></div>
+    <div class="dev-row">
+      <label class="f">Address on your Wi-Fi (type one to add it)
+        <input id="node-addr" placeholder="192.168.1.70" spellcheck="false" autocomplete="off"></label>
+      <button class="btn" id="node-add" type="button">Add</button>
+      <button class="btn" id="node-scan" type="button">Find</button>
+    </div>
+    <p class="hint" id="nodes-hint"></p>
+  </section>
+</main>
+<main id="tab-facets">
   <section class="card wide" aria-labelledby="pick-title">
     <h2 id="pick-title">Your Facets</h2>
     <div class="dev-item" id="this-pc-row"><button class="btn" id="this-pc" type="button"><span id="this-pc-name">This computer</span>

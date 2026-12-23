@@ -713,3 +713,103 @@ for (const sec of document.querySelectorAll("main > section.card")) {
 picker.show();
 if (location.hash === "#send") { if (canFind) picker.find(); else refresh(); }
 else { pickLocal(); if (canFind) picker.find(false).then(() => local && picker.clear()); }
+
+// ---- tabs: Facets (everything above), EyeBots, SenseBots ----
+// An EyeBot or SenseBot keeps its settings on its own dashboard (its address in a browser), so
+// its tab lists them (found on the Wi-Fi by the desktop app, or added by address) and opens that.
+const TAB_KEY = "facet.devices.tab", NODES_KEY = "facet.devices.nodes";
+const NODE_WORDS = {
+  eyebot: { title: "Your EyeBots", one: "EyeBot", hint: "ESP32-CAM cameras. Each one's dashboard has its live view, its room, which Facet it belongs to, its Wi-Fi and its firmware." },
+  sensebot: { title: "Your SenseBots", one: "SenseBot", hint: "Sensor stations (radar, distance, climate, GPS). Each one's dashboard has its readings, its room, which Facet or EyeBot it belongs to, its Wi-Fi and its firmware." },
+};
+let nodeTab = "eyebot", nodesFound = [];
+const savedNodes = () => { try { return JSON.parse(localStorage.getItem(NODES_KEY)) || []; } catch { return []; } };
+const openUrl = (url) => window.__TAURI__?.core?.invoke ? window.__TAURI__.core.invoke("plugin:opener|open_url", { url }).catch(() => window.open(url, "_blank")) : window.open(url, "_blank");
+
+function showTab(tab) {
+  for (const b of document.querySelectorAll(".tabs [role=tab]")) b.setAttribute("aria-selected", String(b.dataset.tab === tab));
+  $("tab-facets").hidden = tab !== "facets";
+  $("tab-nodes").hidden = tab === "facets";
+  localStorage.setItem(TAB_KEY, tab);
+  if (tab === "facets") return;
+  nodeTab = tab;
+  $("nodes-title").textContent = NODE_WORDS[tab].title;
+  $("nodes-hint").textContent = NODE_WORDS[tab].hint + (canFind ? "" : " The desktop app finds them on the Wi-Fi; here, type an address.");
+  $("node-scan").hidden = !canFind;
+  renderNodes();
+  if (canFind && !nodesFound.length) findNodes();
+  else refreshSaved();
+}
+
+function renderNodes() {
+  const list = nodesFound.filter((d) => d.info?.device === nodeTab).sort((a, b) => (a.info.name || "").localeCompare(b.info.name || ""));
+  const el = $("nodes-list");
+  el.replaceChildren(...list.map((d) => {
+    const i = d.info, owner = i.device === "eyebot" ? i.camera?.facet : i.settings?.facet;
+    const row = document.createElement("div"); row.className = "node";
+    const who = document.createElement("div"); who.className = "who";
+    const b = document.createElement("b"); b.textContent = i.name || d.address;
+    const sm = document.createElement("small");
+    sm.textContent = [i.room || "no room", owner ? `belongs to ${owner}` : "belongs to no Facet", i.firmware && `firmware ${i.firmware}`, i.host ? `${i.host}.local` : d.address].filter(Boolean).join(" · ");
+    if (d.off) { const o = document.createElement("span"); o.className = "off"; o.textContent = " · not answering"; sm.append(o); }
+    who.append(b, sm);
+    const open = document.createElement("button"); open.className = "btn primary"; open.type = "button"; open.textContent = "Open dashboard";
+    open.onclick = () => openUrl(`http://${d.address}/`);
+    row.append(who, open);
+    if (savedNodes().includes(d.address)) {
+      const x = document.createElement("button"); x.className = "btn"; x.type = "button"; x.textContent = "Forget"; x.title = "Take it off this list";
+      x.onclick = () => { localStorage.setItem(NODES_KEY, JSON.stringify(savedNodes().filter((a) => a !== d.address))); nodesFound = nodesFound.filter((n) => n !== d); renderNodes(); };
+      row.append(x);
+    }
+    return row;
+  }));
+  if (!list.length) { const p = document.createElement("p"); p.className = "hint"; p.textContent = `No ${NODE_WORDS[nodeTab].one}s yet.`; el.append(p); }
+}
+
+async function askNode(address) {
+  const r = await fetch(`http://${address}/api/info`, { signal: AbortSignal.timeout(3000) });
+  const info = await r.json();
+  if (info.device !== "eyebot" && info.device !== "sensebot") throw new Error(info.device === "facet" ? "that's a Facet board (Facets tab)" : "not an EyeBot or SenseBot");
+  return { address, info };
+}
+function keep(d) { nodesFound = [...nodesFound.filter((n) => n.address !== d.address), d]; }
+
+// The ones added by address: asked again each time the tab opens (one that's off says so).
+async function refreshSaved() {
+  await Promise.all(savedNodes().map(async (a) => {
+    try { keep(await askNode(a)); }
+    catch { const was = nodesFound.find((n) => n.address === a); if (was) was.off = true; }
+  }));
+  renderNodes();
+}
+
+async function findNodes() {
+  $("node-scan").disabled = true;
+  say(`Looking for ${NODE_WORDS[nodeTab].one}s on the Wi-Fi…`);
+  try {
+    const all = await window.__TAURI__.core.invoke("scan_devices");
+    for (const d of all) if (d.info?.device === "eyebot" || d.info?.device === "sensebot") keep(d);
+    await refreshSaved();
+    const n = nodesFound.filter((d) => d.info?.device === nodeTab).length;
+    say(n ? `Found ${n} ${NODE_WORDS[nodeTab].one}${n === 1 ? "" : "s"}.` : `No ${NODE_WORDS[nodeTab].one} answered. Check it's on the same Wi-Fi, or type its address.`, !n);
+  } catch (e) { say(`Couldn't look for devices: ${e.message || e}`, true); }
+  finally { $("node-scan").disabled = false; }
+}
+
+$("node-scan").onclick = findNodes;
+$("node-add").onclick = async () => {
+  const a = $("node-addr").value.trim().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+  if (!a) return;
+  $("node-add").disabled = true;
+  try {
+    const d = await askNode(a);
+    localStorage.setItem(NODES_KEY, JSON.stringify([...new Set([...savedNodes(), a])]));
+    keep(d); $("node-addr").value = "";
+    if (d.info.device !== nodeTab) showTab(d.info.device); else renderNodes();
+    say(`Added ${d.info.name || a}.`);
+  } catch (e) { say(`Couldn't reach a device at ${a}: ${e.message || e}`, true); }
+  finally { $("node-add").disabled = false; }
+};
+$("node-addr").addEventListener("keydown", (e) => { if (e.key === "Enter") $("node-add").click(); });
+for (const b of document.querySelectorAll(".tabs [role=tab]")) b.onclick = () => showTab(b.dataset.tab);
+showTab(location.hash === "#send" ? "facets" : new URLSearchParams(location.search).get("tab") || localStorage.getItem(TAB_KEY) || "facets");

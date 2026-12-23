@@ -166,6 +166,9 @@ static esp_err_t on_info(httpd_req_t *req)
     int tm = tools_mode();
     cJSON_AddStringToObject(o, "tools_mode", tm == 2 ? "all" : tm == 1 ? "few" : "none");   // this board's, else the pack's
     cJSON_AddBoolToObject(o, "pin", *dev_pin() != 0);
+    if (dev_rotation() < 0) cJSON_AddStringToObject(o, "rotation", "auto");    // which way the face is turned
+    else cJSON_AddNumberToObject(o, "rotation", dev_rotation() * 90);
+    cJSON_AddNumberToObject(o, "turned", face_rotation() * 90);
     brain_servers_info(o);
     mcp_servers_info(o);
     // Why it last started (a surprise restart shows here: "panic", "brownout", "watchdog").
@@ -232,7 +235,12 @@ static esp_err_t on_sensors(httpd_req_t *req)
     cJSON *o = cJSON_CreateObject(), *p = pmu_json(), *m = imu_json();
     cJSON_AddStringToObject(o, "name", net_name());
     if (p) cJSON_AddItemToObject(o, "power", p);
-    if (m) cJSON_AddItemToObject(o, "imu", m);
+    if (m) {
+        float d = face_down_deg();   // where gravity points in the screen's plane, and the face's turn
+        if (!isnan(d)) cJSON_AddNumberToObject(m, "down_deg", roundf(d));
+        cJSON_AddNumberToObject(m, "turned", face_rotation() * 90);
+        cJSON_AddItemToObject(o, "imu", m);
+    }
     cJSON *snd = cJSON_AddObjectToObject(o, "sound");
     cJSON_AddNumberToObject(snd, "dbfs", round((double)audio_mic_db() * 10) / 10);
     cJSON_AddNumberToObject(o, "uptime", (double)(esp_timer_get_time() / 1000000));
@@ -576,9 +584,10 @@ static esp_err_t on_device(httpd_req_t *req)
                 *gf = cJSON_GetObjectItem(j, "gifs"), *iv = cJSON_GetObjectItem(j, "idle_volume"),
                 *il = cJSON_GetObjectItem(j, "idle"), *cp = cJSON_GetObjectItem(j, "captions"),
                 *fu = cJSON_GetObjectItem(j, "follow_up"), *sv = cJSON_GetObjectItem(j, "servers"),
-                *tl = cJSON_GetObjectItem(j, "tools"), *tm = cJSON_GetObjectItem(j, "tools_mode");
+                *tl = cJSON_GetObjectItem(j, "tools"), *tm = cJSON_GetObjectItem(j, "tools_mode"),
+                *ro = cJSON_GetObjectItem(j, "rotation");
     int fade = !t ? -1 : !cJSON_IsString(t) ? 2 : !strcmp(t->valuestring, "fade") ? 1 : !strcmp(t->valuestring, "swipe") ? 0 : 2;
-    esp_err_t err = !j || (!cJSON_IsNumber(v) && !cJSON_IsNumber(b) && !t && !rm && !lc && !gf && !iv && !il && !cp && !fu && !sv && !tl && !tm) ? ESP_ERR_INVALID_ARG
+    esp_err_t err = !j || (!cJSON_IsNumber(v) && !cJSON_IsNumber(b) && !t && !rm && !lc && !gf && !iv && !il && !cp && !fu && !sv && !tl && !tm && !ro) ? ESP_ERR_INVALID_ARG
         : (cJSON_IsNumber(v) || cJSON_IsNumber(b) || t) ? dev_set(cJSON_IsNumber(v) ? v->valueint : -1, cJSON_IsNumber(b) ? b->valueint : -1, fade)
         : ESP_OK;
     if (err == ESP_OK && rm) err = cJSON_IsString(rm) ? dev_set_room(rm->valuestring) : ESP_ERR_INVALID_ARG;
@@ -594,9 +603,14 @@ static esp_err_t on_device(httpd_req_t *req)
         const char *m = cJSON_GetStringValue(tm) ?: "";
         err = dev_set_tools_mode(!strcmp(m, "all") ? 2 : !strcmp(m, "few") ? 1 : !strcmp(m, "none") ? 0 : -1);
     }
+    if (err == ESP_OK && ro) {   // "auto" (the IMU decides), or 0, 90, 180, 270 (clockwise)
+        int r = cJSON_IsString(ro) && !strcmp(ro->valuestring, "auto") ? -1
+              : cJSON_IsNumber(ro) && ro->valueint >= 0 && ro->valueint <= 270 && ro->valueint % 90 == 0 ? ro->valueint / 90 : -2;
+        err = dev_set_rotation(r);
+    }
     cJSON_Delete(j);
     if (err == ESP_ERR_INVALID_ARG)
-        return reply(req, "400 Bad Request", "{\"error\":\"volume and idle_volume are 0..100, brightness 10..100, transition swipe or fade, room up to 24 letters, digits, spaces and . _ ' -, location up to 63 characters, gifs g, pg, pg-13, r or off, idle lines every 1..240 minutes with quiet hours as HH:MM, captions and follow_up true or false, servers up to 4 of {url: http(s)://…, key, chat, stt, tts}, tools up to 4 of {url: http(s)://…, key}, tools_mode all, few or none\"}");
+        return reply(req, "400 Bad Request", "{\"error\":\"volume and idle_volume are 0..100, brightness 10..100, transition swipe or fade, room up to 24 letters, digits, spaces and . _ ' -, location up to 63 characters, gifs g, pg, pg-13, r or off, idle lines every 1..240 minutes with quiet hours as HH:MM, captions and follow_up true or false, servers up to 4 of {url: http(s)://…, key, chat, stt, tts}, tools up to 4 of {url: http(s)://…, key}, tools_mode all, few or none, rotation auto, 0, 90, 180 or 270\"}");
     if (err != ESP_OK) return reply(req, "500 Internal Server Error", "{\"error\":\"couldn't save it\"}");
     char out[224];
     snprintf(out, sizeof(out), "{\"volume\":%d,\"idle_volume\":%d,\"brightness\":%d,\"transition\":\"%s\",\"room\":\"%s\",\"gifs\":\"%s\"}",

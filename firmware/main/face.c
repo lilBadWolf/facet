@@ -13,12 +13,17 @@
 #include "esp_random.h"
 #include "esp_timer.h"
 #include "lvgl.h"
+#include "lvgl_private.h"   // the display's flush_cb and draw buffers, to turn what it sends
+#include "esp_heap_caps.h"
 #include "bsp/esp-bsp.h"
 #include "bsp/display.h"
 #include "bsp/touch.h"
 #include "facet.h"
 #include "sprites.h"
 #include "storage.h"
+#include "imu.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 static const char *TAG = "face";
 
@@ -864,6 +869,92 @@ static lv_display_t *display_start(void)
     return disp;
 }
 
+// ---- turning the face with the board ----------------------------------------------------------
+// LVGL draws turned (lv_display_set_rotation, which also turns touches to match) and each strip it
+// sends is turned here before the adapter's own flush gets it. The CO5300's MADCTL can't do it: once
+// its row/column exchange is set, clearing it doesn't bring the picture back.
+static int s_rot_now;                       // quarter turns clockwise showing now
+static float s_down = NAN;                  // gravity's angle in the screen's plane, degrees
+static lv_display_flush_cb_t s_flush;       // the adapter's
+static uint8_t *s_turned[2];                // one per draw buffer: LVGL doesn't reuse one until it's sent
+
+int face_rotation(void) { return s_rot_now; }
+float face_down_deg(void) { return s_down; }
+
+static void turned_flush(lv_display_t *disp, const lv_area_t *area, uint8_t *px)
+{
+    lv_display_rotation_t r = lv_display_get_rotation(disp);
+    if (r == LV_DISPLAY_ROTATION_0) { s_flush(disp, area, px); return; }
+    int32_t w = lv_area_get_width(area), h = lv_area_get_height(area);
+    uint8_t *dst = disp->buf_2 && px == disp->buf_2->data ? s_turned[1] : s_turned[0];
+    bool sideways = r == LV_DISPLAY_ROTATION_90 || r == LV_DISPLAY_ROTATION_270;
+    lv_draw_sw_rotate(px, dst, w, h, w * 2, (sideways ? h : w) * 2, r, LV_COLOR_FORMAT_RGB565);
+    lv_area_t a = *area;
+    lv_display_rotate_area(disp, &a);
+    // The adapter packs rows by the draw buffer's stride (LVGL's width) before sending; the turned
+    // strip's rows are already packed at its own width, so it's told that for this one call.
+    uint32_t stride = disp->buf_act->header.stride;
+    disp->buf_act->header.stride = (sideways ? h : w) * 2;
+    s_flush(disp, &a, dst);
+    disp->buf_act->header.stride = stride;
+}
+
+static bool turning_ready(lv_display_t *disp)
+{
+    if (s_flush) return true;
+    size_t n = BSP_LCD_H_RES * DRAW_LINES * 2;
+    for (int i = 0; i < 2; i++)
+        if (!(s_turned[i] = heap_caps_malloc(n, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL))) {
+            ESP_LOGW(TAG, "no room to turn the face (%u bytes)", (unsigned)n);
+            return false;
+        }
+    s_flush = disp->flush_cb;
+    disp->flush_cb = turned_flush;
+    return true;
+}
+
+static void apply_rotation(int q)
+{
+    static const lv_display_rotation_t ROT[4] = {LV_DISPLAY_ROTATION_0, LV_DISPLAY_ROTATION_90,
+                                                 LV_DISPLAY_ROTATION_180, LV_DISPLAY_ROTATION_270};
+    lv_display_t *disp = lv_display_get_default();
+    bsp_display_lock(-1);
+    if (disp && turning_ready(disp)) {
+        lv_display_set_rotation(disp, ROT[q & 3]);
+        lv_obj_invalidate(lv_screen_active());
+        s_rot_now = q & 3;
+        ESP_LOGI(TAG, "face turned %d°", s_rot_now * 90);
+    }
+    bsp_display_unlock();
+}
+
+// Which quarter turn suits gravity's angle in the screen's plane. ROT_DOWN0 is the angle gravity
+// has when the board stands the usual way up; ROT_DIR is +1 if turning the board clockwise (seen
+// from the front) adds to the angle, else -1. Both measured on the board.
+#define ROT_DOWN0 90.0f
+#define ROT_DIR   (+1)
+static void orient_task(void *arg)
+{
+    int want = -1, held = 0;
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(150));
+        float g[3];
+        if (!imu_gravity(g)) continue;
+        float all = sqrtf(g[0] * g[0] + g[1] * g[1] + g[2] * g[2]), flat = sqrtf(g[0] * g[0] + g[1] * g[1]);
+        if (all < 0.3f || flat < 0.6f * all) { s_down = NAN; held = 0; continue; }   // lying down or moving: leave it
+        s_down = atan2f(g[1], g[0]) * 180 / (float)M_PI;
+        int fixed = dev_rotation();
+        if (fixed >= 0) { if (fixed != s_rot_now) apply_rotation(fixed); continue; }
+        float turned = ROT_DIR * (s_down - ROT_DOWN0);            // how far the board is turned clockwise
+        turned = fmodf(fmodf(turned, 360) + 360, 360);
+        int q = (int)lroundf(turned / 90) & 3;
+        float off = fabsf(turned - q * 90.0f); if (off > 180) off = 360 - off;
+        if (q == s_rot_now || off > 30) { held = 0; continue; }     // keep it until it's clearly another edge
+        if (q != want) { want = q; held = 0; }
+        if (++held >= 4) { apply_rotation(q); held = 0; }           // about 0.6 s on the new edge
+    }
+}
+
 esp_err_t face_init(void)
 {
     if (!display_start()) return ESP_FAIL;
@@ -976,7 +1067,10 @@ esp_err_t face_init(void)
 
     s_rig = rig_for("facet");
     lv_timer_create(tick, 16, NULL);
+    turning_ready(lv_display_get_default());   // at boot, while there's internal RAM for it
     bsp_display_unlock();
+    if (dev_rotation() > 0) apply_rotation(dev_rotation());
+    xTaskCreate(orient_task, "orient", 3072, NULL, 2, NULL);
     return ESP_OK;
 }
 

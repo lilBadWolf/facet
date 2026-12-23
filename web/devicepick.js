@@ -51,7 +51,8 @@ export function devicePicker({ addr, list, scan, say, onPick, canFind }) {
     if (finding) return finding;
     scan.disabled = true;
     say("Looking for your Facet on the Wi-Fi…");
-    finding = window.__TAURI__.core.invoke("scan_devices").then((found) => {
+    finding = window.__TAURI__.core.invoke("scan_devices").then((all) => {
+      const found = all.filter((d) => (d.info?.device || "facet") === "facet");   // EyeBots and SenseBots have their own tabs
       lastFound = found;
       for (const d of found) rememberDevice(d.address, d.info?.name || "");
       if (!found.length) {
