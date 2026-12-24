@@ -7,28 +7,28 @@
 <text x="265" y="73" font-size="11" font-weight="400" fill="#495057" text-anchor="middle">low, on the board tray: motors, encoders, balance sensor</text>
 <text x="265" y="110" font-size="12" font-weight="700" fill="#fff" text-anchor="middle" font-family="ui-monospace, Consolas, monospace">GPIO0</text>
 <polyline points="190,106 170,106" fill="none" stroke="#868e96" stroke-width="1.5"/>
-<rect x="127.2" y="96" width="42.8" height="20" rx="10" fill="#e8590c" stroke="none" stroke-width="0"/>
-<text x="148.6" y="110" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">AIN1</text>
+<rect x="80.3" y="96" width="89.7" height="20" rx="10" fill="#e8590c" stroke="none" stroke-width="0"/>
+<text x="125.15" y="110" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">MOTORS AIN1</text>
 <text x="265" y="142" font-size="12" font-weight="700" fill="#fff" text-anchor="middle" font-family="ui-monospace, Consolas, monospace">GPIO1</text>
 <polyline points="190,138 170,138" fill="none" stroke="#868e96" stroke-width="1.5"/>
-<rect x="127.2" y="128" width="42.8" height="20" rx="10" fill="#e8590c" stroke="none" stroke-width="0"/>
-<text x="148.6" y="142" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">AIN2</text>
+<rect x="80.3" y="128" width="89.7" height="20" rx="10" fill="#e8590c" stroke="none" stroke-width="0"/>
+<text x="125.15" y="142" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">MOTORS AIN2</text>
 <text x="265" y="174" font-size="12" font-weight="700" fill="#fff" text-anchor="middle" font-family="ui-monospace, Consolas, monospace">GPIO21</text>
 <polyline points="190,170 170,170" fill="none" stroke="#868e96" stroke-width="1.5"/>
-<rect x="127.2" y="160" width="42.8" height="20" rx="10" fill="#e8590c" stroke="none" stroke-width="0"/>
-<text x="148.6" y="174" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">PWMA</text>
+<rect x="80.3" y="160" width="89.7" height="20" rx="10" fill="#e8590c" stroke="none" stroke-width="0"/>
+<text x="125.15" y="174" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">MOTORS PWMA</text>
 <text x="265" y="206" font-size="12" font-weight="700" fill="#fff" text-anchor="middle" font-family="ui-monospace, Consolas, monospace">GPIO3</text>
 <polyline points="190,202 170,202" fill="none" stroke="#868e96" stroke-width="1.5"/>
-<rect x="127.2" y="192" width="42.8" height="20" rx="10" fill="#e8590c" stroke="none" stroke-width="0"/>
-<text x="148.6" y="206" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">BIN1</text>
+<rect x="80.3" y="192" width="89.7" height="20" rx="10" fill="#e8590c" stroke="none" stroke-width="0"/>
+<text x="125.15" y="206" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">MOTORS BIN1</text>
 <text x="265" y="238" font-size="12" font-weight="700" fill="#fff" text-anchor="middle" font-family="ui-monospace, Consolas, monospace">GPIO4</text>
 <polyline points="190,234 170,234" fill="none" stroke="#868e96" stroke-width="1.5"/>
-<rect x="127.2" y="224" width="42.8" height="20" rx="10" fill="#e8590c" stroke="none" stroke-width="0"/>
-<text x="148.6" y="238" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">BIN2</text>
+<rect x="80.3" y="224" width="89.7" height="20" rx="10" fill="#e8590c" stroke="none" stroke-width="0"/>
+<text x="125.15" y="238" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">MOTORS BIN2</text>
 <text x="265" y="270" font-size="12" font-weight="700" fill="#fff" text-anchor="middle" font-family="ui-monospace, Consolas, monospace">GPIO20</text>
 <polyline points="190,266 170,266" fill="none" stroke="#868e96" stroke-width="1.5"/>
-<rect x="127.2" y="256" width="42.8" height="20" rx="10" fill="#e8590c" stroke="none" stroke-width="0"/>
-<text x="148.6" y="270" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">PWMB</text>
+<rect x="80.3" y="256" width="89.7" height="20" rx="10" fill="#e8590c" stroke="none" stroke-width="0"/>
+<text x="125.15" y="270" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">MOTORS PWMB</text>
 <text x="265" y="302" font-size="12" font-weight="700" fill="#fff" text-anchor="middle" font-family="ui-monospace, Consolas, monospace">GPIO5</text>
 <polyline points="340,298 360,298" fill="none" stroke="#868e96" stroke-width="1.5"/>
 <rect x="360" y="288" width="109.8" height="20" rx="10" fill="#2f9e44" stroke="none" stroke-width="0"/>
@@ -47,32 +47,30 @@
 <text x="418.25" y="398" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">RIGHT ENCODER B</text>
 <text x="265" y="430" font-size="12" font-weight="700" fill="#fff" text-anchor="middle" font-family="ui-monospace, Consolas, monospace">GPIO8</text>
 <polyline points="340,426 360,426" fill="none" stroke="#868e96" stroke-width="1.5"/>
-<rect x="360" y="416" width="96.4" height="20" rx="10" fill="#1c7ed6" stroke="none" stroke-width="0"/>
-<text x="408.2" y="430" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">MPU-6050 SDA</text>
+<rect x="360" y="416" width="69.6" height="20" rx="10" fill="#1c7ed6" stroke="none" stroke-width="0"/>
+<text x="394.8" y="430" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">TILT SDA</text>
 <text x="265" y="462" font-size="12" font-weight="700" fill="#fff" text-anchor="middle" font-family="ui-monospace, Consolas, monospace">GPIO9</text>
 <polyline points="340,458 360,458" fill="none" stroke="#868e96" stroke-width="1.5"/>
-<rect x="360" y="448" width="96.4" height="20" rx="10" fill="#1c7ed6" stroke="none" stroke-width="0"/>
-<text x="408.2" y="462" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">MPU-6050 SCL</text>
+<rect x="360" y="448" width="69.6" height="20" rx="10" fill="#1c7ed6" stroke="none" stroke-width="0"/>
+<text x="394.8" y="462" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">TILT SCL</text>
 <text x="265" y="494" font-size="12" font-weight="700" fill="#fff" text-anchor="middle" font-family="ui-monospace, Consolas, monospace">3V3</text>
 <polyline points="190,490 170,490" fill="none" stroke="#868e96" stroke-width="1.5"/>
-<rect x="133.9" y="480" width="36.1" height="20" rx="10" fill="#e8590c" stroke="none" stroke-width="0"/>
-<text x="151.95000000000002" y="494" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">VCC</text>
-<rect x="85.10000000000001" y="480" width="42.8" height="20" rx="10" fill="#e8590c" stroke="none" stroke-width="0"/>
-<text x="106.5" y="494" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">STBY</text>
+<rect x="53.5" y="480" width="116.5" height="20" rx="10" fill="#e8590c" stroke="none" stroke-width="0"/>
+<text x="111.75" y="494" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">MOTORS VCC+STBY</text>
 <polyline points="340,490 360,490" fill="none" stroke="#868e96" stroke-width="1.5"/>
 <rect x="360" y="480" width="83.0" height="20" rx="10" fill="#2f9e44" stroke="none" stroke-width="0"/>
 <text x="401.5" y="494" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">ENC VCC x2</text>
-<rect x="449.0" y="480" width="36.1" height="20" rx="10" fill="#1c7ed6" stroke="none" stroke-width="0"/>
-<text x="467.05" y="494" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">IMU</text>
+<rect x="449.0" y="480" width="42.8" height="20" rx="10" fill="#1c7ed6" stroke="none" stroke-width="0"/>
+<text x="470.4" y="494" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">TILT</text>
 <text x="265" y="526" font-size="12" font-weight="700" fill="#fff" text-anchor="middle" font-family="ui-monospace, Consolas, monospace">GND</text>
 <polyline points="190,522 170,522" fill="none" stroke="#868e96" stroke-width="1.5"/>
-<rect x="133.9" y="512" width="36.1" height="20" rx="10" fill="#e8590c" stroke="none" stroke-width="0"/>
-<text x="151.95000000000002" y="526" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">GND</text>
+<rect x="87.0" y="512" width="83.0" height="20" rx="10" fill="#e8590c" stroke="none" stroke-width="0"/>
+<text x="128.5" y="526" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">MOTORS GND</text>
 <polyline points="340,522 360,522" fill="none" stroke="#868e96" stroke-width="1.5"/>
 <rect x="360" y="512" width="83.0" height="20" rx="10" fill="#2f9e44" stroke="none" stroke-width="0"/>
 <text x="401.5" y="526" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">ENC GND x2</text>
-<rect x="449.0" y="512" width="36.1" height="20" rx="10" fill="#1c7ed6" stroke="none" stroke-width="0"/>
-<text x="467.05" y="526" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">IMU</text>
+<rect x="449.0" y="512" width="42.8" height="20" rx="10" fill="#1c7ed6" stroke="none" stroke-width="0"/>
+<text x="470.4" y="526" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">TILT</text>
 <rect x="780" y="80" width="150" height="340" rx="8" fill="#1f2a44" stroke="none" stroke-width="2"/>
 <text x="855" y="56" font-size="15" font-weight="700" fill="#191919" text-anchor="middle">Sensor C3</text>
 <text x="855" y="73" font-size="11" font-weight="400" fill="#495057" text-anchor="middle">high, on the sensor deck: laser, radars, servo</text>
@@ -86,36 +84,34 @@
 <text x="721.85" y="142" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">LASER SCL</text>
 <text x="855" y="174" font-size="12" font-weight="700" fill="#fff" text-anchor="middle" font-family="ui-monospace, Consolas, monospace">GPIO6</text>
 <polyline points="930,170 950,170" fill="none" stroke="#868e96" stroke-width="1.5"/>
-<rect x="950" y="160" width="83.0" height="20" rx="10" fill="#0ca678" stroke="none" stroke-width="0"/>
-<text x="991.5" y="174" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">LD2410C TX</text>
+<rect x="950" y="160" width="129.9" height="20" rx="10" fill="#0ca678" stroke="none" stroke-width="0"/>
+<text x="1014.95" y="174" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">PRESENCE RADAR TX</text>
 <text x="855" y="206" font-size="12" font-weight="700" fill="#fff" text-anchor="middle" font-family="ui-monospace, Consolas, monospace">GPIO7</text>
 <polyline points="930,202 950,202" fill="none" stroke="#868e96" stroke-width="1.5"/>
-<rect x="950" y="192" width="83.0" height="20" rx="10" fill="#0ca678" stroke="none" stroke-width="0"/>
-<text x="991.5" y="206" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">LD2410C RX</text>
+<rect x="950" y="192" width="129.9" height="20" rx="10" fill="#0ca678" stroke="none" stroke-width="0"/>
+<text x="1014.95" y="206" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">PRESENCE RADAR RX</text>
 <text x="855" y="238" font-size="12" font-weight="700" fill="#fff" text-anchor="middle" font-family="ui-monospace, Consolas, monospace">GPIO20</text>
 <polyline points="930,234 950,234" fill="none" stroke="#868e96" stroke-width="1.5"/>
-<rect x="950" y="224" width="76.30000000000001" height="20" rx="10" fill="#c2255c" stroke="none" stroke-width="0"/>
-<text x="988.15" y="238" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">LD2450 TX</text>
+<rect x="950" y="224" width="116.5" height="20" rx="10" fill="#c2255c" stroke="none" stroke-width="0"/>
+<text x="1008.25" y="238" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">PEOPLE RADAR TX</text>
 <text x="855" y="270" font-size="12" font-weight="700" fill="#fff" text-anchor="middle" font-family="ui-monospace, Consolas, monospace">GPIO21</text>
 <polyline points="930,266 950,266" fill="none" stroke="#868e96" stroke-width="1.5"/>
-<rect x="950" y="256" width="76.30000000000001" height="20" rx="10" fill="#c2255c" stroke="none" stroke-width="0"/>
-<text x="988.15" y="270" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">LD2450 RX</text>
+<rect x="950" y="256" width="116.5" height="20" rx="10" fill="#c2255c" stroke="none" stroke-width="0"/>
+<text x="1008.25" y="270" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">PEOPLE RADAR RX</text>
 <text x="855" y="302" font-size="12" font-weight="700" fill="#fff" text-anchor="middle" font-family="ui-monospace, Consolas, monospace">GPIO10</text>
 <polyline points="780,298 760,298" fill="none" stroke="#868e96" stroke-width="1.5"/>
 <rect x="663.6" y="288" width="96.4" height="20" rx="10" fill="#495057" stroke="none" stroke-width="0"/>
 <text x="711.8000000000001" y="302" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">SERVO SIGNAL</text>
 <text x="855" y="334" font-size="12" font-weight="700" fill="#fff" text-anchor="middle" font-family="ui-monospace, Consolas, monospace">3V3</text>
 <polyline points="780,330 760,330" fill="none" stroke="#868e96" stroke-width="1.5"/>
-<rect x="683.7" y="320" width="76.30000000000001" height="20" rx="10" fill="#7048e8" stroke="none" stroke-width="0"/>
-<text x="721.85" y="334" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">LASER LPn</text>
-<rect x="641.6" y="320" width="36.1" height="20" rx="10" fill="#7048e8" stroke="none" stroke-width="0"/>
-<text x="659.65" y="334" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">VIN</text>
+<rect x="656.9" y="320" width="103.10000000000001" height="20" rx="10" fill="#7048e8" stroke="none" stroke-width="0"/>
+<text x="708.4499999999999" y="334" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">LASER VIN+LPn</text>
 <text x="855" y="366" font-size="12" font-weight="700" fill="#fff" text-anchor="middle" font-family="ui-monospace, Consolas, monospace">5V</text>
 <polyline points="930,362 950,362" fill="none" stroke="#868e96" stroke-width="1.5"/>
-<rect x="950" y="352" width="62.9" height="20" rx="10" fill="#0ca678" stroke="none" stroke-width="0"/>
-<text x="981.45" y="366" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">LD2410C</text>
-<rect x="1018.9" y="352" width="56.2" height="20" rx="10" fill="#c2255c" stroke="none" stroke-width="0"/>
-<text x="1047.0" y="366" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">LD2450</text>
+<rect x="950" y="352" width="109.8" height="20" rx="10" fill="#0ca678" stroke="none" stroke-width="0"/>
+<text x="1004.9" y="366" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">PRESENCE RADAR</text>
+<rect x="1065.8" y="352" width="96.4" height="20" rx="10" fill="#c2255c" stroke="none" stroke-width="0"/>
+<text x="1114.0" y="366" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">PEOPLE RADAR</text>
 <text x="855" y="398" font-size="12" font-weight="700" fill="#fff" text-anchor="middle" font-family="ui-monospace, Consolas, monospace">GND</text>
 <polyline points="780,394 760,394" fill="none" stroke="#868e96" stroke-width="1.5"/>
 <rect x="710.5" y="384" width="49.5" height="20" rx="10" fill="#495057" stroke="none" stroke-width="0"/>
@@ -123,23 +119,23 @@
 <rect x="655.0" y="384" width="49.5" height="20" rx="10" fill="#7048e8" stroke="none" stroke-width="0"/>
 <text x="679.75" y="398" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">LASER</text>
 <polyline points="930,394 950,394" fill="none" stroke="#868e96" stroke-width="1.5"/>
-<rect x="950" y="384" width="62.9" height="20" rx="10" fill="#0ca678" stroke="none" stroke-width="0"/>
-<text x="981.45" y="398" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">LD2410C</text>
-<rect x="1018.9" y="384" width="56.2" height="20" rx="10" fill="#c2255c" stroke="none" stroke-width="0"/>
-<text x="1047.0" y="398" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">LD2450</text>
+<rect x="950" y="384" width="109.8" height="20" rx="10" fill="#0ca678" stroke="none" stroke-width="0"/>
+<text x="1004.9" y="398" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">PRESENCE RADAR</text>
+<rect x="1065.8" y="384" width="96.4" height="20" rx="10" fill="#c2255c" stroke="none" stroke-width="0"/>
+<text x="1114.0" y="398" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">PEOPLE RADAR</text>
 <rect x="40" y="578" width="14" height="14" rx="4" fill="#e8590c" stroke="none" stroke-width="0"/>
-<text x="60" y="590" font-size="11" font-weight="400" fill="#191919" text-anchor="start">TB6612FNG motor driver</text>
+<text x="60" y="590" font-size="11" font-weight="400" fill="#191919" text-anchor="start">Motor driver · TB6612FNG</text>
 <rect x="230" y="578" width="14" height="14" rx="4" fill="#2f9e44" stroke="none" stroke-width="0"/>
-<text x="250" y="590" font-size="11" font-weight="400" fill="#191919" text-anchor="start">N20 motor encoders, run at 3.3 V</text>
+<text x="250" y="590" font-size="11" font-weight="400" fill="#191919" text-anchor="start">Wheel sensors · N20 encoders</text>
 <rect x="420" y="578" width="14" height="14" rx="4" fill="#1c7ed6" stroke="none" stroke-width="0"/>
-<text x="440" y="590" font-size="11" font-weight="400" fill="#191919" text-anchor="start">MPU-6050 balance sensor</text>
-<rect x="660" y="578" width="14" height="14" rx="4" fill="#7048e8" stroke="none" stroke-width="0"/>
-<text x="680" y="590" font-size="11" font-weight="400" fill="#191919" text-anchor="start">VL53L7CX laser</text>
-<rect x="785" y="578" width="14" height="14" rx="4" fill="#0ca678" stroke="none" stroke-width="0"/>
-<text x="805" y="590" font-size="11" font-weight="400" fill="#191919" text-anchor="start">LD2410C radar</text>
-<rect x="910" y="578" width="14" height="14" rx="4" fill="#c2255c" stroke="none" stroke-width="0"/>
-<text x="930" y="590" font-size="11" font-weight="400" fill="#191919" text-anchor="start">LD2450 radar</text>
-<rect x="1035" y="578" width="14" height="14" rx="4" fill="#495057" stroke="none" stroke-width="0"/>
-<text x="1055" y="590" font-size="11" font-weight="400" fill="#191919" text-anchor="start">MG90S servo</text>
+<text x="440" y="590" font-size="11" font-weight="400" fill="#191919" text-anchor="start">Tilt sensor · MPU-6050</text>
+<rect x="622" y="578" width="14" height="14" rx="4" fill="#7048e8" stroke="none" stroke-width="0"/>
+<text x="642" y="590" font-size="11" font-weight="400" fill="#191919" text-anchor="start">Laser · VL53L7CX</text>
+<rect x="744" y="578" width="14" height="14" rx="4" fill="#0ca678" stroke="none" stroke-width="0"/>
+<text x="764" y="590" font-size="11" font-weight="400" fill="#191919" text-anchor="start">Presence radar · LD2410C</text>
+<rect x="906" y="578" width="14" height="14" rx="4" fill="#c2255c" stroke="none" stroke-width="0"/>
+<text x="926" y="590" font-size="11" font-weight="400" fill="#191919" text-anchor="start">People radar · LD2450</text>
+<rect x="1056" y="578" width="14" height="14" rx="4" fill="#495057" stroke="none" stroke-width="0"/>
+<text x="1076" y="590" font-size="11" font-weight="400" fill="#191919" text-anchor="start">Servo · MG90S</text>
 <text x="20" y="622" font-size="12" font-weight="400" fill="#191919" text-anchor="start">Both boards get power and talk to the Pi over USB. The servo&#x27;s + wire goes to the Pi&#x27;s pin 4 (5 V), not to this board. The laser&#x27;s INT stays free.</text>
 </svg>

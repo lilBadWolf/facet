@@ -41,6 +41,7 @@ import numpy as np
 import simplejpeg
 
 from senseusb import SenseUsb
+from tracker import Tracker, merged
 
 log = logging.getLogger("pieye")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -53,9 +54,14 @@ SIZES = [
     ("hd", "1280x720 (wide)", (1280, 720)),
     ("sxga", "1296x972", (1296, 972)),
     ("fhd", "1920x1080 (wide)", (1920, 1080)),
+    ("qhd", "2304x1296 (wide)", (2304, 1296)),      # an IMX708 only
 ]
 SIZE = {k: v for k, _, v in SIZES}
-CAMERA_DEFAULTS = {"size": "svga", "quality": 12, "brightness": 0, "contrast": 0, "saturation": 0,
+# With an IMX708 (Camera Module 3): focus by itself or fixed at a distance, bright and dark together (HDR),
+# and the wide lens's own tuning, for boards that don't say they're wide.
+CHOICES = {"focus": ("auto", "fixed"), "focus_range": ("normal", "macro", "full"), "hdr": ("off", "on", "night")}
+CAMERA_DEFAULTS = {"focus": "auto", "focus_cm": 100, "focus_range": "normal", "hdr": "off", "wide": False,
+                   "size": "svga", "quality": 12, "brightness": 0, "contrast": 0, "saturation": 0,
                    "hmirror": False, "vflip": False, "motion": True, "sensitivity": 2, "quiet_min": 5,
                    "tools": "http://127.0.0.1:8282"}
 OWN_TOOLS = "http://127.0.0.1:8282"
@@ -75,7 +81,7 @@ def tools_base(url=OWN_TOOLS):
 
 DEVICE_DEFAULTS = {"name": "piFacet camera", "room": "", "desc": "", "pin": ""}
 RANGES = {"quality": (10, 40), "brightness": (-2, 2), "contrast": (-2, 2), "saturation": (-2, 2),
-          "sensitivity": (1, 3), "quiet_min": (1, 30)}
+          "sensitivity": (1, 3), "quiet_min": (1, 30), "focus_cm": (5, 500)}
 MAX_STREAMS = 3
 FPS = 15
 IDLE_FPS = 6        # nobody watching: enough for the motion check, less work for the Pi
@@ -135,6 +141,9 @@ class Camera:
         self.fps = 0.0
         self.ok = False
         self.sensor = "not found"
+        self.lens = self.hdr = self.focusing = False     # what this camera can do, and if it's looking for focus
+        self.focus_at = None     # cm, where the lens is now
+        self.reopen = False      # HDR or the lens's tuning changed: these are chosen before it opens
         self.size = SIZE[cfg.cam["size"]]
         self.reconfigure = True  # size or orientation changed: restart the camera
         self.controls_dirty = True
@@ -147,26 +156,63 @@ class Camera:
 
     def controls(self):
         c = self.cfg.cam
-        return {"Brightness": c["brightness"] * 0.12, "Contrast": 1 + c["contrast"] * 0.25,
-                "Saturation": 1 + c["saturation"] * 0.3}
+        out = {"Brightness": c["brightness"] * 0.12, "Contrast": 1 + c["contrast"] * 0.25,
+               "Saturation": 1 + c["saturation"] * 0.3}
+        if self.lens or self.hdr:
+            from libcamera import controls as lc
+        if self.lens and c["focus"] == "fixed":
+            out.update(AfMode=lc.AfModeEnum.Manual, LensPosition=100 / c["focus_cm"])      # in 1/metres
+        elif self.lens:
+            out.update(AfMode=lc.AfModeEnum.Continuous, AfSpeed=lc.AfSpeedEnum.Fast,
+                       AfRange={"normal": lc.AfRangeEnum.Normal, "macro": lc.AfRangeEnum.Macro, "full": lc.AfRangeEnum.Full}[c["focus_range"]])
+        if self.hdr:                             # an IMX708 does "on" itself (sensor_hdr)
+            on = lc.HdrModeEnum.Off if self.imx708 else lc.HdrModeEnum.SingleExposure
+            out["HdrMode"] = {"off": lc.HdrModeEnum.Off, "on": on, "night": lc.HdrModeEnum.Night}[c["hdr"]]
+        return out
+
+    @property
+    def imx708(self):
+        return self.sensor.startswith("imx708")
+
+    @staticmethod
+    def sensor_hdr(on):
+        """The IMX708's own HDR, set while nothing has it open."""
+        try:
+            from picamera2.devices.imx708 import IMX708
+            with IMX708(0) as cam:
+                cam.set_sensor_hdr_mode(on)
+        except Exception as e:
+            log.warning("HDR: %s", e)
 
     def open(self):
         from libcamera import Transform
         from picamera2 import Picamera2
+        c = self.cfg.cam
+        if self.picam and self.reopen:
+            self.picam.close()
+            self.picam = None
+        self.reopen = False
         if self.picam is None:
-            self.picam = Picamera2()
+            model = next((str(i.get("Model", "")) for i in Picamera2.global_camera_info()), "")
+            if model.startswith("imx708"):
+                self.sensor_hdr(c["hdr"] == "on")
+            wide = model == "imx708" and c["wide"]
+            self.picam = Picamera2(tuning=Picamera2.load_tuning_file("imx708_wide.json")) if wide else Picamera2()
             self.sensor = str(self.picam.camera_properties.get("Model", "camera"))
+            self.lens, self.hdr = "AfMode" in self.picam.camera_controls, "HdrMode" in self.picam.camera_controls
+            self.focusing, self.focus_at = False, None
         else:
             self.picam.stop()
-        c = self.cfg.cam
-        size = SIZE[c["size"]]
+        size = SIZE[c["size"] if self.imx708 or c["size"] != "qhd" else "fhd"]
+        # Left to choose, small pictures come from the IMX708's 1536x864 mode: only the middle of its view.
+        whole = {"sensor": {"output_size": (2304, 1296), "bit_depth": 10}} if self.imx708 else {}
         frame_us = 1_000_000 // FPS
         config = self.picam.create_video_configuration(
             main={"size": size, "format": "YUV420"},
             lores={"size": (128, 96), "format": "YUV420"},
             transform=Transform(hflip=int(c["hmirror"]), vflip=int(c["vflip"])),
             controls={"FrameDurationLimits": (frame_us, frame_us)},
-            buffer_count=4)
+            buffer_count=4, **whole)
         self.picam.configure(config)
         self.picam.start()
         self.size = size
@@ -207,6 +253,11 @@ class Camera:
                 self.picam.set_controls({"FrameDurationLimits": (us, us)})
             req = self.picam.capture_request()
             try:
+                if self.lens:
+                    m = req.get_metadata()
+                    self.focusing = self.cfg.cam["focus"] == "auto" and m.get("AfState") == 1      # scanning
+                    at = m.get("LensPosition")
+                    self.focus_at = round(100 / at) if at else None                                # None: far away
                 now = time.monotonic()
                 lores = req.make_array("lores")
                 grid = lores[:96, :128].reshape(24, 4, 32, 4).mean(axis=(1, 3), dtype=np.float32)
@@ -241,7 +292,12 @@ class Camera:
             return self.jpeg, self.seq
 
     def fresh_jpeg(self, timeout=3.0):
-        return self.next_jpeg(self.seq, timeout)[0]
+        """A new picture; one that's still finding its focus gets a moment to (something just held up)."""
+        end = time.monotonic() + 1.5
+        jpeg, seq = self.next_jpeg(self.seq, timeout)
+        while jpeg and self.focusing and time.monotonic() < end:
+            jpeg, seq = self.next_jpeg(seq, timeout)
+        return jpeg
 
     def next_grid(self, after, timeout=1.0):
         end = time.monotonic() + timeout
@@ -258,7 +314,13 @@ class Camera:
         out = {k: c[k] for k in ("size", "quality", "brightness", "contrast", "saturation", "hmirror", "vflip",
                                  "motion", "sensitivity", "quiet_min", "tools")}
         out.update(ok=self.ok, sensor=self.sensor, fps=round(self.fps, 1),
-                   sizes=[{"id": k, "label": label} for k, label, _ in SIZES])
+                   sizes=[{"id": k, "label": label} for k, label, _ in SIZES if k != "qhd" or self.imx708])
+        if self.lens:                            # the dashboard shows only what this camera can do
+            out.update({k: c[k] for k in ("focus", "focus_cm", "focus_range")}, focus_at=self.focus_at, focusing=self.focusing)
+        if self.hdr or self.imx708:
+            out["hdr"] = c["hdr"]
+        if self.sensor == "imx708":
+            out["wide"] = c["wide"]
         return out
 
 
@@ -620,12 +682,14 @@ def mem_free():
 # Its readings count as this Pi's own, ahead of anything wired here. They're announced on the
 # network only while the SenseBot is off Wi-Fi: on it, it announces them itself.
 USB = SenseUsb()
+TRACKER = Tracker()      # an LD2450 on this Pi's pins: where people are
 
 
 def usb_caps(announce=False):
+    own = ["presence"] if (TRACKER.ok if announce else TRACKER.at) else []
     if announce and (USB.get("info") or {}).get("ip"):
-        return []
-    return [c for c, what in (("climate", "climate"), ("presence", "radar"), ("distance", "distance"), ("location", "gps")) if USB.get(what)]
+        return own
+    return [c for c, what in (("climate", "climate"), ("presence", "radar"), ("distance", "distance"), ("location", "gps")) if USB.get(what) or c in own]
 
 
 # ---- climate: a DHT22 (or DHT11) on the kernel's dht11 driver --------------------------------
@@ -954,7 +1018,7 @@ class App:
         self.motion = Motion(self.cam, self.cfg)
         self.rtsp = RtspServer(self.cam, self.cfg, args.rtsp_port)
         self.announcer = Announcer(self.cfg, args.port, args.rtsp_port, args.avahi)
-        USB.on_change = self.announcer.update
+        USB.on_change = TRACKER.on_change = self.announcer.update
         LOCATION.on_change = self.announcer.update   # "location" joins the caps once there's a place
         self.pin = Pin(self.cfg)
         self.streams = 0
@@ -987,7 +1051,10 @@ class App:
                     raise ValueError(f"{k} takes a number")
                 lo, hi = RANGES[k]
                 v = max(lo, min(hi, int(v)))
-            elif k in ("hmirror", "vflip", "motion"):
+            elif k in CHOICES:
+                if v not in CHOICES[k]:
+                    raise ValueError(f"{k} is one of {', '.join(CHOICES[k])}")
+            elif k in ("hmirror", "vflip", "motion", "wide"):
                 v = bool(v)
             elif k == "tools":
                 v = str(v).strip().rstrip("/")
@@ -1003,7 +1070,9 @@ class App:
             self.cfg.save()
         if any(old[k] != self.cfg.cam[k] for k in ("size", "hmirror", "vflip")):
             self.cam.reconfigure = True
-        if any(old[k] != self.cfg.cam[k] for k in ("brightness", "contrast", "saturation")):
+        if old["wide"] != self.cfg.cam["wide"] or (self.cam.imx708 and old["hdr"] != self.cfg.cam["hdr"]):
+            self.cam.reopen = self.cam.reconfigure = True
+        if any(old[k] != self.cfg.cam[k] for k in ("brightness", "contrast", "saturation", "focus", "focus_cm", "focus_range", "hdr")):
             self.cam.controls_dirty = True
         if old["motion"] != self.cfg.cam["motion"]:
             self.announcer.update()
@@ -1096,8 +1165,8 @@ def make_handler(app):
             elif path == "/api/location":
                 self.send(200, {**LOCATION.read(), "room": app.cfg.dev["room"], "name": app.cfg.dev["name"]})
             elif path in ("/api/radar", "/api/distance"):
-                r = USB.get(path.rsplit("/", 1)[1])
-                self.send(200 if r else 503, r or {"error": "no SenseBot on the USB cable, or it isn't reading"})
+                r = merged(USB.get("radar"), TRACKER.json()) if path == "/api/radar" else USB.get("distance")
+                self.send(200 if r else 503, r or {"error": "no such sensor on this Pi or a SenseBot on its USB, or it isn't reading"})
             elif path == "/api/scan":
                 self.send(400, {"error": "Wi-Fi on a Pi is NetworkManager's: use nmcli or raspi-config"})
             else:

@@ -1,14 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1030 660" width="1030" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif" font-size="13">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1030 708" width="1030" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif" font-size="13">
 <title>Robot wiring: Raspberry Pi 5, 40-pin header (USB and Ethernet ports at the bottom)</title>
-<rect width="1030" height="660" rx="14" fill="#ffffff"/>
+<rect width="1030" height="708" rx="14" fill="#ffffff"/>
 <text x="20" y="30" font-size="17" font-weight="700" fill="#191919" text-anchor="start">Robot wiring: Raspberry Pi 5, 40-pin header (USB and Ethernet ports at the bottom)</text>
 <rect x="480" y="54" width="70" height="526" rx="8" fill="#1f2a44" stroke="none" stroke-width="2"/>
 <circle cx="495" cy="70" r="8" fill="#f08c00" stroke="#0b1220"/>
 <text x="495" y="73.5" font-size="9" font-weight="700" fill="#191919" text-anchor="middle">1</text>
 <text x="471" y="74" font-size="11" font-weight="700" fill="#191919" text-anchor="end" font-family="ui-monospace, Consolas, monospace">3V3</text>
 <polyline points="405,70 412,70" fill="none" stroke="#adb5bd" stroke-width="1.5"/>
-<rect x="328.7" y="60" width="76.30000000000001" height="20" rx="10" fill="#2f9e44" stroke="none" stroke-width="0"/>
-<text x="366.85" y="74" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">DHT22 VCC</text>
+<rect x="335.4" y="60" width="69.6" height="20" rx="10" fill="#2f9e44" stroke="none" stroke-width="0"/>
+<text x="370.2" y="74" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">TEMP VCC</text>
 <circle cx="535" cy="70" r="8" fill="#e03131" stroke="#0b1220"/>
 <text x="535" y="73.5" font-size="9" font-weight="700" fill="#fff" text-anchor="middle">2</text>
 <text x="559" y="74" font-size="11" font-weight="700" fill="#191919" text-anchor="start" font-family="ui-monospace, Consolas, monospace">5V</text>
@@ -19,8 +19,8 @@
 <text x="495" y="99.5" font-size="9" font-weight="700" fill="#191919" text-anchor="middle">3</text>
 <text x="471" y="100" font-size="11" font-weight="700" fill="#191919" text-anchor="end" font-family="ui-monospace, Consolas, monospace">GPIO2</text>
 <polyline points="405,96 412,96" fill="none" stroke="#adb5bd" stroke-width="1.5"/>
-<rect x="342.1" y="86" width="62.9" height="20" rx="10" fill="#1c7ed6" stroke="none" stroke-width="0"/>
-<text x="373.55" y="100" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">UPS SDA</text>
+<rect x="315.3" y="86" width="89.7" height="20" rx="10" fill="#1c7ed6" stroke="none" stroke-width="0"/>
+<text x="360.15000000000003" y="100" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">BATTERY SDA</text>
 <circle cx="535" cy="96" r="8" fill="#e03131" stroke="#0b1220"/>
 <text x="535" y="99.5" font-size="9" font-weight="700" fill="#fff" text-anchor="middle">4</text>
 <text x="559" y="100" font-size="11" font-weight="700" fill="#191919" text-anchor="start" font-family="ui-monospace, Consolas, monospace">5V</text>
@@ -31,20 +31,20 @@
 <text x="495" y="125.5" font-size="9" font-weight="700" fill="#191919" text-anchor="middle">5</text>
 <text x="471" y="126" font-size="11" font-weight="700" fill="#191919" text-anchor="end" font-family="ui-monospace, Consolas, monospace">GPIO3</text>
 <polyline points="405,122 412,122" fill="none" stroke="#adb5bd" stroke-width="1.5"/>
-<rect x="342.1" y="112" width="62.9" height="20" rx="10" fill="#1c7ed6" stroke="none" stroke-width="0"/>
-<text x="373.55" y="126" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">UPS SCL</text>
+<rect x="315.3" y="112" width="89.7" height="20" rx="10" fill="#1c7ed6" stroke="none" stroke-width="0"/>
+<text x="360.15000000000003" y="126" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">BATTERY SCL</text>
 <circle cx="535" cy="122" r="8" fill="#343a40" stroke="#0b1220"/>
 <text x="535" y="125.5" font-size="9" font-weight="700" fill="#fff" text-anchor="middle">6</text>
 <text x="559" y="126" font-size="11" font-weight="700" fill="#191919" text-anchor="start" font-family="ui-monospace, Consolas, monospace">GND</text>
 <polyline points="618,122 625,122" fill="none" stroke="#adb5bd" stroke-width="1.5"/>
-<rect x="625" y="112" width="62.9" height="20" rx="10" fill="#1c7ed6" stroke="none" stroke-width="0"/>
-<text x="656.45" y="126" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">UPS GND</text>
+<rect x="625" y="112" width="89.7" height="20" rx="10" fill="#1c7ed6" stroke="none" stroke-width="0"/>
+<text x="669.85" y="126" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">BATTERY GND</text>
 <circle cx="495" cy="148" r="8" fill="#ffd43b" stroke="#0b1220"/>
 <text x="495" y="151.5" font-size="9" font-weight="700" fill="#191919" text-anchor="middle">7</text>
 <text x="471" y="152" font-size="11" font-weight="700" fill="#191919" text-anchor="end" font-family="ui-monospace, Consolas, monospace">GPIO4</text>
 <polyline points="405,148 412,148" fill="none" stroke="#adb5bd" stroke-width="1.5"/>
-<rect x="322.0" y="138" width="83.0" height="20" rx="10" fill="#2f9e44" stroke="none" stroke-width="0"/>
-<text x="363.5" y="152" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">DHT22 DATA</text>
+<rect x="328.7" y="138" width="76.30000000000001" height="20" rx="10" fill="#2f9e44" stroke="none" stroke-width="0"/>
+<text x="366.85" y="152" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">TEMP DATA</text>
 <circle cx="535" cy="148" r="8" fill="#ffd43b" stroke="#0b1220"/>
 <text x="535" y="151.5" font-size="9" font-weight="700" fill="#191919" text-anchor="middle">8</text>
 <text x="559" y="152" font-size="11" font-weight="700" fill="#191919" text-anchor="start" font-family="ui-monospace, Consolas, monospace">GPIO14</text>
@@ -55,8 +55,8 @@
 <text x="495" y="177.5" font-size="9" font-weight="700" fill="#fff" text-anchor="middle">9</text>
 <text x="471" y="178" font-size="11" font-weight="700" fill="#191919" text-anchor="end" font-family="ui-monospace, Consolas, monospace">GND</text>
 <polyline points="405,174 412,174" fill="none" stroke="#adb5bd" stroke-width="1.5"/>
-<rect x="328.7" y="164" width="76.30000000000001" height="20" rx="10" fill="#2f9e44" stroke="none" stroke-width="0"/>
-<text x="366.85" y="178" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">DHT22 GND</text>
+<rect x="335.4" y="164" width="69.6" height="20" rx="10" fill="#2f9e44" stroke="none" stroke-width="0"/>
+<text x="370.2" y="178" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">TEMP GND</text>
 <circle cx="535" cy="174" r="8" fill="#ffd43b" stroke="#0b1220"/>
 <text x="535" y="177.5" font-size="9" font-weight="700" fill="#191919" text-anchor="middle">10</text>
 <text x="559" y="178" font-size="11" font-weight="700" fill="#191919" text-anchor="start" font-family="ui-monospace, Consolas, monospace">GPIO15</text>
@@ -189,7 +189,25 @@
 <polyline points="618,564 625,564" fill="none" stroke="#adb5bd" stroke-width="1.5"/>
 <rect x="625" y="554" width="83.0" height="20" rx="10" fill="#c2255c" stroke="none" stroke-width="0"/>
 <text x="666.5" y="568" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">AMP DIN x2</text>
-<text x="20" y="606" font-size="12" font-weight="400" fill="#191919" text-anchor="start">x2: both boards join on that pin. MIC SD is shared: L/R tied to GND on one mic and to 3V3 on the other.</text>
-<text x="20" y="626" font-size="12" font-weight="400" fill="#191919" text-anchor="start">Not on the header: USB-C power from the UPS, screen on CAM/DISP 0, camera on CAM/DISP 1, both ESP32-C3 boards on USB.</text>
-<text x="20" y="646" font-size="12" font-weight="600" fill="#191919" text-anchor="start">Microphones take 3.3 V only. Any GND pin will do for a ground.</text>
+<rect x="20" y="594" width="14" height="14" rx="4" fill="#1c7ed6" stroke="none" stroke-width="0"/>
+<text x="40" y="606" font-size="12" font-weight="700" fill="#191919" text-anchor="start">Battery module</text>
+<text x="40" y="621" font-size="11" font-weight="400" fill="#495057" text-anchor="start">UPS Module 3S</text>
+<rect x="158.8" y="594" width="14" height="14" rx="4" fill="#2f9e44" stroke="none" stroke-width="0"/>
+<text x="178.8" y="606" font-size="12" font-weight="700" fill="#191919" text-anchor="start">Temperature</text>
+<text x="178.8" y="621" font-size="11" font-weight="400" fill="#495057" text-anchor="start">DHT22</text>
+<rect x="276.0" y="594" width="14" height="14" rx="4" fill="#e8590c" stroke="none" stroke-width="0"/>
+<text x="296.0" y="606" font-size="12" font-weight="700" fill="#191919" text-anchor="start">GPS</text>
+<text x="296.0" y="621" font-size="11" font-weight="400" fill="#495057" text-anchor="start">ATGM336H</text>
+<rect x="363.6" y="594" width="14" height="14" rx="4" fill="#495057" stroke="none" stroke-width="0"/>
+<text x="383.6" y="606" font-size="12" font-weight="700" fill="#191919" text-anchor="start">Servo</text>
+<text x="383.6" y="621" font-size="11" font-weight="400" fill="#495057" text-anchor="start">MG90S</text>
+<rect x="437.6" y="594" width="14" height="14" rx="4" fill="#7048e8" stroke="none" stroke-width="0"/>
+<text x="457.6" y="606" font-size="12" font-weight="700" fill="#191919" text-anchor="start">Microphones</text>
+<text x="457.6" y="621" font-size="11" font-weight="400" fill="#495057" text-anchor="start">INMP441</text>
+<rect x="554.8000000000001" y="594" width="14" height="14" rx="4" fill="#c2255c" stroke="none" stroke-width="0"/>
+<text x="574.8000000000001" y="606" font-size="12" font-weight="700" fill="#191919" text-anchor="start">Speaker amps</text>
+<text x="574.8000000000001" y="621" font-size="11" font-weight="400" fill="#495057" text-anchor="start">MAX98357A</text>
+<text x="20" y="650" font-size="12" font-weight="400" fill="#191919" text-anchor="start">x2: both boards join on that pin. MIC SD is shared: L/R tied to GND on one mic and to 3V3 on the other.</text>
+<text x="20" y="670" font-size="12" font-weight="400" fill="#191919" text-anchor="start">Not on the header: USB-C power from the UPS, screen on CAM/DISP 0, camera on CAM/DISP 1, both ESP32-C3 boards on USB.</text>
+<text x="20" y="690" font-size="12" font-weight="600" fill="#191919" text-anchor="start">Microphones take 3.3 V only. Any GND pin will do for a ground.</text>
 </svg>

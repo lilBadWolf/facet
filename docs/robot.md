@@ -199,6 +199,9 @@ The pins for the laser and the LD2410C are the same as on a [SenseBot](wiring.md
 
 - The microphones take **3.3 V only**. They share one data pin: tie L/R to ground on one and to
   3.3 V on the other.
+- Keep pin 36 (GPIO16) empty: the sound driver uses it. What the amplifiers' SD and GAIN pins do is in
+  [Wiring](wiring.md#sound-inmp441-and-max98357a).
+- The LD2450 can also go on the Pi, on pins 32 and 33, where `pieye` reads it today, instead of the sensor C3.
 - The screen plugs into CAM/DISP 0 and the camera into CAM/DISP 1. Both C3 boards plug into USB.
 - This replaces the header in [Wiring](wiring.md#pifacet-raspberry-pi-5), which is piFacet
   without a body. The DHT22 and the GPS data pins stay the same, and there's no OLED.
@@ -272,17 +275,15 @@ assumption (0.118 N·m stall), not a measurement.
       and the insert holes again
 - [ ] Balance C3 firmware: balancing, driving, steering, encoders
 - [ ] Sensor C3 firmware: both radars, the VL53L7CX and the servo sweep
-- [ ] Prove two INMP441 and two MAX98357A together on the Pi 5's one I2S bus (`googlevoicehat-soundcard` is the likely overlay to start from)
+- [ ] Try two INMP441 and two MAX98357A together on the Pi 5 with the `googlevoicehat-soundcard` overlay ([how](wiring.md#sound-inmp441-and-max98357a))
 - [ ] Let piFacet pick the I2S speakers: it prefers USB ones now
-- [ ] Autofocus for the IMX708 in `pieye.py`
+- [ ] Try the IMX708 with `pieye.py`, which now has its autofocus, HDR and whole wide view ([camera](wiring.md#camera))
 
 ## Parts status
 
-As of 22 December 2026:
+As of 24 December 2026:
 
-- **On hand**: Raspberry Pi 5, 4.3" screen, ESP32-C3 Super Minis, TB6612FNG, DHT22, ATGM336H, LD2410C
-- **Due 24 December**: motors, speakers, amplifiers, microphones, camera and its ribbon, LD2450, servo
+- **On hand**: Raspberry Pi 5, 4.3" screen, ESP32-C3 Super Minis, TB6612FNG, DHT22, ATGM336H, LD2410C, MPU-6050, motors, speakers, amplifiers, microphones, camera and its ribbon, LD2450, servo
 - **Due about 30 December**: VL53L7CX
-- **Ordered**: MPU-6050
 - **To buy**: display ribbon, two USB cables, 5 A fuse and holder, 18 AWG wire, filament
 - **To check**: wheels and couplings, UPS module, cells and charger, stop button, bearings, capacitor, fasteners

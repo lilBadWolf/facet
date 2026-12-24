@@ -187,6 +187,14 @@
     <label class="range">Brightness <output data-for="brightness"></output><input type="range" min="-2" max="2" data-cam="brightness"></label>
     <label class="range">Contrast <output data-for="contrast"></output><input type="range" min="-2" max="2" data-cam="contrast"></label>
     <label class="range">Color <output data-for="saturation"></output><input type="range" min="-2" max="2" data-cam="saturation"></label>
+    <label data-if="focus" hidden>Focus
+      <select data-cam="focus"><option value="auto">By itself</option><option value="fixed">Fixed at a distance</option></select></label>
+    <label class="range" data-if="focus_cm" hidden>Focus distance <output data-for="focus_cm"></output><input type="range" min="5" max="500" step="5" data-cam="focus_cm"></label>
+    <label data-if="focus_range" hidden>Look for focus
+      <select data-cam="focus_range"><option value="normal">Across a room</option><option value="macro">Close up</option><option value="full">Anywhere (slower)</option></select></label>
+    <label data-if="hdr" hidden>Bright and dark together (HDR)
+      <select data-cam="hdr"><option value="off">Off</option><option value="on">On</option><option value="night">Night</option></select></label>
+    <label class="check" data-if="wide" hidden><input type="checkbox" data-cam="wide"> Wide (120°) lens</label>
     <label class="check"><input type="checkbox" data-cam="hmirror"> Mirror</label>
     <label class="check"><input type="checkbox" data-cam="vflip"> Upside down</label>
     <label class="range" id="lightRow">Light while watched <output data-for="light"></output><input type="range" min="0" max="100" step="5" data-cam="light"></label>
@@ -299,6 +307,7 @@ new IntersectionObserver(es => { inView = es[es.length - 1].isIntersecting; if (
 document.addEventListener('visibilitychange', () => { if (!document.hidden && inView) still(); });
 
 const SHOW = { quiet_min: v => `${v} min`, light: v => v ? `${v}%` : 'off', quality: v => v,
+  focus_cm: v => `${v} cm`,
   brightness: v => (v > 0 ? '+' : '') + v, contrast: v => (v > 0 ? '+' : '') + v, saturation: v => (v > 0 ? '+' : '') + v };
 function showValue(key, v) { const o = document.querySelector(`output[data-for="${key}"]`); if (o) o.textContent = SHOW[key](Number(v)); }
 
@@ -311,6 +320,8 @@ function fillCam(c) {
     if (key in SHOW) showValue(key, el.value);
   }
   $('sensor').textContent = c.ok ? c.sensor : 'not working';
+  for (const el of document.querySelectorAll('[data-if]')) el.hidden = !(el.dataset.if in c);   // what this camera can do
+  if (c.focus) for (const k of ['focus_cm', 'focus_range']) document.querySelector(`[data-if="${k}"]`).hidden = (c.focus === 'fixed') !== (k === 'focus_cm');
   $('lightRow').hidden = !('light' in c);   // a Pi camera has no light
   $('facetRow').hidden = !('facet' in c);   // nor a Facet of its own
 }

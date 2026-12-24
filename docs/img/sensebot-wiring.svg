@@ -8,8 +8,8 @@
 <polyline points="20,222 1010,222" fill="none" stroke="#343a40" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="22" y="217" font-size="11" font-weight="700" fill="#343a40">GND</text>
 <rect x="40" y="46" width="170" height="96" rx="9" fill="#f4f6f8" stroke="#adb5bd"/>
-<text x="125.0" y="72" text-anchor="middle" font-weight="700" fill="#191919">DHT22 / AM2302</text>
-<text x="125.0" y="90" text-anchor="middle" font-size="11" fill="#666">temperature, humidity</text>
+<text x="125.0" y="72" text-anchor="middle" font-weight="700" fill="#191919">Temperature</text>
+<text x="125.0" y="90" text-anchor="middle" font-size="11" fill="#666">DHT22 / AM2302 · humidity too</text>
 <text x="70" y="128" text-anchor="middle" font-size="11" font-family="ui-monospace, Consolas, monospace" fill="#191919">VCC</text>
 <rect x="65" y="137" width="10" height="7" fill="#868e96"/>
 <text x="125" y="128" text-anchor="middle" font-size="11" font-family="ui-monospace, Consolas, monospace" fill="#191919">OUT</text>
@@ -17,8 +17,8 @@
 <text x="180" y="128" text-anchor="middle" font-size="11" font-family="ui-monospace, Consolas, monospace" fill="#191919">GND</text>
 <rect x="175" y="137" width="10" height="7" fill="#868e96"/>
 <rect x="235" y="46" width="170" height="96" rx="9" fill="#f4f6f8" stroke="#adb5bd"/>
-<text x="320.0" y="72" text-anchor="middle" font-weight="700" fill="#191919">TOF400C / VL53L1X</text>
-<text x="320.0" y="90" text-anchor="middle" font-size="11" fill="#666">laser distance (I2C)</text>
+<text x="320.0" y="72" text-anchor="middle" font-weight="700" fill="#191919">Laser distance</text>
+<text x="320.0" y="90" text-anchor="middle" font-size="11" fill="#666">VL53L1X / TOF400C (I2C)</text>
 <text x="260" y="128" text-anchor="middle" font-size="11" font-family="ui-monospace, Consolas, monospace" fill="#191919">VIN</text>
 <rect x="255" y="137" width="10" height="7" fill="#868e96"/>
 <text x="295" y="128" text-anchor="middle" font-size="11" font-family="ui-monospace, Consolas, monospace" fill="#191919">GND</text>
@@ -28,8 +28,8 @@
 <text x="365" y="128" text-anchor="middle" font-size="11" font-family="ui-monospace, Consolas, monospace" fill="#191919">SCL</text>
 <rect x="360" y="137" width="10" height="7" fill="#868e96"/>
 <rect x="585" y="46" width="175" height="96" rx="9" fill="#f4f6f8" stroke="#adb5bd"/>
-<text x="672.5" y="72" text-anchor="middle" font-weight="700" fill="#191919">LD2410C</text>
-<text x="672.5" y="90" text-anchor="middle" font-size="11" fill="#666">mmWave radar (UART)</text>
+<text x="672.5" y="72" text-anchor="middle" font-weight="700" fill="#191919">Radar</text>
+<text x="672.5" y="90" text-anchor="middle" font-size="11" fill="#666">LD2410C / LD2450 (UART)</text>
 <text x="610" y="128" text-anchor="middle" font-size="11" font-family="ui-monospace, Consolas, monospace" fill="#191919">VCC</text>
 <rect x="605" y="137" width="10" height="7" fill="#868e96"/>
 <text x="655" y="128" text-anchor="middle" font-size="11" font-family="ui-monospace, Consolas, monospace" fill="#191919">GND</text>
@@ -39,8 +39,8 @@
 <text x="745" y="128" text-anchor="middle" font-size="11" font-family="ui-monospace, Consolas, monospace" fill="#191919">RX</text>
 <rect x="740" y="137" width="10" height="7" fill="#868e96"/>
 <rect x="790" y="46" width="200" height="96" rx="9" fill="#f4f6f8" stroke="#adb5bd"/>
-<text x="890.0" y="72" text-anchor="middle" font-weight="700" fill="#191919">ATGM336H</text>
-<text x="890.0" y="90" text-anchor="middle" font-size="11" fill="#666">GPS + PPS (UART)</text>
+<text x="890.0" y="72" text-anchor="middle" font-weight="700" fill="#191919">GPS</text>
+<text x="890.0" y="90" text-anchor="middle" font-size="11" fill="#666">ATGM336H, with PPS (UART)</text>
 <text x="815" y="128" text-anchor="middle" font-size="11" font-family="ui-monospace, Consolas, monospace" fill="#191919">VCC</text>
 <rect x="810" y="137" width="10" height="7" fill="#868e96"/>
 <text x="850" y="128" text-anchor="middle" font-size="11" font-family="ui-monospace, Consolas, monospace" fill="#191919">GND</text>
@@ -101,6 +101,6 @@
 <polyline points="920,144 920,546 560,546" fill="none" stroke="#e8590c" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
 <polyline points="955,144 955,582 560,582" fill="none" stroke="#d9480f" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="20" y="640" font-size="12" fill="#495057">Module TX goes to a board RX pin and module RX to a board TX pin (GPIO20 is UART0 RX, GPIO21 UART0 TX).</text>
-<text x="20" y="658" font-size="12" fill="#495057">The radar and the GPS need 5 V; the DHT22 and the VL53L1X run on 3.3 V. Leave the radar's OUT and the VL53L1X's XSHUT/IRQ unconnected.</text>
+<text x="20" y="658" font-size="12" fill="#495057">The radar and the GPS need 5 V; the temperature sensor and the laser run on 3.3 V. Leave the radar's OUT and the laser's XSHUT/IRQ unconnected.</text>
 <text x="20" y="676" font-size="12" fill="#495057">GPIO2, 8 and 9 are strapping pins (GPIO8 is the onboard LED): keep them free. Some clones mirror the sides: go by the labels printed on the board.</text>
 </svg>

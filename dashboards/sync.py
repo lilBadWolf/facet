@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Puts cards.css and cards.js into every dashboard page, between their marks. The pages are single
+"""Puts cards.css and cards.js into every dashboard page, between their marks (and people.js, the LD2450's
+view, into the two that show one). The pages are single
 files (two are built into firmware), so each carries its own copy, and the app's pages get web/cards.css
 and web/cards.js; change the ones here, then run this.
 
@@ -29,7 +30,9 @@ def main(check):
         raw = page.read_bytes().decode()
         nl = "\r\n" if "\r\n" in raw else "\n"
         old = new = raw.replace("\r\n", "\n")
-        for name in ("cards.css", "cards.js"):
+        for name in ("cards.css", "cards.js", "people.js"):
+            if name == "people.js" and "/* people.js (" not in new:
+                continue                                     # only the pages with a people-tracking radar
             body = (HERE / name).read_text(encoding="utf-8").strip()
             new, n = re.subn(rf"(/\* {re.escape(name)} \(facet/dashboards, by sync\.py\) \*/\n).*?(/\* end {re.escape(name)} \*/)",
                              lambda m: m[1] + body + "\n" + m[2], new, flags=re.S)

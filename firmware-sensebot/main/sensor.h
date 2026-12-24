@@ -12,8 +12,8 @@
 #define PIN_DHT       3    // DHT22 / AM2302 data
 #define PIN_I2C_SDA   4    // VL53L1X (TOF400C)
 #define PIN_I2C_SCL   5
-#define PIN_RADAR_RX  6    // LD2410C TX -> here
-#define PIN_RADAR_TX  7    // LD2410C RX <- here
+#define PIN_RADAR_RX  6    // LD2410C or LD2450 TX -> here
+#define PIN_RADAR_TX  7    // its RX <- here
 #define PIN_GPS_RX    20   // ATGM336H TX -> here (UART0 RX)
 #define PIN_GPS_TX    21   // ATGM336H RX <- here (UART0 TX)
 #define PIN_PPS       10   // ATGM336H PPS, a pulse each second once it has a fix

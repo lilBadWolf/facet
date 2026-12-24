@@ -9,7 +9,7 @@ U=$(id -un)
 sudo() { command sudo ${SUDO_ASKPASS:+-A} "$@"; }
 
 need=()
-for p in python3-picamera2 python3-simplejpeg python3-aiohttp python3-pil python3-numpy i2c-tools cage chromium curl iw pipewire pipewire-pulse wireplumber pipewire-alsa; do
+for p in python3-picamera2 python3-serial python3-simplejpeg python3-aiohttp python3-pil python3-numpy i2c-tools cage chromium curl iw pipewire pipewire-pulse wireplumber pipewire-alsa; do
   dpkg -s "$p" >/dev/null 2>&1 || need+=("$p")
 done
 if ((${#need[@]})); then

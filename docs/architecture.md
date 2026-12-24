@@ -212,7 +212,8 @@ room by room, so only the Facets in that room respond:
   whose camera saw it, or, for a sensor, the first awake Facet there. A sensor's arrival also
   looks through a Home Assistant camera in the same room to learn who it is. The room keeps one
   count of who was greeted, so two Facets don't both greet the same person (the answer to an
-  `arrived` report lists whom to greet).
+  `arrived` report lists whom to greet). A Facet asks a stranger who they are only when they're
+  the only one there (`alone`); in a group it doesn't ask, and their faces wait on the People page.
 - **Empty:** only once no source in the room still sees anyone (a source that stops reporting
   counts as gone after 15 minutes); the room's idle Facets go to sleep.
 - The board hears it at `POST /api/presence`, the app through its waiting request
@@ -225,7 +226,10 @@ The tool server keeps one catalog of the people the Facets know, reviewed on the
 
 - **Faces.** OpenCV's YuNet finds faces and SFace gives each a 128-number fingerprint (models in
   `faces/` in the tool server's data folder). Every picture a Facet looks at goes through it:
-  someone known adds to them, a clear new face starts an unnamed entry. Each fingerprint is kept
+  someone known adds to them, and a new face starts an unnamed entry to be named later. A new
+  face has to be 40 px or more; one that's small or unclear and nearly matches someone is left out
+  (it's mostly them at a bad angle), except when someone asked who is here. Then anyone only
+  another camera in the room can see is kept too. Each fingerprint is kept
   with a small cropped picture of that face, and a new one only when it's unlike their pictures
   so far (a new angle or light), up to 20. Unnamed faces not seen for 30 days are dropped.
   Whole pictures are never kept.
@@ -336,7 +340,7 @@ OV2640, 4 MB PSRAM, 4 MB flash). Build with ESP-IDF 5.5 (`idf.py set-target esp3
 
 `firmware-sensebot/` is the firmware for an ESP32-C3 Super Mini with a DHT22 (temperature and
 humidity), a VL53L1X laser rangefinder, an LD2410C mmWave radar (presence, moving or still, and
-how far) and an ATGM336H GPS with its PPS pulse. How to wire it: [wiring](wiring.md#sensebot-esp32-c3-super-mini).
+how far; or an LD2450 on the same pins, which follows up to three people) and an ATGM336H GPS with its PPS pulse. How to wire it: [wiring](wiring.md#sensebot-esp32-c3-super-mini).
 Build like the EyeBot (`idf.py set-target esp32c3 && idf.py build`); flash with `flash.py sensebot`.
 
 - **Network and names** as on an EyeBot: known Wi-Fi networks in NVS (set over USB by the web
@@ -376,6 +380,10 @@ Build like the EyeBot (`idf.py set-target esp32c3 && idf.py build`); flash with 
   laser's narrow beam to what it hits, and fading arcs where things were; and **Range over time**, a
   waterfall (distance across, two minutes down) of what the radar felt, moving or still, with the
   laser's hits. The LD2410C knows how far, not which way, so nothing is drawn at an angle.
+  With an LD2450, a **People** card (`dashboards/people.js`, shared with piFacet's Sensors tab) takes the scope's
+  and the gates' place: a view from above of where each person is and has just been. Its `/api/radar` has
+  the same fields for the nearest person, and `tracker.people`: `[{"id", "x_cm", "y_cm", "cm", "speed_cms"}]`
+  (y straight out from the sensor, x to its side, speed + going away).
 - **Cards** on the dashboard fold by their heading and move by their grip (⋮⋮); the browser
   remembers both, and **Reset layout** puts them back. Folded, a card keeps one line per heading
   with what it says now ("OCCUPIED · for 26s"). Every device dashboard works this way.
@@ -420,6 +428,8 @@ and the EyeBot dashboard, then runs `install.sh` there.
   streams while it's asked (`firmware-sensebot/main/usb.c`): one line a reading,
   `@<what> <uptime ms> <json> *<crc16>`, radar and distance 10 times a second. It stays on Wi-Fi
   as well, and the Pi announces the readings over mDNS only when the SenseBot isn't.
+- **An LD2450 on the Pi's own pins** (`tracker.py`, inside `pieye`): where up to three people are. With a
+  SenseBot's LD2410C on USB too, `/api/radar` is both: either can say someone's there, `tracker` says where.
 - **Its pack**: `~/pifacet/pack.json` on the Pi, when there, goes over `web/pack.json` at each deploy.
   In kiosk mode, arrows in the face's bottom corners step through the available personas (when
   there's more than one); which are available is the pack's `available` flag.
@@ -432,6 +442,8 @@ and the EyeBot dashboard, then runs `install.sh` there.
   dashboard, `/capture`, `/stream`, `/api/*`, PIN) and RTSP on :554, announces `_facet._tcp`
   `kind=camera` through an avahi service file it rewrites, and runs EyeBot's motion check on the
   camera's small "lores" picture (no JPEG decoding). JPEGs are made only while someone watches.
+  With an IMX708 it adds focus, HDR and the lens's tuning to the settings, always reads the sensor's whole width,
+  and lets a picture wait up to 1.5 s for the focus ([camera](wiring.md#camera)).
   Wi-Fi stays NetworkManager's: the dashboard shows it but has no Wi-Fi controls there.
 - **Sensors** wired to the header ([wiring](wiring.md#pifacet-raspberry-pi-5)): a DHT22 that
   `pieye.py` serves at `/api/climate` (and adds `climate` to its `caps`), a small SSD1306 OLED

@@ -38,8 +38,8 @@ canvas { display:block; width:100%; }
 .kv b { color:var(--muted); font-weight:normal; }
 
 /* radar */
-#radarState { position:absolute; left:16px; bottom:14px; }
-#radarState .big { font-size:30px; }
+#radarState, #peopleState { position:absolute; left:16px; bottom:14px; }
+#radarState .big, #peopleState .big { font-size:30px; }
 .legend { display:flex; gap:12px; font-size:12px; color:var(--muted); }
 .legend i { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:5px; vertical-align:-1px; }
 /* presence */
@@ -141,7 +141,13 @@ label.check input { accent-color:var(--accent); width:16px; height:16px; margin:
   </header>
 
   <div class="grid">
-    <section class="card" id="radarCard" data-id="radar" data-w="7" data-min="5" data-off="No reports from the radar (LD2410C: TX → GPIO6, RX ← GPIO7, 5 V)">
+    <section class="card" id="peopleCard" data-id="people" data-w="7" data-min="5" hidden data-off="The LD2450 radar has stopped reporting (TX → GPIO6, RX ← GPIO7, 5 V)">
+      <h2>People <span class="note legend"><span><i style="background:var(--warn)"></i>moving</span><span><i style="background:var(--cool)"></i>still</span><span>from above</span></span></h2>
+      <canvas id="people" class="fill" style="--nat:330px;--min:190px"></canvas>
+      <div id="peopleState"><div class="big" id="peopleBig">—</div><div class="muted" id="peopleSub"></div></div>
+    </section>
+
+    <section class="card" id="radarCard" data-id="radar" data-w="7" data-min="5" data-off="No reports from the radar (LD2410C or LD2450: TX → GPIO6, RX ← GPIO7, 5 V)">
       <h2>Radar <span class="note legend"><span><i style="background:var(--warn)"></i>moving</span><span><i style="background:var(--cool)"></i>still</span><span><i style="background:var(--hot)"></i>laser</span><span class="mono" id="radarFrames"></span></span></h2>
       <canvas id="radar" class="fill" style="--nat:330px;--min:190px"></canvas>
       <div id="radarState"><div class="big" id="radarBig">—</div><div class="muted" id="radarSub"></div></div>
@@ -384,6 +390,50 @@ function target(c, ox, oy, rr, a0, a1, col, alpha, width) {
   c.restore();
 }
 
+/* people.js (facet/dashboards, by sync.py) */
+// ---- people: where an LD2450 sees them, from above (the sensor's at the bottom, looking up) -------
+const PEOPLE_M = 6, paths = new Map();        // id → where they were over the last 8 s
+const goes = (v) => v > 0 ? "going away" : v < 0 ? "coming closer" : "still";
+function renderPeople(tr) {
+  const card = $("peopleCard");
+  card.hidden = !tr;
+  if (!tr) return;
+  card.classList.toggle("off", !tr.ok);
+  const who = tr.people || [], now = performance.now();
+  for (const p of who) { if (!paths.has(p.id)) paths.set(p.id, []); paths.get(p.id).push({ x: p.x_cm, y: p.y_cm, at: now }); }
+  $("peopleBig").textContent = who.length ? `${who.length} ${who.length === 1 ? "person" : "people"}` : "Nobody";
+  $("peopleBig").style.color = !who.length ? C.muted : who.some((p) => p.speed_cms) ? C.warm : C.cool;
+  $("peopleSub").textContent = [...who].sort((a, b) => a.cm - b.cm).map((p) => `${(p.cm / 100).toFixed(1)} m ${goes(p.speed_cms)}`).join(" · ") || "no one moving in view";
+}
+function drawPeople(t) {
+  if ($("peopleCard").hidden) return;
+  const [c, w, h] = ctx2d($("people"));
+  c.clearRect(0, 0, w, h);
+  const ox = w / 2, oy = h - 12, R = Math.min((w / 2 - 10) / Math.sin(Math.PI / 3), h - 24), k = R / (PEOPLE_M * 100);
+  const up = -Math.PI / 2, a0 = up - Math.PI / 3, a1 = up + Math.PI / 3, now = performance.now();
+  c.fillStyle = "rgba(127,224,122,0.03)"; band(c, ox, oy, 0, R, a0, a1);
+  c.strokeStyle = C.line; c.lineWidth = 1; c.fillStyle = C.muted; c.font = "11px ui-monospace, monospace"; c.textAlign = "center";
+  for (let m = 1; m <= PEOPLE_M; m++) { c.beginPath(); c.arc(ox, oy, R * m / PEOPLE_M, a0, a1); c.stroke(); c.fillText(`${m} m`, ox, oy - R * m / PEOPLE_M + 12); }
+  for (const a of [a0, a1]) { c.beginPath(); c.moveTo(ox, oy); c.lineTo(ox + Math.cos(a) * R, oy + Math.sin(a) * R); c.stroke(); }
+  for (const p of paths.values()) {
+    while (p.length && now - p[0].at > 8000) p.shift();
+    for (let i = 1; i < p.length; i++) {
+      if (p[i].at - p[i - 1].at > 1500) continue;            // gone in between: maybe someone else
+      c.strokeStyle = `rgba(240,179,90,${0.5 * (1 - (now - p[i].at) / 8000)})`; c.lineWidth = 2;
+      c.beginPath(); c.moveTo(ox + p[i - 1].x * k, oy - p[i - 1].y * k); c.lineTo(ox + p[i].x * k, oy - p[i].y * k); c.stroke();
+    }
+  }
+  for (const p of live?.radar?.tracker?.people || []) {
+    const x = ox + p.x_cm * k, y = oy - p.y_cm * k, col = p.speed_cms ? C.warm : C.cool;
+    c.save(); c.fillStyle = col; c.shadowColor = col; c.shadowBlur = 16;
+    c.beginPath(); c.arc(x, y, 7, 0, Math.PI * 2); c.fill(); c.restore();
+    if (p.speed_cms) { c.strokeStyle = col; c.globalAlpha = 1 - (t % 1000) / 1000; c.beginPath(); c.arc(x, y, 7 + 12 * (t % 1000) / 1000, 0, Math.PI * 2); c.stroke(); c.globalAlpha = 1; }
+    c.fillStyle = C.ink; c.textAlign = x > w - 60 ? "right" : "left"; c.fillText(`${(p.cm / 100).toFixed(1)} m`, x + (x > w - 60 ? -12 : 12), y + 4);
+  }
+  c.fillStyle = C.accent; c.beginPath(); c.arc(ox, oy, 5, 0, Math.PI * 2); c.fill();
+}
+/* end people.js */
+
 // ---- range over time: a waterfall, one row each reading (4 a second, 2 minutes kept) ----------
 // Across: 0 to 6.75 m (the radar's 9 gates, blended). Each row glows warm where it felt movement and
 // cool where it felt something still; the laser's hit is a red dot and the radar's targets bright ones.
@@ -413,6 +463,7 @@ function addWaterRow() {
   };
   if (r.still_cm != null) dot(r.still_cm, [150, 235, 255], 2);
   if (r.move_cm != null) dot(r.move_cm, [255, 215, 140], 2);
+  for (const p of r.tracker?.people || []) dot(p.cm, p.speed_cms ? [255, 215, 140] : [150, 235, 255], 2);
   if (d.mm) dot(d.mm / 10, [255, 107, 107], 1);
   wc.putImageData(waterRow, 0, 0);
 }
@@ -588,7 +639,9 @@ function render() {
   $("chips").innerHTML = [["climate", cl.ok], ["presence", r.ok], ["distance", d.ok], ["location", gp.ok], ["fix", gp.fix], ["pps", gp.pps?.pulsing], ["face", face.length, face.length ? `Hearing its Facet over ${face.join(" and ")}` : "Not in touch with its Facet"]]
     .map(([n, on, tip]) => `<span class="chip ${on ? "on" : ""}"${tip ? ` title="${tip}"` : ""}>${n}</span>`).join("");
   $("up").textContent = `up ${dur(L.uptime)}${L.rssi ? ` · ${L.rssi} dBm` : ""}`;
-  // radar
+  // radar: an LD2450 has people to show, not gates
+  renderPeople(r.tracker);
+  $("radarCard").hidden = $("gatesCard").hidden = !!r.tracker;
   $("radarFrames").textContent = r.frames ? `${r.frames} frames` : "";
   const near = Math.min(r.move_cm ?? 1e9, r.still_cm ?? 1e9);
   $("radarBig").textContent = !r.present ? "Nobody" : r.state === "moving" ? "Moving" : r.state === "still" ? "Still" : "Moving + still";
@@ -966,11 +1019,12 @@ function drawTimeline() {
 }
 function frame(t) {
   // each on its own: one that throws (a folded card's canvas has no size) mustn't stop the rest
-  for (const draw of [drawRadar, drawWater, drawGates, drawTof, drawSky, drawSnr, renderClock, drawTilt, drawSound]) try { draw(t); } catch {}
+  for (const draw of [drawPeople, drawRadar, drawWater, drawGates, drawTof, drawSky, drawSnr, renderClock, drawTilt, drawSound]) try { draw(t); } catch {}
   requestAnimationFrame(frame);
 }
 setInterval(() => { if (live) addWaterRow(); }, 250);   // a row each quarter second, so the time marks hold
 cardLayout("sensebot.layout2", () => { drawClimHist(); }, {
+  people: () => [sumText("peopleBig"), sumText("peopleSub").split(" · ")[0]],
   radar: () => [sumText("radarBig"), live?.radar?.present && sumText("radarSub").split(" · ")[0], live?.distance?.mm && `laser ${(live.distance.mm / 1000).toFixed(2)} m`],
   waterfall: () => { const r = live?.radar || {}; return [r.move_cm != null && `moving at ${(r.move_cm / 100).toFixed(2)} m`, r.still_cm != null && `still at ${(r.still_cm / 100).toFixed(2)} m`, !r.present && "quiet"]; },
   presence: () => [sumText("occ"), sumText("occSince")],
