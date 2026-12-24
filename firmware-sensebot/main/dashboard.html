@@ -779,9 +779,11 @@ const sumKv = (id, k) => { const b = [...(document.getElementById(id)?.querySele
 // Cards go in order, each as high up as it fits, on 12 columns. A card nobody sized takes data-w
 // columns (up to 2 fewer when that lets it sit much higher) and then stretches over any space left
 // around it; one sized by its corner keeps that size (double-click the corner: automatic again).
-function cardLayout(key, onChange, sums = {}) {
+// A page with more than one set of cards names each one's grid, and gets reset() back for its button.
+function cardLayout(key, onChange, sums = {}, grid = null) {
   const GAP = 14, COLS = 12;
-  const grid = document.querySelector(".grid");
+  const alone = !grid;
+  grid ||= document.querySelector(".grid");
   const own = [...grid.querySelectorAll(":scope > .card[data-id]")];          // the page's own order
   const layout = (() => { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; } })();
   const save = () => localStorage.setItem(key, JSON.stringify(layout));
@@ -934,15 +936,16 @@ function cardLayout(key, onChange, sums = {}) {
   new MutationObserver((ms) => { if (ms.some((m) => own.includes(m.target))) quiet(); }).observe(grid, { subtree: true, attributeFilter: ["hidden"] });
   let width = 0;
   new ResizeObserver(() => { if (grid.clientWidth !== width) { width = grid.clientWidth; changed(); } }).observe(grid);
-  const reset = document.getElementById("layoutReset");
-  if (reset) reset.onclick = () => {
+  const reset = () => {
     localStorage.removeItem(key);
     for (const k of Object.keys(layout)) delete layout[k];
     arrange();
     for (const c of cards) { c.classList.remove("folded"); grid.append(c); }
     changed();
   };
-  return { pack: quiet };
+  const button = alone && document.getElementById("layoutReset");
+  if (button) button.onclick = reset;
+  return { pack: quiet, reset };
 }
 /* end cards.js */
 
