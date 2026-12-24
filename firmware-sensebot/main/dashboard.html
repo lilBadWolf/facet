@@ -15,7 +15,7 @@
 html, body { margin:0; background:#000; color:var(--ink); font:15px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
 body { background:radial-gradient(1200px 600px at 50% -200px, #0c1a0c 0%, #000 70%) fixed; }
 button, input, select { font:inherit; color:inherit; }
-.page { max-width:1180px; margin:0 auto; padding:18px 16px 40px; }
+.page { max-width:1800px; margin:0 auto; padding:18px 16px 40px; }
 header { display:flex; align-items:center; gap:14px; flex-wrap:wrap; margin:4px 56px 16px 0; }
 h1 { color:var(--accent); font-size:24px; margin:0; letter-spacing:.02em; text-shadow:0 0 18px #7fe07a55; }
 .muted { color:var(--muted); font-size:13px; }
@@ -25,12 +25,7 @@ h1 { color:var(--accent); font-size:24px; margin:0; letter-spacing:.02em; text-s
 .chip.on { color:#000; background:var(--accent); border-color:var(--accent); box-shadow:0 0 12px #7fe07a66; }
 .mono { font-family:ui-monospace, "Cascadia Mono", Consolas, monospace; font-variant-numeric:tabular-nums; }
 
-.grid { display:grid; grid-template-columns:repeat(12, 1fr); gap:14px; }
-.card { position:relative; grid-column:span 6; border:1px solid var(--line); border-radius:14px; background:#050805d0;
-  padding:14px 16px; overflow:hidden; }
-.card.wide { grid-column:span 7; } .card.narrow { grid-column:span 5; }
-.card.third { grid-column:span 4; } .card.full { grid-column:span 12; }
-@media (max-width:900px) { .card, .card.wide, .card.narrow, .card.third { grid-column:span 12; } }
+.card { border:1px solid var(--line); border-radius:14px; background:#050805d0; padding:14px 16px; }
 .card h2 { margin:0 0 8px; font-size:12px; text-transform:uppercase; letter-spacing:.14em; color:var(--accent); display:flex; gap:8px; align-items:center; }
 .card h2 .note { margin-left:auto; color:var(--muted); font-size:11px; letter-spacing:.06em; text-transform:none; }
 .card.off::after { content:attr(data-off); position:absolute; inset:0; display:grid; place-items:center; background:#000c;
@@ -52,8 +47,14 @@ canvas { display:block; width:100%; }
 .occ.yes { color:var(--warn); text-shadow:0 0 22px #f0b35a88; }
 .occ.no { color:var(--muted); }
 .timeline { position:relative; height:26px; border-radius:6px; background:#000; border:1px solid var(--line); margin:10px 0 4px; overflow:hidden; }
+.timeline.fill { flex:1 0 26px !important; max-height:70px; }
 .timeline span { position:absolute; top:0; bottom:0; background:linear-gradient(#f0b35a, #b07a2a); box-shadow:0 0 10px #f0b35a88; }
 .ticks { display:flex; justify-content:space-between; font-size:11px; color:var(--muted); }
+/* the sky takes the height its card has */
+.grid > .card > #skyRow { flex:1 0 300px; align-items:flex-start; min-height:0; }
+.grid > .card.sized > #skyRow { flex-basis:190px; }
+#sky { width:300px; height:auto; aspect-ratio:1; max-width:100%; }
+.measuring #sky { width:300px !important; } .measuring .sized #sky { width:190px !important; }
 /* PPS heart */
 #pps { width:16px; height:16px; border-radius:50%; background:#222; display:inline-block; vertical-align:-2px; transition:background .6s, box-shadow .6s; }
 #pps.beat { background:var(--hot); box-shadow:0 0 18px var(--hot); transition:none; }
@@ -89,25 +90,38 @@ label.check input { accent-color:var(--accent); width:16px; height:16px; margin:
   padding:8px 16px; border-radius:10px; opacity:0; transition:opacity .3s; z-index:4; pointer-events:none; }
 #toast.show { opacity:1; }
 #offline { position:fixed; top:0; left:0; right:0; text-align:center; padding:4px; background:var(--hot); color:#000; font-size:13px; z-index:5; }
-/* cards: fold by the heading, drag by the grip; both remembered in this browser */
-.card > h2 { cursor:pointer; user-select:none; }
-.card > h2 .grip { cursor:grab; color:var(--muted); letter-spacing:-2px; font-size:13px; padding-right:2px; opacity:.55; }
-.card > h2 .grip:hover { opacity:1; color:var(--accent); }
-.card > h2 .chev { color:var(--muted); font-size:11px; transition:transform .15s; margin-left:6px; }
-.card > h2 .note + .chev, .card > h2 .chev:only-of-type { margin-left:6px; }
-.card > h2:not(:has(.note)) .chev { margin-left:auto; }
-.card.folded > h2 .chev { transform:rotate(-90deg); }
+/* cards.css (facet/dashboards, by sync.py) */
+/* Cards on a dashboard: placed by cardLayout() (cards.js), packed upwards, each stretched to fill
+   the space beside it. An element with .fill takes the room its card has: --nat high by itself,
+   --min when the card was made small. The page gives --accent, --muted, --ink and the card's look. */
+.grid { position:relative; }
+.grid > .card { position:absolute; display:flex; flex-direction:column; min-width:0; overflow:hidden; }
+.grid.moving > .card { transition:left .18s, top .18s; }
+.grid > .card > * { flex:none; }
+.grid > .card > .fill { flex:1 0 var(--nat); height:0; min-height:0; }
+.grid > .card.sized > .fill { flex-basis:var(--min); }
+.grid > .card > h2 { display:flex; gap:8px; align-items:center; cursor:pointer; user-select:none; }
+.grid > .card > h2 .note { margin-left:auto; }
+.grip { cursor:grab; touch-action:none; color:var(--muted); letter-spacing:-2px; font-size:13px; padding-right:2px; opacity:.55; }
+.grip:hover { opacity:1; color:var(--accent); }
+.chev { color:var(--muted); font-size:11px; transition:transform .15s; margin-left:6px; }
+.card > h2:not(:has(.note)) .chev, .card.folded > h2 .chev { margin-left:auto; }
+.card > h2 .sum { display:none; }
+.card.folded > h2 { margin-bottom:0; }
 .card.folded > h2 ~ :not(h2) { display:none !important; }
 .card.folded > h2 ~ h2 { margin:6px 0 0 !important; }   /* sub-headings stay, each with its own line */
-.card.folded { align-self:start; }
-.card.folded > h2 { margin-bottom:0; }
 .card.folded::after { display:none; }
-.card > h2 .sum { display:none; }
-.card.folded > h2 .sum { display:block; flex:1; min-width:0; margin-left:4px; color:var(--ink); font:500 12px ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing:.02em; text-transform:none; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.card.folded > h2 .chev { transform:rotate(-90deg); }
 .card.folded > h2 .note { display:none; }
-.card.folded > h2 .chev { margin-left:auto; }
-.card.dragging { opacity:.4; }
-.card.drop-before { box-shadow:-3px 0 0 var(--accent); } .card.drop-after { box-shadow:3px 0 0 var(--accent); }
+.card.folded > h2 .sum { display:block; flex:1; min-width:0; margin-left:4px; color:var(--ink); font:500 12px ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing:.02em; text-transform:none; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.grid > .card > .corner { position:absolute; right:0; bottom:0; width:26px; height:26px; cursor:nwse-resize; touch-action:none; z-index:2; opacity:.35; }
+.corner::after { content:""; position:absolute; right:6px; bottom:6px; width:9px; height:9px; border:solid var(--muted); border-width:0 2px 2px 0; border-radius:0 0 4px 0; }
+.card:hover > .corner, .card.sizing > .corner { opacity:1; }
+.corner:hover::after, .card.sizing > .corner::after { border-color:var(--accent); }
+.grid > .card.sizing { border-color:var(--accent); }
+.grid > .card.dragging { z-index:5; opacity:.85; border-color:var(--accent); box-shadow:0 12px 40px #0009; transition:none; }
+.slot { position:absolute; border:2px dashed var(--accent); border-radius:14px; opacity:.5; }
+/* end cards.css */
 #layoutReset { margin-left:8px; padding:3px 10px; font-size:12px; border-radius:999px; border:1px solid var(--line); background:transparent; color:var(--muted); cursor:pointer; }
 #layoutReset:hover { color:var(--accent); border-color:var(--accent); }
 </style>
@@ -127,71 +141,74 @@ label.check input { accent-color:var(--accent); width:16px; height:16px; margin:
   </header>
 
   <div class="grid">
-    <section class="card wide" id="radarCard" data-id="radar" data-off="No reports from the radar (LD2410C: TX → GPIO6, RX ← GPIO7, 5 V)">
+    <section class="card" id="radarCard" data-id="radar" data-w="7" data-min="5" data-off="No reports from the radar (LD2410C: TX → GPIO6, RX ← GPIO7, 5 V)">
       <h2>Radar <span class="note legend"><span><i style="background:var(--warn)"></i>moving</span><span><i style="background:var(--cool)"></i>still</span><span><i style="background:var(--hot)"></i>laser</span><span class="mono" id="radarFrames"></span></span></h2>
-      <canvas id="radar" height="330"></canvas>
+      <canvas id="radar" class="fill" style="--nat:330px;--min:190px"></canvas>
       <div id="radarState"><div class="big" id="radarBig">—</div><div class="muted" id="radarSub"></div></div>
     </section>
 
-    <section class="card narrow" data-id="presence">
+    <section class="card" id="presCard" data-id="presence" data-w="5" data-min="3">
       <h2>Presence <span class="note" id="presNote"></span></h2>
       <div class="occ no" id="occ">—</div>
       <div class="muted" id="occSince"></div>
-      <div class="timeline" id="timeline"></div>
+      <div class="timeline fill" id="timeline"></div>
       <div class="ticks"><span>3 h ago</span><span>2 h</span><span>1 h</span><span>now</span></div>
-      <h2 style="margin-top:16px">Gate energy <span class="note">0.75 m each</span></h2>
-      <canvas id="gates" height="120"></canvas>
     </section>
 
-    <section class="card full" data-id="waterfall">
-      <h2>Range over time <span class="note">distance across, time down: newest at the top</span></h2>
-      <canvas id="water" height="240"></canvas>
+    <section class="card" id="gatesCard" data-id="gates" data-w="5" data-min="3">
+      <h2>Gate energy <span class="note">0.75 m each</span></h2>
+      <canvas id="gates" class="fill" style="--nat:120px;--min:70px"></canvas>
     </section>
 
-    <section class="card third" id="tofCard" data-id="distance" data-off="No distance sensor (VL53L1X: SDA GPIO4, SCL GPIO5)">
+    <section class="card" id="waterCard" data-id="waterfall" data-w="8" data-min="5">
+      <h2>Range over time <span class="note">newest at the top</span></h2>
+      <canvas id="water" class="fill" style="--nat:240px;--min:110px"></canvas>
+    </section>
+
+    <section class="card" id="tofCard" data-id="distance" data-w="4" data-min="3" data-off="No distance sensor (VL53L1X: SDA GPIO4, SCL GPIO5)">
       <h2>Distance <span class="note" id="tofStatus"></span></h2>
       <div class="big mono" id="tofBig">—</div>
-      <canvas id="tof" height="150"></canvas>
+      <canvas id="tof" class="fill" style="--nat:130px;--min:80px"></canvas>
     </section>
 
-    <section class="card third" id="climCard" data-id="climate" data-off="No reading from the DHT22 (data on GPIO3)">
-      <h2>Climate <span class="note" id="climAge"></span></h2>
-      <div class="row">
-        <div><div class="big mono" id="tempF">—</div><div class="muted mono" id="tempC"></div></div>
-        <canvas id="hum" width="110" height="110" style="width:110px;margin-left:auto"></canvas>
-      </div>
-      <canvas id="climHist" height="110" style="margin-top:8px"></canvas>
-    </section>
-
-    <section class="card third" data-id="link">
+    <section class="card" data-id="link" data-w="4" data-min="3">
       <h2>Facet link <span class="note">ESP-NOW</span></h2>
       <div class="kv" id="linkKv"></div>
       <h2 style="margin-top:16px">This SenseBot</h2>
       <div class="kv" id="devKv"></div>
     </section>
 
-    <section class="card wide" id="gpsCard" data-id="sky" data-off="Nothing from the GPS (ATGM336H: TX → GPIO20, 5 V)">
-      <h2>Sky <span class="note"><span id="pps" title="PPS: a pulse each second with a fix"></span> <span id="ppsTxt" class="mono"></span></span></h2>
-      <div class="row" style="align-items:flex-start">
-        <canvas id="sky" width="300" height="300" style="width:300px;max-width:100%"></canvas>
-        <div style="flex:1;min-width:220px">
+    <section class="card" id="gpsCard" data-id="sky" data-grow data-w="8" data-min="6" data-off="Nothing from the GPS (ATGM336H: TX → GPIO20, 5 V)">
+      <h2>Sky <span class="note"><span id="pps" title="PPS: the GPS's pulse each second"></span> <span id="ppsTxt" class="mono"></span></span></h2>
+      <div class="row" id="skyRow">
+        <canvas id="sky" width="300" height="300"></canvas>
+        <div style="flex:1;min-width:150px">
           <div class="big mono" id="gpsBig">—</div>
           <div class="muted" id="gpsSub"></div>
           <div class="kv" id="gpsKv" style="margin-top:10px"></div>
         </div>
       </div>
-      <canvas id="snr" height="90" style="margin-top:10px"></canvas>
+      <canvas id="snr" style="height:90px;margin-top:10px"></canvas>
     </section>
 
-    <section class="card narrow" data-id="clock">
+    <section class="card" id="climCard" data-id="climate" data-w="4" data-min="3" data-off="No reading from the DHT22 (data on GPIO3)">
+      <h2>Climate <span class="note" id="climAge"></span></h2>
+      <div class="row">
+        <div><div class="big mono" id="tempF">—</div><div class="muted mono" id="tempC"></div></div>
+        <canvas id="hum" width="110" height="110" style="width:110px;margin-left:auto"></canvas>
+      </div>
+      <canvas id="climHist" class="fill" style="--nat:100px;--min:60px;margin-top:8px"></canvas>
+    </section>
+
+    <section class="card" id="clockCard" data-id="clock" data-w="4" data-min="3">
       <h2>Clock <span class="note">from GPS</span></h2>
-      <div class="big mono" id="clock">—</div>
+      <div class="big mono" id="clock" style="font-size:34px;white-space:nowrap">—</div>
       <div class="muted mono" id="clockSub"></div>
       <h2 style="margin-top:16px">Where</h2>
       <div class="kv" id="whereKv"></div>
     </section>
 
-    <section class="card wide" id="boardCard" data-id="board" hidden data-off="Not hearing from the Facet board">
+    <section class="card" id="boardCard" data-id="board" data-w="8" data-min="6" hidden data-off="Not hearing from the Facet board">
       <h2>Facet board <span class="mono" id="boardName" style="color:var(--ink);letter-spacing:.04em;text-transform:none"></span><span class="note" id="boardAge"></span></h2>
       <div class="row" style="align-items:flex-start">
         <div style="width:200px">
@@ -204,9 +221,9 @@ label.check input { accent-color:var(--accent); width:16px; height:16px; margin:
             <div class="kv" id="boardKv" style="flex:1"></div>
           </div>
           <h2 style="margin-top:14px">Sound <span class="note mono" id="soundTxt"></span></h2>
-          <canvas id="sound" height="46"></canvas>
+          <canvas id="sound" style="height:46px"></canvas>
           <h2 style="margin-top:12px">Turning <span class="note mono" id="turnTxt"></span></h2>
-          <canvas id="turn" height="60"></canvas>
+          <canvas id="turn" style="height:60px"></canvas>
         </div>
       </div>
     </section>
@@ -289,8 +306,8 @@ async function api(path, body) {
 // ---- canvases at the screen's resolution --------------------------------------------------------
 function ctx2d(cv) {
   const dpr = window.devicePixelRatio || 1;
-  const w = cv.clientWidth, h = cv.height_css || (cv.height_css = cv.height);
-  if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); cv.style.height = h + "px"; }
+  const w = cv.clientWidth, h = cv.clientHeight, W = Math.round(w * dpr), H = Math.round(h * dpr);
+  if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
   const c = cv.getContext("2d");
   c.setTransform(dpr, 0, 0, dpr, 0, 0);
   return [c, w, h];
@@ -433,7 +450,7 @@ function drawGates() {
     c.fillStyle = "#0b100b"; c.fillRect(x + 3, 0, bw - 6, base);
     c.fillStyle = C.warm; c.fillRect(x + 3, base - mv * base, bw / 2 - 4, mv * base);
     c.fillStyle = C.cool; c.fillRect(x + bw / 2 + 1, base - st * base, bw / 2 - 4, st * base);
-    c.fillStyle = C.muted; c.fillText((i * 0.75).toFixed(i % 2 ? 2 : 1).replace(/\.?0+$/, "") + "m", x + bw / 2, h - 2);
+    c.fillStyle = C.muted; if (bw > 34 || i % 2 === 0) c.fillText((i * 0.75).toFixed(i % 2 ? 2 : 1).replace(/\.?0+$/, "") + "m", x + bw / 2, h - 2);
   }
   if (!g.length) { c.fillStyle = C.muted; c.fillText("waiting for engineering mode…", w / 2, h / 2); }
 }
@@ -508,8 +525,9 @@ function drawClimHist() {
 // ---- GPS: the sky, by elevation and azimuth; SNR bars --------------------------------------
 const SYS = { G: ["GPS", "#7fe07a"], B: ["BeiDou", "#f0b35a"], R: ["GLONASS", "#ff6b6b"], E: ["Galileo", "#5ad1f0"], J: ["QZSS", "#c58bff"] };
 function drawSky(t) {
-  const cv = $("sky"), dpr = window.devicePixelRatio || 1, S = 300;
-  if (cv.width !== S * dpr) { cv.width = cv.height = S * dpr; }
+  const cv = $("sky"), dpr = window.devicePixelRatio || 1, row = $("skyRow");
+  const beside = row.clientWidth >= 380, S = Math.round(Math.max(150, beside ? Math.min(row.clientHeight, row.clientWidth - 170, 640) : Math.min(row.clientWidth, 300)));
+  if (cv.width !== Math.round(S * dpr)) { cv.width = cv.height = Math.round(S * dpr); cv.style.width = S + "px"; }
   const c = cv.getContext("2d"); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, S, S);
   const o = S / 2, R = S / 2 - 18;
   const g = c.createRadialGradient(o, o, 0, o, o, R); g.addColorStop(0, "#071207"); g.addColorStop(1, "#020402");
@@ -538,7 +556,7 @@ function drawSnr() {
   c.clearRect(0, 0, w, h);
   const sats = (live?.gps?.sats || []).slice().sort((a, b) => (b.snr ?? 0) - (a.snr ?? 0)).slice(0, 24);
   if (!sats.length) { c.fillStyle = C.muted; c.font = "12px system-ui"; c.textAlign = "center"; c.fillText("no satellites heard yet: it needs open sky", w / 2, h / 2); return; }
-  const bw = Math.min(w / sats.length, 34);
+  const bw = Math.min(w / sats.length, 60);
   c.font = "9px ui-monospace, monospace"; c.textAlign = "center";
   sats.forEach((s, i) => {
     const x = i * bw, v = Math.min(s.snr ?? 0, 50) / 50, base = h - 12, col = (SYS[s.id[0]] || ["", C.muted])[1];
@@ -753,69 +771,150 @@ function renderBoard() {
   }
 }
 
-// ---- cards: fold by the heading, drag by the grip; both remembered in this browser ----------------
+/* cards.js (facet/dashboards, by sync.py) */
+// ---- cards: fold by the heading, drag by the grip, size by the corner; remembered in this browser --
 const sumText = (id) => (document.getElementById(id)?.textContent || "").replace(/\s+/g, " ").trim();
 const sumKv = (id, k) => { const b = [...(document.getElementById(id)?.querySelectorAll("b") || [])].find((x) => x.textContent === k); return b?.nextElementSibling?.textContent || ""; };
 // sums: card id → a function giving what that card says in a few words, shown on its folded heading
-function cardLayout(key, onUnfold, sums = {}) {
+// Cards go in order, each as high up as it fits, on 12 columns. A card nobody sized takes data-w
+// columns (up to 2 fewer when that lets it sit much higher) and then stretches over any space left
+// around it; one sized by its corner keeps that size (double-click the corner: automatic again).
+function cardLayout(key, onChange, sums = {}) {
+  const GAP = 14, COLS = 12;
   const grid = document.querySelector(".grid");
-  const cards = [...grid.querySelectorAll(":scope > .card[data-id]")];
+  const own = [...grid.querySelectorAll(":scope > .card[data-id]")];          // the page's own order
   const layout = (() => { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; } })();
   const save = () => localStorage.setItem(key, JSON.stringify(layout));
-  let dragged = null;
-  for (const card of cards) {
-    const h = card.querySelector(":scope > h2");
-    if (!h) continue;
-    const grip = document.createElement("span");
-    grip.className = "grip"; grip.textContent = "⋮⋮"; grip.title = "Drag to move";
-    h.prepend(grip);
-    const chev = document.createElement("span");
-    chev.className = "chev"; chev.textContent = "▾";
-    h.append(chev);
-    for (const hh of card.querySelectorAll(":scope > h2")) {
-      const sum = document.createElement("span");
-      sum.className = "sum";
-      hh.insertBefore(sum, hh.querySelector(":scope > .note") || (hh === h ? chev : null));
+  const byId = new Map(own.map((c) => [c.dataset.id, c]));
+  let cards = [], placed = new Map(), dragged = null, sizing = false;
+  const slot = Object.assign(document.createElement("div"), { className: "slot", hidden: true });
+  grid.append(slot);
+  const arrange = () => {
+    cards = (layout.order || []).map((id) => byId.get(id)).filter(Boolean);
+    for (const c of own) if (!cards.includes(c)) cards.splice(own.indexOf(c), 0, c);      // cards added since
+  };
+  const put = (c, k, v) => { if (c.style[k] !== v) c.style[k] = v; };
+
+  function pack() {
+    const W = grid.clientWidth;
+    if (!W) return;                                          // in a hidden tab
+    const col = (W + GAP) / COLS, px = (n) => n * col - GAP;
+    const span = (n) => W < 560 ? (n <= 3 ? 6 : COLS) : W < 900 ? (n <= 6 ? 6 : COLS) : n;
+    const seen = cards.filter((c) => !c.hidden), folded = (c) => c.classList.contains("folded");
+    const heights = (list) => {                              // [card, columns] → its own height at that width
+      for (const [c, w] of list) { c.style.width = px(w) + "px"; c.style.height = "auto"; }
+      return list.map(([c]) => c.offsetHeight);
+    };
+    grid.classList.add("measuring");
+    const size = (c) => (layout.size || {})[c.dataset.id];
+    for (const c of seen) c.classList.toggle("sized", !!size(c));
+    const want = seen.map((c) => span(size(c)?.w || +c.dataset.w)), tall = heights(seen.map((c, i) => [c, want[i]]));
+    const bottom = Array(COLS).fill(0), at = new Map();
+    seen.forEach((c, i) => {
+      const spot = (w) => {
+        let best = null;
+        for (let x = 0; x + w <= COLS; x++) { const y = Math.max(...bottom.slice(x, x + w)); if (!best || y < best.y - 24) best = { x, y, w }; }
+        for (const b of [...bottom, ...[...at.values()].map((q) => q.y)]) if (b > best.y && b - best.y <= 24) best.y = b;      // in line with a neighbour that starts or ends about there
+        return best;
+      };
+      let p = spot(want[i]), h = tall[i];
+      if (!size(c) && W >= 900) for (let w = want[i] - 1; w >= Math.max(+c.dataset.min, want[i] - 2); w--) { const q = spot(w); if (q.y < p.y - 120) p = q; }
+      if (p.w !== want[i]) h = heights([[c, p.w]])[0];
+      if (size(c) && !folded(c)) h = Math.max(h, size(c).h);
+      p.h = h; p.fixed = !!size(c) || folded(c);
+      at.set(c, p);
+      for (let x = p.x; x < p.x + p.w; x++) bottom[x] = p.y + h + GAP;
+    });
+    grid.classList.remove("measuring");
+    const all = [...at.values()], end = Math.max(0, ...bottom);
+    const free = (p, x, y, w, h) => !all.some((q) => q !== p && q.x < x + w && x < q.x + q.w && q.y < y + h + GAP && y < q.y + q.h + GAP);
+    for (const [c, p] of at) {                               // over the space left: down, then to the sides
+      if (p.fixed) continue;
+      const below = all.filter((q) => q !== p && q.x < p.x + p.w && p.x < q.x + q.w && q.y >= p.y + p.h);
+      const to = (below.length ? Math.min(...below.map((q) => q.y)) : end) - GAP;
+      if (below.length || to - p.y - p.h < 200 || "grow" in c.dataset || c.querySelector(":scope > .fill")) p.h = Math.max(p.h, to - p.y);
+      while (p.x + p.w < COLS && free(p, p.x + p.w, p.y, 1, p.h)) p.w++;
+      while (p.x > 0 && free(p, p.x - 1, p.y, 1, p.h)) { p.x--; p.w++; }
     }
+    for (const [c, p] of at) {
+      put(c, "width", px(p.w) + "px"); put(c, "height", p.h + "px");
+      if (c !== dragged) { put(c, "left", p.x * col + "px"); put(c, "top", p.y + "px"); }
+    }
+    placed = at;
+    const d = dragged && at.get(dragged);
+    slot.hidden = !d;
+    if (d) Object.assign(slot.style, { left: d.x * col + "px", top: d.y + "px", width: px(d.w) + "px", height: d.h + "px" });
+    put(grid, "height", Math.max(0, end - GAP) + "px");
+  }
+  const changed = () => { pack(); if (onChange) onChange(); };
+
+  // follow one pointer from a press until it lets go
+  const follow = (e, move, done) => {
+    e.preventDefault();
+    const el = e.currentTarget; el.setPointerCapture(e.pointerId);
+    const stop = () => { el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", stop); el.removeEventListener("pointercancel", stop); done(); };
+    el.addEventListener("pointermove", move); el.addEventListener("pointerup", stop); el.addEventListener("pointercancel", stop);
+  };
+  for (const card of own) {
+    const h = card.querySelector(":scope > h2");
+    const grip = Object.assign(document.createElement("span"), { className: "grip", textContent: "⋮⋮", title: "Drag to move" });
+    h.prepend(grip);
+    const chev = Object.assign(document.createElement("span"), { className: "chev", textContent: "▾" });
+    h.append(chev);
+    for (const hh of card.querySelectorAll(":scope > h2"))
+      hh.insertBefore(Object.assign(document.createElement("span"), { className: "sum" }), hh.querySelector(":scope > .note") || (hh === h ? chev : null));
     h.title = "Fold or unfold";
     h.addEventListener("click", (e) => {
       if (e.target === grip || e.target.closest("a, button, input")) return;
       card.classList.toggle("folded");
       sumUp();
-      layout.folded = cards.filter((c) => c.classList.contains("folded")).map((c) => c.dataset.id);
-      save();
-      if (!card.classList.contains("folded") && onUnfold) onUnfold(card);
+      layout.folded = own.filter((c) => c.classList.contains("folded")).map((c) => c.dataset.id);
+      save(); changed();
     });
-    grip.addEventListener("mousedown", () => { card.draggable = true; });
-    grip.addEventListener("touchstart", () => { card.draggable = true; }, { passive: true });
-    card.addEventListener("dragstart", (e) => { dragged = card; card.classList.add("dragging"); e.dataTransfer.effectAllowed = "move"; });
-    card.addEventListener("dragend", () => {
-      card.draggable = false; card.classList.remove("dragging"); dragged = null;
-      for (const c of cards) c.classList.remove("drop-before", "drop-after");
-      layout.order = [...grid.querySelectorAll(":scope > .card[data-id]")].map((c) => c.dataset.id);
-      save();
-      if (onUnfold) onUnfold(null);
+    grip.addEventListener("pointerdown", (e) => {
+      if (e.button) return;
+      const r = card.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+      let last = null;
+      dragged = card; card.classList.add("dragging"); grid.classList.add("moving"); pack();
+      follow(e, (m) => {
+        if (m.clientY < 60) scrollBy(0, -14); else if (m.clientY > innerHeight - 60) scrollBy(0, 14);
+        const g = grid.getBoundingClientRect(), x = m.clientX - g.left, y = m.clientY - g.top, col = (g.width + GAP) / COLS;
+        card.style.left = x - dx + "px"; card.style.top = y - dy + "px";
+        const over = [...placed].find(([, p]) => x >= p.x * col && x < (p.x + p.w) * col && y >= p.y && y < p.y + p.h + GAP)?.[0] || null;
+        if (over === last) return;
+        last = over;
+        if (!over || over === card) return;
+        const to = cards.indexOf(over);                      // takes that card's place; the ones between move along
+        cards.splice(cards.indexOf(card), 1); cards.splice(to, 0, card);
+        pack();
+      }, () => {
+        dragged = null; card.classList.remove("dragging"); setTimeout(() => grid.classList.remove("moving"), 250);
+        layout.order = cards.map((c) => c.dataset.id);
+        save(); for (const c of cards) grid.append(c);       // reading order follows
+        changed();
+      });
     });
-    card.addEventListener("dragover", (e) => {
-      if (!dragged || dragged === card) return;
-      e.preventDefault();
-      const r = card.getBoundingClientRect(), after = e.clientX > r.left + r.width / 2;
-      card.classList.toggle("drop-after", after); card.classList.toggle("drop-before", !after);
+    const corner = Object.assign(document.createElement("span"), { className: "corner", title: "Drag to size; double-click for automatic" });
+    card.append(corner);
+    corner.addEventListener("pointerdown", (e) => {
+      if (e.button) return;
+      const p = placed.get(card), r = card.getBoundingClientRect(), ex = r.right - e.clientX, ey = r.bottom - e.clientY, x0 = e.clientX, y0 = e.clientY;
+      sizing = false;
+      follow(e, (m) => {
+        if (!sizing && Math.hypot(m.clientX - x0, m.clientY - y0) < 5) return;
+        sizing = true; card.classList.add("sizing");
+        const col = (grid.clientWidth + GAP) / COLS, w = Math.round((m.clientX + ex - r.left + GAP) / col);
+        const was = layout.size?.[card.dataset.id], least = Math.min(3, COLS - p.x);
+        (layout.size ||= {})[card.dataset.id] = {
+          w: grid.clientWidth < 900 ? was?.w || +card.dataset.w : Math.max(least, Math.min(COLS - p.x, w)),
+          h: Math.max(60, Math.round((m.clientY + ey - r.top) / 10) * 10) };
+        changed();
+      }, () => { card.classList.remove("sizing"); if (sizing) { save(); changed(); } sizing = false; });
     });
-    card.addEventListener("dragleave", () => card.classList.remove("drop-before", "drop-after"));
-    card.addEventListener("drop", (e) => {
-      if (!dragged || dragged === card) return;
-      e.preventDefault();
-      const r = card.getBoundingClientRect();
-      if (e.clientX > r.left + r.width / 2) card.after(dragged); else card.before(dragged);
-    });
+    corner.addEventListener("dblclick", () => { if (layout.size) delete layout.size[card.dataset.id]; save(); changed(); });
   }
-  const byId = new Map(cards.map((c) => [c.dataset.id, c]));
-  for (const id of layout.order || []) if (byId.has(id)) grid.append(byId.get(id));
-  for (const c of cards) if (!(layout.order || []).includes(c.dataset.id)) grid.append(c);   // cards added since
-  for (const c of cards) c.classList.toggle("folded", (layout.folded || []).includes(c.dataset.id));
   function sumUp() {
-    for (const c of cards) {
+    for (const c of own) {
       if (!c.classList.contains("folded") || !sums[c.dataset.id]) continue;
       // a card's function gives its heading's line, or {main, subs: [a line per sub-heading]}
       let r = [];
@@ -825,15 +924,27 @@ function cardLayout(key, onUnfold, sums = {}) {
       c.querySelectorAll(":scope > h2 > .sum").forEach((el, i) => { el.textContent = line(lines[i]); });
     }
   }
+  arrange();
+  for (const c of cards) grid.append(c);
+  for (const c of own) c.classList.toggle("folded", (layout.folded || []).includes(c.dataset.id));
   sumUp(); setInterval(sumUp, 1000);
+  const quiet = () => { if (!dragged && !sizing) pack(); };
+  setInterval(quiet, 1000);                                  // what's in a card grows and shrinks
+  grid.addEventListener("toggle", quiet, true);
+  new MutationObserver((ms) => { if (ms.some((m) => own.includes(m.target))) quiet(); }).observe(grid, { subtree: true, attributeFilter: ["hidden"] });
+  let width = 0;
+  new ResizeObserver(() => { if (grid.clientWidth !== width) { width = grid.clientWidth; changed(); } }).observe(grid);
   const reset = document.getElementById("layoutReset");
   if (reset) reset.onclick = () => {
     localStorage.removeItem(key);
-    for (const c of cards) { c.classList.remove("folded"); grid.append(c); }   // the page's own order
     for (const k of Object.keys(layout)) delete layout[k];
-    if (onUnfold) onUnfold(null);
+    arrange();
+    for (const c of cards) { c.classList.remove("folded"); grid.append(c); }
+    changed();
   };
+  return { pack: quiet };
 }
+/* end cards.js */
 
 // ---- loops ----------------------------------------------------------------------------------
 async function pollLive() {
@@ -856,14 +967,12 @@ function frame(t) {
   requestAnimationFrame(frame);
 }
 setInterval(() => { if (live) addWaterRow(); }, 250);   // a row each quarter second, so the time marks hold
-cardLayout("sensebot.layout", () => { drawClimHist(); }, {
+cardLayout("sensebot.layout2", () => { drawClimHist(); }, {
   radar: () => [sumText("radarBig"), live?.radar?.present && sumText("radarSub").split(" · ")[0], live?.distance?.mm && `laser ${(live.distance.mm / 1000).toFixed(2)} m`],
   waterfall: () => { const r = live?.radar || {}; return [r.move_cm != null && `moving at ${(r.move_cm / 100).toFixed(2)} m`, r.still_cm != null && `still at ${(r.still_cm / 100).toFixed(2)} m`, !r.present && "quiet"]; },
-  presence: () => {
-    const r = live?.radar || {}, all = [...(r.move_gates || []).map((e, i) => [e, i, "moving"]), ...(r.still_gates || []).map((e, i) => [e, i, "still"])];
-    const top = all.sort((a, b) => b[0] - a[0])[0];
-    return { main: [sumText("occ"), sumText("occSince")], subs: [top && top[0] ? `strongest at ${(top[1] * 0.75).toFixed(2).replace(/\.?0+$/, "")}–${((top[1] + 1) * 0.75).toFixed(2).replace(/\.?0+$/, "")} m, ${top[2]} ${top[0]}` : "all quiet"] };
-  },
+  presence: () => [sumText("occ"), sumText("occSince")],
+  gates: () => { const r = live?.radar || {}, all = [...(r.move_gates || []).map((e, i) => [e, i, "moving"]), ...(r.still_gates || []).map((e, i) => [e, i, "still"])];
+    const top = all.sort((a, b) => b[0] - a[0])[0]; return top && top[0] ? `strongest at ${(top[1] * 0.75).toFixed(2).replace(/\.?0+$/, "")}–${((top[1] + 1) * 0.75).toFixed(2).replace(/\.?0+$/, "")} m, ${top[2]} ${top[0]}` : "all quiet"; },
   distance: () => [sumText("tofBig").replace(/m$/, " m"), sumText("tofStatus")],
   climate: () => [sumText("tempF").replace("°F", " °F"), live?.climate?.ok && `${Math.round(live.climate.humidity)}% humidity`],
   link: () => ({ main: [sumKv("linkKv", "Facet"), sumKv("linkKv", "Persona"), sumKv("linkKv", "ESP-NOW") && `ESP-NOW ${sumKv("linkKv", "ESP-NOW")}`],

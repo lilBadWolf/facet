@@ -1,0 +1,41 @@
+#!/usr/bin/env python3
+"""Puts cards.css and cards.js into every dashboard page, between their marks. The pages are single
+files (two are built into firmware), so each carries its own copy; change the ones here, then run this.
+
+    python dashboards/sync.py            write them
+    python dashboards/sync.py --check    say which are out of date (exit 1)
+"""
+import pathlib
+import re
+import sys
+
+HERE = pathlib.Path(__file__).resolve().parent
+PI = HERE.parents[1] / "claude-tools" / "pifacet"
+PAGES = [HERE.parent / "firmware-sensebot/main/dashboard.html", HERE.parent / "firmware-eyebot/main/dashboard.html",
+         PI / "pisensors.html", PI / "pistats.html"]
+
+
+def main(check):
+    stale = 0
+    for page in PAGES:
+        if not page.exists():
+            continue
+        raw = page.read_bytes().decode()
+        nl = "\r\n" if "\r\n" in raw else "\n"
+        old = new = raw.replace("\r\n", "\n")
+        for name in ("cards.css", "cards.js"):
+            body = (HERE / name).read_text(encoding="utf-8").strip()
+            new, n = re.subn(rf"(/\* {re.escape(name)} \(facet/dashboards, by sync\.py\) \*/\n).*?(/\* end {re.escape(name)} \*/)",
+                             lambda m: m[1] + body + "\n" + m[2], new, flags=re.S)
+            if n != 1:
+                sys.exit(f"{page}: {n} places for {name}")
+        if new != old:
+            stale += 1
+            print("out of date:" if check else "updated:", page)
+            if not check:
+                page.write_bytes(new.replace("\n", nl).encode())
+    return 1 if check and stale else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main("--check" in sys.argv))
