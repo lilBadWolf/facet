@@ -210,7 +210,7 @@ python -m esptool --chip esp32s3 -p COM5 -b 921600 write-flash 0x0 build/merged.
 
 ### Build and flash
 ```powershell
-cd D:\Projects\waveshare
+cd D:\Projects\facet
 python tools\build_pack.py            # refresh web\pack.json (embedded in firmware)
 cd firmware
 idf.py set-target esp32s3
@@ -336,7 +336,7 @@ announcement uses HA's voice, not the persona's: HA sends finished audio.
 The template in `firmware-node/` finds the face over ESP-NOW and pairs with it
 ([details](capabilities.md#the-c3-super-minis-body-nodes)). It needs no Wi-Fi settings.
 ```powershell
-cd D:\Projects\waveshare\firmware-node
+cd D:\Projects\facet\firmware-node
 idf.py set-target esp32c3
 idf.py menuconfig                     # Facet node -> role (wheels/head/lights/senses)
 idf.py -p COM6 flash monitor
@@ -349,7 +349,7 @@ forget its face and pair with the next one it hears.
 Wire the sensors as in [wiring](wiring.md#sensebot-esp32-c3-super-mini), then build and flash
 (ESP-IDF 5.5, or the Docker build):
 ```powershell
-cd D:\Projects\waveshare\firmware-sensebot
+cd D:\Projects\facet\firmware-sensebot
 idf.py set-target esp32c3
 idf.py build
 idf.py -p COM8 flash monitor          # the Super Mini's own USB port
