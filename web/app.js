@@ -998,10 +998,11 @@ function stopFollowing() { tracker?.stop(); face.clearAttention(); }
 // ---- people: the tool server's face catalog (who the Facets have seen), named here ----------------
 function toolOrigin() { return reminderBase(); }
 function toolHeaders() { return shared ? {} : authHeaders(brain.toolServers.key); }
-brain.identify = async (url) => {
-  const got = await identifyPicture(url);
+brain.facetName = () => facetName();
+brain.identify = async (url, around) => {
+  const got = (around && await identifyPicture(url, true).catch(() => null)) || await identifyPicture(url);
   if (got && camCfg.presence) presence.faces(got.names, got.strangers);   // they're here (already talking: no greeting)
-  return got?.text || "";
+  return got;
 };
 // Network cameras this app kept before they moved to the tool server: hand them over once.
 // (The camera settings themselves are on the Integrations page, integrations.html.)
@@ -1233,17 +1234,20 @@ async function lookForPeople() {
     if (got) presenceGreet(presence.faces(got.names, got.strangers));
   } catch { /* the camera or tool server: next time */ } finally { looking = false; }
 }
-async function identifyPicture(url) {
+// around: by every camera in the room (the tool server's POST /cameras/look), with the picture from
+// another one when it sees better. An older tool server hasn't got it: null.
+async function identifyPicture(url, around = false) {
   const base = toolOrigin();
   if (!base) return null;
   const q = new URLSearchParams({ client: facetName(), room: settings.facetRoom || "" });
-  const r = await fetch(`${base}/faces/identify?${q}`, { method: "POST", headers: { ...toolHeaders(), "Content-Type": "image/jpeg" },
-    body: await (await fetch(url)).blob(), signal: AbortSignal.timeout(5000) });
+  const r = await fetch(`${base}/${around ? "cameras/look" : "faces/identify"}?${q}`, { method: "POST", headers: { ...toolHeaders(), "Content-Type": "image/jpeg" },
+    body: await (await fetch(url)).blob(), signal: AbortSignal.timeout(around ? 9000 : 5000) });
   if (!r.ok) return null;
   const j = await r.json();
+  if (j.picture) url = j.picture;
   const faces = j.faces || [];
   lastLook = { url, faces, at: Date.now() };
-  return { text: j.text || "", names: faces.filter((f) => f.name).map((f) => f.name), strangers: faces.filter(stranger).length };
+  return { text: j.text || "", url, names: faces.filter((f) => f.name).map((f) => f.name), strangers: faces.filter(stranger).length };
 }
 async function presenceGreet(e) {
   if (!e || e.type !== "arrive") return;

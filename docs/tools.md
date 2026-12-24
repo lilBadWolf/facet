@@ -81,7 +81,12 @@ don't have most of them: they're what ours adds ([what we run](stack.md#the-tool
     from each reply saved after it.
 - **The house's cameras:** `camera_list`, and `camera_look` (argument `camera`, a name or
   room) answering with a short text and the picture as MCP image content; the face passes the
-  picture to a vision chat model. `camera_register` (`name`, `url`, optional `room` and
+  picture to a vision chat model. With no camera named it looks around the asking Facet's own
+  room (each Facet adds its `facet` and `room` to the call): every camera there at once, its own
+  first unless another sees someone's face clearly better, and it names everyone any of them
+  knows. Never another room's camera unless one is asked for. Too dark, with no face in view: the
+  room's EyeBots take one more picture with their light on. The app's own `look` does the same
+  through `POST /cameras/look?client=&room=` (its webcam's JPEG). `camera_register` (`name`, `url`, optional `room` and
   `description`) and `camera_forget` (`name`) are for the Integrations page; personas aren't
   offered them. See [architecture](architecture.md#camera-web-and-desktop).
 - **What the rooms look like:** `describe_room` (optional `room`) and `find_object` (`object`), from

@@ -33,7 +33,7 @@ export class Brain extends EventTarget {
     this.noExtraBody = new Set();      // chat servers that refused llm.extra_body
     this.eyes = null;                  // (camera name?) => Promise<JPEG data URL>, when the camera may look
     this.eyeNames = [];                // the cameras by name, when there's a choice (Settings)
-    this.identify = null;              // (picture data URL) => "Faces: Sam." from the tool server, set by app.js
+    this.identify = null;              // (picture data URL, look around the room) => { text: "People you see: Sam.", url: a better picture }, set by app.js
     this.show = null;                  // ({what, name, url, caption}) => Promise<text>: a picture on the screen (app.js)
     this.lastPicture = null;           // the last picture a look or a tool brought in
     this.others = [];                  // the other Facets on now ("Ada, in the Kitchen"), from the tool server
@@ -153,9 +153,12 @@ export class Brain extends EventTarget {
       this.emit("tool", { name: c.function.name, args: name ? { camera: name } : {} });
       this.emit("state", "looking");
       try {
-        const url = await this.eyes(name);
-        // Who's in it, from the tool server's face catalog (the model can't tell people apart).
-        const who = this.identify ? await this.identify(url).catch(() => "") : "";
+        const mine = await this.eyes(name);
+        // Who's in it, from the tool server's face catalog (the model can't tell people apart). What's
+        // in front of this face: who the room's other cameras see too, and the picture from one of
+        // them when it sees better.
+        const got = this.identify ? await this.identify(mine, !name || name === this.eyeNames[0]).catch(() => null) : null;
+        const who = got?.text || "", url = got?.url || mine;
         images.push({ url, text: who ? `${seenText(name, many).replace(/\)$/, "")} ${who})` : seenText(name, many) });
         return who ? `Done: the picture follows. ${who}` : "Done: the picture follows.";
       } catch (e) {
@@ -189,6 +192,8 @@ export class Brain extends EventTarget {
     const fixed = fixLocation(args, here?.place, said);
     if (fixed !== args) { console.info(`location ${args.location} -> ${fixed.location} (not said)`); args = fixed; }
     this.emit("tool", { name, args });
+    // Who's asking, and where: the server picks a camera in this room.
+    if (name === "camera_look") args = { ...args, facet: this.facetName?.() || "", room: here?.room || "" };
     if (!this.mcp) return `Tool error: no tool server for ${name}`;
     try {
       const { text: out, images: pics } = this.mcp.callToolParts
@@ -445,7 +450,9 @@ export class Brain extends EventTarget {
     if (see) tools = [...tools, lookTool(this.eyeNames)];
     if (p.tools !== false && !relayed && this.show) tools = [...tools, SHOW_TOOL];
     // All of them, the short list, or none: as this device is set (Devices page, servers.js).
-    tools = toolsFor(toolsMode(this.pack.settings), tools, cfg.few || []);
+    // Looking is on the short list too, for a chat model that takes pictures.
+    const few = cfg.few?.length && this.servers.vision(this.chatModel()) !== false ? [...cfg.few, "look", "camera_look"] : cfg.few || [];
+    tools = toolsFor(toolsMode(this.pack.settings), tools, few);
     see &&= tools.some((t) => t.function.name === "look");
     // What changes every turn, the time and the facts from memory, comes as a note with the new
     // message. The date is here, so "tomorrow" and "Friday" never need a lookup (or a guess).

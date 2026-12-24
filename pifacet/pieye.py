@@ -902,7 +902,8 @@ class Announcer:
         caps = "camera,stream,rtsp" + (",motion" if c["motion"] else "") + (",climate" if CLIMATE.dev else "") \
             + (",location" if LOCATION.available() else "")
         caps = ",".join(dict.fromkeys(caps.split(",") + usb_caps(announce=True)))
-        txt = {"kind": "camera", "room": d["room"], "desc": d["desc"], "caps": caps, "snap": "/capture", "api": "1"}
+        txt = {"kind": "camera", "room": d["room"], "desc": d["desc"], "caps": caps, "snap": "/capture", "api": "1",
+               "facet": socket.gethostname()}      # the face on this Pi's screen looks through it first
         records = "".join(f"<txt-record>{e(k)}={e(v)}</txt-record>" for k, v in txt.items())
         xml = ('<?xml version="1.0" standalone="no"?>\n<!DOCTYPE service-group SYSTEM "avahi-service.dtd">\n'
                f"<!-- written by pieye: changes here are replaced -->\n<service-group>\n  <name>{e(d['name'])}</name>\n"

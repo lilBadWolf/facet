@@ -114,7 +114,9 @@ static esp_err_t on_index(httpd_req_t *req)
 
 static esp_err_t on_capture(httpd_req_t *req)
 {
-    frame_t *f = eye_frame(eye_seq(), 4000);   // a fresh one, not the last viewer's
+    char q[32], v[4];
+    bool lit = httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK && httpd_query_key_value(q, "light", v, sizeof(v)) == ESP_OK && v[0] == '1';
+    frame_t *f = lit ? eye_frame_lit(4000) : eye_frame(eye_seq(), 4000);   // a fresh one, not the last viewer's
     if (!f) return reply(req, "503 Service Unavailable", eye_ok() ? "{\"error\":\"no picture\"}" : "{\"error\":\"camera not working\"}");
     cors(req);
     httpd_resp_set_type(req, "image/jpeg");

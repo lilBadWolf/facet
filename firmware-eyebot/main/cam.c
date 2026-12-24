@@ -261,6 +261,24 @@ static frame_t *next_frame(uint32_t after, int timeout_ms, bool viewer)
 
 frame_t *eye_frame(uint32_t after, int timeout_ms) { return next_frame(after, timeout_ms, true); }
 
+// GET /capture?light=1: the LED on for one picture, whatever the setting. It goes off by itself
+// if the picture never comes.
+#define LIT_PCT 60
+#define LIT_SETTLE_US 900000           // the exposure catches up with the light
+static volatile int64_t s_lit_until;
+frame_t *eye_frame_lit(int timeout_ms)
+{
+    int64_t start = esp_timer_get_time();
+    s_lit_until = start + 4000000;
+    frame_t *f = NULL;
+    do {
+        eye_release(f);
+        f = eye_frame(eye_seq(), timeout_ms);
+    } while (f && esp_timer_get_time() - start < LIT_SETTLE_US);
+    s_lit_until = 0;
+    return f;
+}
+
 static void set_light(uint8_t pct)
 {
     static int last = -1;
@@ -287,7 +305,7 @@ static void grab_task(void *arg)
             ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000));
             continue;
         }
-        set_light(viewers ? s.light : 0);
+        set_light(s_lit_until > now ? (s.light > LIT_PCT ? s.light : LIT_PCT) : viewers ? s.light : 0);
         camera_fb_t *fb = esp_camera_fb_get();
         if (!fb) { vTaskDelay(pdMS_TO_TICKS(50)); continue; }
         frame_t *f = heap_caps_malloc(sizeof(frame_t) + fb->len, MALLOC_CAP_SPIRAM);

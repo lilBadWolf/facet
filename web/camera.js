@@ -13,8 +13,8 @@ export const LOOK_TOOL = {
   function: {
     name: "look",
     description: "Look with your own eyes at what is in front of you right now. Use it whenever " +
-      "the user asks what you see, who is there, what they are holding, wearing or showing you, how " +
-      "they look, or asks you to look at something.",
+      "the user asks what you see, who is there, whether you recognize them or everyone in the room, " +
+      "what they are holding, wearing or showing you, how they look, or asks you to look at something.",
     parameters: { type: "object", properties: {} },
   },
 };
@@ -68,7 +68,7 @@ export const DEFAULT_CAMERAS = [{ id: "this", name: "This computer", kind: "loca
 
 export const VISION_RULES =
   "You can see: the look tool is your own eyes. When the user asks about anything you would need to see " +
-  "(who is here, what they are holding, how they look), look first, then say what you actually see, briefly and " +
+  "(who is here, whether you recognize them, what they are holding, how they look), look first, then say what you actually see, briefly and " +
   "in character, as your own sight: never mention a camera, a picture, a photo or a tool. When you are told who " +
   "you see, use their name naturally. Never make up what you see.";
 

@@ -478,6 +478,12 @@ char *mcp_call_seen(const char *name, const char *args_json, cJSON *pictures)
 {
     cJSON *args = cJSON_Parse(args_json && *args_json ? args_json : "{}");
     if (!cJSON_IsObject(args)) { cJSON_Delete(args); args = cJSON_CreateObject(); }   // model sent junk
+    if (!strcmp(name, "camera_look")) {   // who's asking, and where: the server picks a camera in this room
+        cJSON_DeleteItemFromObject(args, "facet");
+        cJSON_DeleteItemFromObject(args, "room");
+        cJSON_AddStringToObject(args, "facet", net_name());
+        cJSON_AddStringToObject(args, "room", dev_room());
+    }
     cJSON *p = cJSON_CreateObject();
     cJSON_AddStringToObject(p, "name", name);
     cJSON_AddItemToObject(p, "arguments", args);

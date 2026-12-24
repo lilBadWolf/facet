@@ -176,6 +176,30 @@ test("an unknown or missing camera name looks through the first one", async () =
   assert.deepEqual(asked, ["This computer"]);
 });
 
+test("a camera in the room that sees better: its picture, and who everyone is", async () => {
+  const brain = makeBrain("chat"), asked = [];
+  brain.eyes = async () => PIC;
+  brain.identify = async (url, around) => { asked.push([url, around]); return { text: "People you see: Sam. Also in the room, seen from another side: Ana.", url: "data:image/jpeg;base64,BBBB" }; };
+  const bodies = fakeServer([
+    () => sse([{ choices: [{ delta: { tool_calls: [{ index: 0, id: "c1", function: { name: "look", arguments: "{}" } }] } }] }, "[DONE]"]),
+    () => sse([{ choices: [{ delta: { content: "Sam and Ana." } }] }, "[DONE]"]),
+  ]);
+  await brain.textTurn("Do you recognize everyone in this room?");
+  const msgs = bodies[1].body.messages;
+  assert.deepEqual(asked, [[PIC, true]]);
+  assert.match(msgs.at(-2).content, /Sam.*Ana/);
+  assert.equal(msgs.at(-1).content[1].image_url.url, "data:image/jpeg;base64,BBBB");
+});
+
+test("camera_look says who's asking and where; the model can't set that", async () => {
+  const brain = makeBrain("chat"), calls = [];
+  brain.facetName = () => "Desk";
+  brain.here = () => ({ room: "Office" });
+  brain.mcp = { callToolParts: async (name, args) => { calls.push(args); return { text: "ok", images: [] }; } };
+  await brain.runTool({ function: { name: "camera_look", arguments: '{"room":"Kids","facet":"x"}' } }, new AbortController().signal);
+  assert.deepEqual(calls, [{ room: "Office", facet: "Desk" }]);
+});
+
 test("one camera: the plain look tool, the same every turn (prompt cache)", () => {
   assert.equal(lookTool([]), LOOK_TOOL);
   assert.equal(lookTool(["This computer"]), LOOK_TOOL);

@@ -310,7 +310,7 @@ OV2640, 4 MB PSRAM, 4 MB flash). Build with ESP-IDF 5.5 (`idf.py set-target esp3
 - **Announces** `_facet._tcp` with `kind=camera`, `room`, `desc`, `snap=/capture` and `caps`
   (`camera,stream,rtsp[,motion]`), so the tool server's `camera_list` / `camera_look` pick it up
   with no registering. Also `_http._tcp` and `_rtsp._tcp`.
-- **Serves** `/` (dashboard: live view, settings drawer), `/capture` (one JPEG), `/stream` (MJPEG,
+- **Serves** `/` (dashboard: live view, settings drawer), `/capture` (one JPEG; `?light=1` turns the LED on for just that one), `/stream` (MJPEG,
   3 viewers), `rtsp://<it>/` (Motion JPEG over RTP, RFC 2435, UDP or TCP, 3 viewers) and
   `/api/info`. Changes (`/api/camera`, `/api/device`, `/api/wifi`, `/api/pin`, `/api/restart`) take
   the `X-Facet-Pin` header when a PIN is set; watching stays open on the LAN.

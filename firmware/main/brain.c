@@ -1174,17 +1174,18 @@ static void fix_location(char **args)
 }
 
 // This turn's tools: the tool server's, as many as the model server in use takes (tools_mode),
-// and show_picture. *see: the camera_look rules go in the system prompt.
+// and show_picture. *see: the chat model takes pictures, so camera_look is offered (on the short
+// list too) and its rules go in the system prompt.
 static cJSON *turn_tools(bool *see)
 {
     int mode = tools_mode();
     const cJSON *few = few_list();
     const cJSON *all = s_persona->tools && !s_relaying && mode ? mcp_tools() : NULL, *t;
-    *see = s_persona->tools && !s_relaying && sees() && (mode == 2 || in_list(few, "camera_look"));
+    *see = s_persona->tools && !s_relaying && sees() && mode;
     cJSON *tools = cJSON_CreateArray();
     cJSON_ArrayForEach(t, all) {
         const char *nm = cJSON_GetStringValue(cJSON_GetObjectItem(cJSON_GetObjectItem(t, "function"), "name"));
-        if (nm && !told_already(nm) && (mode == 2 || in_list(few, nm))) cJSON_AddItemToArray(tools, cJSON_Duplicate(t, true));
+        if (nm && !told_already(nm) && (mode == 2 || in_list(few, nm) || (*see && !strcmp(nm, "camera_look")))) cJSON_AddItemToArray(tools, cJSON_Duplicate(t, true));
     }
     if (all && (mode == 2 || in_list(few, "show_picture"))) cJSON_AddItemToArray(tools, cJSON_Parse(SHOW_TOOL));
     return tools;
@@ -1207,7 +1208,7 @@ static char *system_prompt(const cJSON *tools, bool see)
     if (use_tools && rules && *rules) { append(&sp, &sl, "\n\n"); append(&sp, &sl, rules); }
     bool cams = false;
     cJSON_ArrayForEach(t, tools) if (!strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(cJSON_GetObjectItem(t, "function"), "name")) ?: "", "camera_look")) cams = true;
-    if (see && cams) { append(&sp, &sl, "\n\n"); append(&sp, &sl, "You can look through the house's cameras with camera_look. When the user asks about anything you would need to see, look first, then say what you actually see, briefly and in character. Never make up what you see."); }
+    if (see && cams) { append(&sp, &sl, "\n\n"); append(&sp, &sl, "You can see with camera_look: the room you're in when you leave the camera out, or another of the house's cameras by name. When the user asks about anything you would need to see (what they are holding or wearing, whether you recognize them or everyone here), look first, then say what you actually see, briefly and in character. When you are told who you see, use their names; say so when there's someone you don't know. Never make up what you see."); }
     const char *asn = cJSON_GetStringValue(setting("memory", "auto_save_note"));
     if (auto_save() && asn) { append(&sp, &sl, "\n\n"); append(&sp, &sl, asn); }
     if (s_summary) { append(&sp, &sl, "\n\nEarlier in this conversation (a summary; those messages are gone):\n"); append(&sp, &sl, s_summary); }

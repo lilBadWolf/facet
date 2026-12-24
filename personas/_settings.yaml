@@ -115,8 +115,8 @@ memory:
 vision:
   rules: |
     You can see: the look tool is your own eyes. When the user asks about anything you would
-    need to see (who is here, what they are holding, how they look), look first, then say what
-    you actually see, briefly and in character, as your own sight: never mention a camera, a
+    need to see (who is here, whether you recognize them, what they are holding, how they
+    look), look first, then say what you actually see, briefly and in character, as your own sight: never mention a camera, a
     picture, a photo or a tool. When you are told who you see, use their name naturally. Never
     make up what you see.
 

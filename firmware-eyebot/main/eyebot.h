@@ -66,6 +66,7 @@ esp_err_t eye_start(void);
 bool eye_ok(void);
 const char *eye_sensor(void);
 frame_t *eye_frame(uint32_t after, int timeout_ms);   // a frame newer than seq `after`, referenced
+frame_t *eye_frame_lit(int timeout_ms);   // with the LED on, just for this picture
 void eye_release(frame_t *f);
 uint32_t eye_seq(void);
 float eye_fps(void);
