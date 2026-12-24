@@ -1,0 +1,33 @@
+/* The app's own pages (Devices, Integrations, People, Persona Studio, Flasher): the look they share
+   with the device dashboards. The cards' behaviour is cards.css (made by dashboards/sync.py). */
+body { overflow: auto; height: auto; min-height: 100%;
+  background: radial-gradient(1200px 600px at 50% -200px, #0c1a0c 0%, #000 70%) fixed; }
+[hidden] { display: none !important; }
+.bar { position: sticky; top: 0; z-index: 6; display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 10px max(16px, calc((100vw - 1632px) / 2 + 16px)); background: rgba(0,0,0,.86);
+  backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+.bar h1 { font-size: 20px; margin: 0; color: var(--accent); letter-spacing: .02em; white-space: nowrap;
+  text-shadow: 0 0 18px color-mix(in srgb, var(--accent) 33%, transparent); }
+.bar .back { color: var(--muted); text-decoration: none; font-size: 14px; white-space: nowrap; }
+.bar .back:hover { color: var(--ink); }
+#layoutReset { margin-left: auto; border: 0; background: none; padding: 4px; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
+#layoutReset:hover { color: var(--accent); }
+.bar .actions + #layoutReset, .bar .flasher + #layoutReset { margin-left: 0; }
+main.cards { display: block; max-width: 1632px; margin: 0 auto; padding: 18px 16px 48px; }
+
+.grid > .card { border: 1px solid var(--line); border-radius: 14px; background: #050805d0; padding: 14px 16px; }
+.grid > .card > h2, .panel > h2 { margin: 0 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: .14em; color: var(--accent); }
+.grid > .card > h2:focus-visible { outline: 1px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+.grid > .card > h2 ~ h2 { cursor: default; margin-top: 14px; }
+
+/* buttons and fields inside a card, unless a page styles its own */
+:where(.grid > .card) button:not(.btn, .mini, .person, #this-pc), :where(.grid > .card) .upload { padding: 7px 12px; border-radius: 9px; border: 1px solid var(--line);
+  background: var(--panel); color: var(--ink); font: inherit; font-size: 14px; cursor: pointer; }
+:where(.grid > .card) button:not(:disabled):hover, :where(.grid > .card) .upload:hover { border-color: var(--accent); }
+:where(.grid > .card) button:disabled { opacity: .45; cursor: default; }
+.grid > .card .mini { flex: none; min-width: 28px; height: 28px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); cursor: pointer; }
+.grid > .card .mini:hover { color: var(--accent); border-color: var(--accent); }
+.grid > .card :is(input, select):not([type=checkbox], [type=range], [type=color], [type=file], .name) { padding: 8px 10px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--panel); color: var(--ink); font: inherit; font-size: 14px; }
+.grid > .card :is(input, select):focus { outline: none; border-color: var(--accent); }
+.grid > .card input[type=checkbox] { accent-color: var(--accent); }

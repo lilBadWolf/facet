@@ -5,6 +5,7 @@
 // them by name: samples to play or remove, unnamed voices to name, and samples recorded here.
 // See docs/architecture.md (Camera, Voices).
 
+import { pageCards } from "./pagecards.js";
 import { loadPack, loadSettings } from "./store.js";
 import { authHeaders } from "./auth.js";
 import { downsample, encodeWav } from "./audio.js";
@@ -79,15 +80,22 @@ async function load() {
   render();
 }
 
+pageCards("facet.people.layout", document.querySelector("main > .grid"), {
+  known: () => people.filter((p) => p.name).map((p) => p.name),
+  waiting: () => people.filter((p) => !p.name).length,
+  detail: () => people.find((p) => p.key === open)?.name,
+});
+
 function card(p) {
-  const b = el("button", "card" + (p.name ? "" : " unnamed") + (p.key === open ? " on" : ""));
+  const b = el("button", "person" + (p.name ? "" : " unnamed") + (p.key === open ? " on" : ""));
   b.type = "button";
   const counts = [p.shots.length ? `${p.shots.length} picture${p.shots.length === 1 ? "" : "s"}` : "",
     p.voice ? (p.shots.length ? "voice" : samples(p.voice.clips.length)) : "",
     p.memories ? `${p.memories} memor${p.memories === 1 ? "y" : "ies"}` : "", ago(p.last)];
   b.append(p.id != null ? picture(p.id, p.cover, p.last) : voiceTile(), el("span", "nm", p.name || "Who's this?"),
     el("small", "", counts.filter(Boolean).join(" · ")));
-  b.onclick = () => { open = p.key; history.replaceState(null, "", `?id=${p.key}`); render(); };
+  b.onclick = () => { open = p.key; history.replaceState(null, "", `?id=${p.key}`); render();
+    setTimeout(() => $("detail-sec").scrollIntoView({ block: "nearest", behavior: "smooth" }), 80); };
   const li = el("li");
   li.append(b);
   return li;
@@ -105,7 +113,7 @@ function render() {
 
 function detail(p) {
   const d = $("detail");
-  d.hidden = !p;
+  d.hidden = $("detail-sec").hidden = !p;
   if (!p) return;
   const face = p.id != null;
   const name = Object.assign(document.createElement("input"), { value: p.name || "", placeholder: "Who's this?", maxLength: 40, spellcheck: false });

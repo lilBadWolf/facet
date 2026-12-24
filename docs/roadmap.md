@@ -97,6 +97,7 @@ Audio never leaves the device until the wake word is heard.
 - [x] Camera boards report arrivals for their room (`/presence`), like the app's camera
 - [x] SenseBot sensor stations (ESP32-C3 Super Mini, `firmware-sensebot/`): radar presence, laser distance, climate, GPS + PPS; dashboard
 - [x] Cameras and sensors belong to a Facet (or a SenseBot to an EyeBot, for one case holding all three): only that Facet hears them
+- [x] Room memory: what each room looks like and where things are, from the cameras that are switched on for it (`describe_room`, `find_object`)
 - [x] `room_climate` and `room_sensors` for every Facet; `GET /facets`, `/sensors`, `/place`
 - [x] EyeBots and SenseBots update over Wi-Fi (`POST /api/ota`), refusing another device's firmware
 - [x] piFacet's GPS: a stratum 1 clock locked to the pulse, and the house's town for every Facet (said as "in" there)
@@ -143,6 +144,7 @@ Audio never leaves the device until the wake word is heard.
 - [x] Board sensors at `GET /api/sensors` (IMU, PMU, microphone level), shown on its SenseBot's dashboard
 - [x] Towns offline: the tool server's `/town` answers from GeoNames, for SenseBots and the Pi
 - [x] Device dashboards' cards fold and move, remembered per browser
+- [x] The app's own pages (Devices, Integrations, People, Studio, Flasher) use the same cards
 - [x] Turn the face with the board (IMU decides which way is down; `rotation` auto/0/90/180/270 in `/api/device`)
 - [x] Devices page tabs: Facets, EyeBots, SenseBots, and a way to the Flasher
 - [ ] SenseBot room map: the laser on a servo sweep, an LD2450 for people's positions (parts due)

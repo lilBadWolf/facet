@@ -5,22 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Devices · Facet</title>
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="cards.css">
+<link rel="stylesheet" href="pages.css">
 <link rel="icon" href="data:,">
 <style>
-  body { overflow: auto; height: auto; min-height: 100%; }
-  .bar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
-    padding: 10px max(16px, calc((100vw - 1100px) / 2 + 20px)); background: rgba(0,0,0,.86);
-    backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
-  .bar h1 { font-size: 17px; margin: 0; color: var(--accent); letter-spacing: .04em; }
-  .bar .back { color: var(--muted); text-decoration: none; font-size: 14px; }
-  .bar .back:hover { color: var(--ink); }
   #dev-msg { margin: 0; font-size: 13px; color: var(--muted); white-space: pre-line; flex: 1 1 260px; }
   #dev-msg.err { color: #ff8a80; }
-  main { max-width: 1100px; margin: 0 auto; padding: 18px 16px 48px; display: grid; gap: 18px; }
-  @media (min-width: 960px) { main { grid-template-columns: 1fr 1fr; align-items: start; } }
-  .card { padding: 12px 16px 16px; border-radius: 12px; background: rgba(255,255,255,.04); border: 1px solid var(--line); }
-  .card h2 { font-size: 16px; margin: 0 0 4px; color: var(--accent); }
-  .wide { grid-column: 1 / -1; }
   .hint { color: var(--muted); font-size: 13px; margin: 6px 0 0; }
   .hint.old { color: #ffcc80; }
   .btn { padding: 7px 12px; border-radius: 9px; border: 1px solid var(--line); background: var(--panel); color: var(--ink);
@@ -51,9 +41,9 @@
   .card label.check { display: flex; gap: 8px; align-items: flex-start; margin-top: 10px; font-size: 14px; }
   .card label.check small { display: block; color: var(--muted); font-size: 12px; }
   .card label.inline { display: block; margin-top: 10px; font-size: 13px; color: var(--muted); }
-  .card label.inline input { width: 5.5em; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--line);
+  .grid > .card label.inline input { width: 5.5em; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--line);
     background: var(--panel); color: var(--ink); font: inherit; }
-  .card label.inline input[type=time] { width: auto; }
+  .grid > .card label.inline input[type=time] { width: auto; }
   #l-idle-more, #dev-idle-more { margin-left: 26px; }
   #dev-idle-note { display: block; margin-top: 4px; }
   #send-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 4px 12px; margin-top: 10px; }
@@ -72,14 +62,6 @@
   #wifi-msg:empty, #check-out:empty { display: none; }
   #wifi-msg.err, #check-out.err { color: #ff8a80; }
   #check-out { white-space: pre-line; }
-  /* Every section folds by its heading; the page remembers which are folded. */
-  .card > h2 { display: flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; }
-  .card > h2::before { content: ""; flex: none; width: 7px; height: 7px; border-right: 2px solid currentColor;
-    border-bottom: 2px solid currentColor; transform: rotate(45deg) translate(-2px, -2px); transition: transform .15s; }
-  .card.folded > h2::before { transform: rotate(-45deg); }
-  .card.folded > h2 { margin-bottom: 0; }
-  .card.folded > :not(h2) { display: none !important; }
-  .card > h2:focus-visible { outline: 1px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
   #srv-order, #tsc-order { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
   .srv-row { display: flex; align-items: center; gap: 8px; font-size: 14px; }
   .srv-row label { flex: 1; display: flex; gap: 8px; align-items: center; min-width: 0; }
@@ -101,7 +83,6 @@
   .node .who b { display: block; }
   .node .who small { color: var(--muted); font-size: 12px; }
   .node .off { color: #ffcc80; }
-  [hidden] { display: none !important; }
 </style>
 </head>
 <body>
@@ -114,10 +95,11 @@
     <button role="tab" type="button" data-tab="eyebot" aria-selected="false">EyeBots</button>
     <button role="tab" type="button" data-tab="sensebot" aria-selected="false">SenseBots</button>
     <a class="btn flasher" href="flash.html" title="Put firmware on a Facet board, an EyeBot or a SenseBot over USB">Flasher ›</a>
+    <button type="button" id="layoutReset" title="Put the cards back where they were">Reset layout</button>
   </nav>
 </div>
-<main id="tab-nodes" hidden>
-  <section class="card wide" aria-labelledby="nodes-title">
+<main class="cards" id="tab-nodes" hidden><div class="grid">
+  <section class="card" id="sec-nodes" data-id="nodes" data-w="12" data-min="4" aria-labelledby="nodes-title">
     <h2 id="nodes-title">Your EyeBots</h2>
     <div id="nodes-list"></div>
     <div class="dev-row">
@@ -128,9 +110,9 @@
     </div>
     <p class="hint" id="nodes-hint"></p>
   </section>
-</main>
-<main id="tab-facets">
-  <section class="card wide" aria-labelledby="pick-title">
+</div></main>
+<main class="cards" id="tab-facets"><div class="grid">
+  <section class="card" id="sec-pick" data-id="pick" data-w="4" data-min="3" aria-labelledby="pick-title">
     <h2 id="pick-title">Your Facets</h2>
     <div class="dev-item" id="this-pc-row"><button class="btn" id="this-pc" type="button"><span id="this-pc-name">This computer</span>
       <small>this app, on this computer</small></button></div>
@@ -144,7 +126,7 @@
       <a href="flash.html">Flash it from the browser</a>.</p>
   </section>
 
-  <section class="card" id="sec-local-id" hidden aria-labelledby="local-id-title">
+  <section class="card" id="sec-local-id" data-id="local-id" data-w="4" data-min="3" hidden aria-labelledby="local-id-title">
     <h2 id="local-id-title">Name, room and location</h2>
     <label class="f" title="How the other Facets in the house know this one (for messages and reminders)">This Facet's name
       <input id="l-name" maxlength="40" spellcheck="false" autocomplete="off"></label>
@@ -155,7 +137,7 @@
     <p class="hint" id="l-home-hint"></p>
   </section>
 
-  <section class="card" id="sec-local" hidden aria-labelledby="local-title">
+  <section class="card" id="sec-local" data-id="local" data-w="4" data-min="3" hidden aria-labelledby="local-title">
     <h2 id="local-title">Sound &amp; display</h2>
     <label class="f">Volume <output id="l-volume-out">100%</output>
       <input type="range" id="l-volume" min="0" max="100" step="1" value="100"></label>
@@ -186,7 +168,7 @@
     <label class="check"><input type="checkbox" id="l-round"> Round display mask</label>
   </section>
 
-  <section class="card" id="sec-servers" hidden aria-labelledby="servers-title">
+  <section class="card" id="sec-servers" data-id="servers" data-w="4" data-min="3" hidden aria-labelledby="servers-title">
     <h2 id="servers-title">Model servers</h2>
     <p class="hint">Which model server this Facet uses. Each server's models and key are set on the face page, in Settings ⚙ → Model servers.</p>
     <label class="f">Server <select id="srv-primary"></select></label>
@@ -197,9 +179,9 @@
     <div class="buttons" id="srv-update-row" hidden><button class="btn primary" id="srv-update" type="button">Update this Facet</button></div>
   </section>
 
-  <section class="card" id="sec-tools" hidden aria-labelledby="tools-title">
+  <section class="card" id="sec-tools" data-id="tools" data-w="4" data-min="3" hidden aria-labelledby="tools-title">
     <h2 id="tools-title">Tool servers</h2>
-    <p class="hint">Which MCP tool server this Facet uses for tools, memory, reminders and people. Each keeps its own memories. Servers and their keys are set on the face page, in Settings ⚙ → Tool servers.</p>
+    <p class="hint">Which MCP tool server this Facet uses for tools, memory, reminders and people. Servers that sync share their memories. Servers and their keys are set on the face page, in Settings ⚙ → Tool servers.</p>
     <label class="f">Server <select id="tsc-primary"></select></label>
     <label class="check"><input type="checkbox" id="tsc-fallback"> <span>Fall back to other tool servers when it doesn't answer
       <small>Everything moves to the next server that answers, and back once this one does.</small></span></label>
@@ -216,7 +198,7 @@
     </div>
   </section>
 
-  <section class="card" id="sec-send" hidden aria-labelledby="send-title">
+  <section class="card" id="sec-send" data-id="send" data-w="4" data-min="3" hidden aria-labelledby="send-title">
     <h2 id="send-title">Send personas</h2>
     <p class="hint">Puts the personas you tick on this Facet over Wi-Fi: faces, cloned voices, personalities, and this computer's
       captions, listening and idle lines settings (a Facet keeps any of those you set on it below). It starts on the persona showing in the face page (if sent), then restarts with them. Whatever was on it is replaced.</p>
@@ -234,7 +216,7 @@
     <div class="buttons"><button class="btn primary" id="dev-send" type="button">Send</button></div>
   </section>
 
-  <section class="card" id="sec-name" hidden aria-labelledby="name-title">
+  <section class="card" id="sec-name" data-id="name" data-w="4" data-min="3" hidden aria-labelledby="name-title">
     <h2 id="name-title">Name, room and location</h2>
     <div class="dev-row">
       <label class="f">This Facet's name
@@ -257,7 +239,7 @@
     <p class="hint" id="dev-place-hint" hidden></p>
   </section>
 
-  <section class="card" id="sec-levels" hidden aria-labelledby="levels-title">
+  <section class="card" id="sec-levels" data-id="levels" data-w="4" data-min="3" hidden aria-labelledby="levels-title">
     <h2 id="levels-title">Sound &amp; display</h2>
     <label class="f">Volume <input type="range" id="dev-vol" min="0" max="100" step="5"></label>
     <label class="f" id="dev-idle-vol-row" hidden title="How loud idle lines are, as a share of the volume above; answers stay at the full volume">Idle lines volume
@@ -290,7 +272,7 @@
     </select></label>
   </section>
 
-  <section class="card" id="sec-pin" hidden aria-labelledby="pin-title">
+  <section class="card" id="sec-pin" data-id="pin" data-w="4" data-min="3" hidden aria-labelledby="pin-title">
     <h2 id="pin-title">PIN</h2>
     <div class="dev-row">
       <label class="f"><span id="dev-pin-label">PIN</span>
@@ -301,7 +283,7 @@
     </div>
   </section>
 
-  <section class="card" id="sec-fw" hidden aria-labelledby="fw-title">
+  <section class="card" id="sec-fw" data-id="fw" data-w="4" data-min="3" hidden aria-labelledby="fw-title">
     <h2 id="fw-title">Firmware and servers</h2>
     <p class="hint" id="dev-fw"></p>
     <div class="buttons">
@@ -313,7 +295,7 @@
     <p class="hint" id="check-out"></p>
   </section>
 
-  <section class="card" id="sec-wifi" hidden aria-labelledby="wifi-title">
+  <section class="card" id="sec-wifi" data-id="wifi" data-w="4" data-min="3" hidden aria-labelledby="wifi-title">
     <h2 id="wifi-title">Wi-Fi networks</h2>
     <p class="hint">The networks this Facet knows (up to 8). It joins the strongest one in range, and moves to a
       clearly stronger one when its signal gets weak. Passwords go to the board and never come back.</p>
@@ -330,7 +312,7 @@
     <p class="hint" id="wifi-msg"></p>
   </section>
 
-  <section class="card" id="sec-sd" hidden aria-labelledby="sd-title">
+  <section class="card" id="sec-sd" data-id="sd" data-w="4" data-min="3" hidden aria-labelledby="sd-title">
     <h2 id="sd-title">microSD card</h2>
     <p class="hint" id="sd-note"></p>
     <div class="buttons">
@@ -338,7 +320,7 @@
         title="Erases the card in this Facet and makes it FAT32, so it can hold ready-made lines">Format the card…</button>
     </div>
   </section>
-</main>
+</div></main>
 <script type="module" src="panel.js"></script>
 <script type="module" src="devices.js"></script>
 </body>

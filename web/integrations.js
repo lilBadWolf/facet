@@ -2,7 +2,8 @@
 // - This computer's camera: the webcam settings ("facet.camera" in localStorage), which the face
 //   page reads when it loads, or at once through the storage event when it's open in another tab.
 // - The house's cameras: on the tool server for every Facet (camera_list, camera_register,
-//   camera_forget, camera_look over MCP).
+//   camera_forget, camera_look over MCP). Each has a switch for remembering what its room looks
+//   like (GET/POST /rooms, admin key), off until it's ticked.
 // - Home Assistant: its address and a long-lived token go to the tool server, which keeps them
 //   (owner-only); its cameras are listed and only the ticked ones, each with a name and a room,
 //   can be looked through. Changing these needs the tool server's admin key.
@@ -13,10 +14,20 @@ import { authHeaders } from "./auth.js";
 import { McpClient } from "./mcp.js";
 import { Camera, cleanCameras, parseCameraList, DEFAULT_CAMERAS } from "./camera.js";
 import { ToolServers } from "./toolservers.js";
+import { pageCards } from "./pagecards.js";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => Object.assign(document.createElement(tag), cls ? { className: cls } : {}, text != null ? { textContent: text } : {});
 const button = (text, title) => Object.assign(el("button", "mini", text), { type: "button", title });
+
+pageCards("facet.integrations.layout", document.querySelector("main > .grid"), {
+  cam: () => [$("s-cam-look").checked && "look", $("s-cam-presence").checked && "always on", $("s-cam-share").checked && "shared"],
+  house: () => {
+    const n = $("house-list").children.length, on = $("house-list").querySelectorAll(".remember input:checked").length;
+    return [`${n} camera${n === 1 ? "" : "s"}`, on && `${on} remember${on === 1 ? "s its room" : " their room"}`];
+  },
+  ha: () => $("s-ha-note").textContent,
+});
 
 const pack = await loadPack();
 const settings = loadSettings(pack);
@@ -131,8 +142,45 @@ async function loadHouse() {
       loadHouse();
     };
     li.append(el("span", "dot ok"), el("span", "name", c.name), test, del, info);
+    li.dataset.camera = c.name;
     return li;
   }));
+  loadRooms();
+}
+
+// Which cameras remember what their room looks like (the tool server's RoomMemory).
+const ago = (at) => { const m = Math.round((Date.now() - at) / 60000); return m < 2 ? "just now" : m < 60 ? `${m} minutes ago` : new Date(at).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }); };
+function roomNote(r) {
+  if (!r?.on) return "";
+  if (!r.at) return r.note || "The first look comes in a minute or so.";
+  return `Looked ${ago(r.at)}: ${r.things.join(", ") || r.summary}.${r.note ? ` Last try: ${r.note}` : ""}`;
+}
+async function loadRooms() {
+  let rooms;
+  $("room-hint").hidden = true;
+  try { rooms = await call("/rooms"); }
+  catch (e) {
+    if (/admin key/.test(e.message)) { $("room-hint").textContent = "Type the admin key under Home Assistant to choose which cameras remember their room."; $("room-hint").hidden = false; }
+    return;                                              // an older tool server has no /rooms
+  }
+  $("room-hint").textContent = "Remember this room: every half hour the camera takes a still, and what's in the room is kept as words. The picture isn't kept, and people are left out. Unticking forgets it.";
+  $("room-hint").hidden = false;
+  for (const li of $("house-list").querySelectorAll("li[data-camera]")) {
+    li.querySelector(".remember")?.remove();
+    const r = rooms.find((x) => x.camera.toLowerCase() === li.dataset.camera.toLowerCase());
+    if (!r) continue;
+    const box = el("div", "remember"), label = el("label"), said = el("small", "", roomNote(r));
+    const on = Object.assign(document.createElement("input"), { type: "checkbox", checked: r.on });
+    on.onchange = async () => {
+      on.disabled = true;
+      try { const got = await call("/rooms", "POST", { camera: r.camera, on: on.checked }); $("house-note").textContent = got.said; }
+      catch (e) { $("house-note").textContent = `The tool server: ${e.message}`; }
+      loadRooms();
+    };
+    label.append(on, " Remember this room");
+    box.append(label, said);
+    li.append(box);
+  }
 }
 $("cam-new").onclick = () => { $("cam-add").hidden = false; $("cam-name").focus(); };
 $("cam-cancel").onclick = () => { $("cam-add").hidden = true; };

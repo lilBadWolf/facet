@@ -7,6 +7,7 @@
 // - Both: which model server it uses, and whether it falls back to others (servers.js); a board
 //   keeps its list on the board (POST /api/device {"servers": [...]}), this computer in its settings.
 // Every section folds by its heading, remembered.
+import { pageCards } from "./pagecards.js";
 import "./keys.js";   // first: moves saved data from older key names
 import { hostOf, deviceSettings, boardServers, sameServers, toolsMode, TOOLS_MODE_KEY } from "./servers.js";
 import { PLACE_KEY } from "./place.js";
@@ -685,28 +686,20 @@ $("tsc-mode").onchange = async () => {
   }
 };
 
-// ---- every section folds by its heading ----
-const FOLDS = "facet.devices-folds";
-const folded = new Set(JSON.parse(localStorage.getItem(FOLDS) || "[]"));
-for (const sec of document.querySelectorAll("main > section.card")) {
-  const h = sec.querySelector(":scope > h2");
-  if (!h || !sec.id) continue;
-  h.tabIndex = 0;
-  h.setAttribute("role", "button");
-  const set = (fold) => {
-    sec.classList.toggle("folded", fold);
-    h.setAttribute("aria-expanded", String(!fold));
-  };
-  set(folded.has(sec.id));
-  const toggle = () => {
-    const fold = !sec.classList.contains("folded");
-    set(fold);
-    if (fold) folded.add(sec.id); else folded.delete(sec.id);
-    localStorage.setItem(FOLDS, JSON.stringify([...folded]));
-  };
-  h.onclick = toggle;
-  h.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } };
-}
+// ---- the cards: fold, move and size, as on the devices' own dashboards ----
+const val = (id) => $(id)?.value || "", picked = (id) => $(id)?.selectedOptions?.[0]?.textContent || "";
+pageCards("facet.devices.layout", document.querySelector("#tab-facets > .grid"), {
+  pick: () => document.querySelector("#sec-pick .on")?.textContent.replace(/\s+/g, " "),
+  "local-id": () => [val("l-name"), val("l-room"), val("l-home")],
+  local: () => [`volume ${val("l-volume")}%`, $("l-captions").checked && "captions", $("l-idle").checked && "idle lines"],
+  servers: () => picked("srv-primary"),
+  tools: () => [picked("tsc-primary"), picked("tsc-mode")],
+  name: () => [val("dev-name"), val("dev-room"), val("dev-place")],
+  levels: () => [`volume ${val("dev-vol")}%`, `brightness ${val("dev-bright")}%`],
+  fw: () => $("dev-fw").textContent,
+  sd: () => $("sd-note").textContent,
+});
+pageCards("facet.devices.nodes-layout", document.querySelector("#tab-nodes > .grid"));
 
 // Start: from Studio's Send to device (#send), on a board (Find picks one); else on This computer,
 // with Find listing the boards around it.

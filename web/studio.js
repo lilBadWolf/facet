@@ -1,5 +1,6 @@
 // Persona Studio: create and edit personas with a live, talking preview.
 
+import { pageCards } from "./pagecards.js";
 import "./keys.js";   // first: moves saved data from older key names
 import { Face, EXPRESSIONS, RIGS } from "./face.js";
 import { GIF_STATES, putGif, getGif, gifIds, gifData, storeGifData } from "./gifs.js";
@@ -560,16 +561,12 @@ $("import-file").onchange = async (e) => {
   e.target.value = "";
 };
 
-// Identity / Voice / Face: folded sections stay folded next time.
-const FOLDS = "facet.studio-folds";
-const folded = new Set(JSON.parse(localStorage.getItem(FOLDS) || "[]"));
-for (const d of document.querySelectorAll("details.fold")) {
-  d.open = !folded.has(d.id);
-  d.addEventListener("toggle", () => {
-    if (d.open) folded.delete(d.id); else folded.add(d.id);
-    localStorage.setItem(FOLDS, JSON.stringify([...folded]));
-  });
-}
+// The form's cards fold, move and size, and stay that way next time.
+const chosen = (id) => $(id).selectedOptions[0]?.textContent.split(":")[0];
+pageCards("facet.studio.layout", document.querySelector("#form > .grid"), {
+  identity: () => $("name").value, voice: () => $("speed-v").textContent, takes: () => $("takes-info").textContent,
+  face: () => [chosen("rig"), chosen("rest")], colors: () => $("c-primary").value,
+});
 
 await loadVoices();
 // Open on the persona the face page is showing (its link passes ?persona=; else the last one used).

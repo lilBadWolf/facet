@@ -144,6 +144,14 @@ The other sections:
   Remove, and adds one by name, room and an address that answers with one JPEG (such as an
   ESP32 camera's `/capture`). Camera boards that announce themselves on `_facet._tcp`
   (`kind=camera`) show up without being added.
+- **Remember this room**, a tick per camera there, off by default: the tool server's room memory
+  (`RoomMemory`) looks through it every half hour (`mcp.rooms`: `vision-url`, `vision-model`,
+  `every-minutes`) and keeps a description and a list of things, never the picture; people are left
+  out. A look waits while someone is talking, and is skipped when it's dark. The vision model marks
+  each thing's box in the picture, and that is how the same thing is known again, since it's worded
+  differently each time; most of them changing place at once means the camera was moved. Personas ask with
+  `describe_room` and `find_object`. Servers that sync (`mcp.sync`) share the room memory and
+  its switches; the one a camera was switched on at does the looking while it's online, else the other.
 - **Home Assistant**: the admin key, Home Assistant's address and a long-lived token, then
   ticks for which of its cameras the Facets may use (each with a room: they show up in
   `camera_list` as `ha:<entity>`) and which motion sensors mark a room as occupied (each needs

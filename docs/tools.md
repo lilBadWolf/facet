@@ -84,6 +84,12 @@ don't have most of them: they're what ours adds ([what we run](stack.md#the-tool
   picture to a vision chat model. `camera_register` (`name`, `url`, optional `room` and
   `description`) and `camera_forget` (`name`) are for the Integrations page; personas aren't
   offered them. See [architecture](architecture.md#camera-web-and-desktop).
+- **What the rooms look like:** `describe_room` (optional `room`) and `find_object` (`object`), from
+  the room memory: every half hour each camera switched on for it takes a still, the vision model
+  says what's in the room and where, and only the words are kept, with the time. Answers say when
+  something was seen, and where it was before if it moved. All cameras are off until ticked on the
+  Integrations page; unticking one forgets what it saw. Over HTTP, with the admin key: `GET /rooms`,
+  `POST /rooms` (`camera`, `on`), `POST /rooms/look` (`camera`).
 - **Faces:** `face_remember` (`name`, optional `where`: left, middle or right), `face_list`,
   `face_forget`; `camera_look` results name the people in view; `people_where` says who is in
   which room. Over HTTP: `POST /faces/identify` (a JPEG from the app's webcam: who's in it) and the
