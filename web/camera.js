@@ -87,10 +87,11 @@ export class Camera {
   async open() {
     if (this.stream) return;
     this.opening ||= (async () => {
+      // 1280 wide: at 640 someone across the room has too small a face to be recognized.
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: false,
         video: { ...(this.deviceId ? { deviceId: { exact: this.deviceId } } : { facingMode: "user" }),
-                 width: { ideal: 640 }, height: { ideal: 480 } },
+                 width: { ideal: 1280 }, height: { ideal: 720 } },
       });
       this.video.srcObject = stream;
       await this.video.play();

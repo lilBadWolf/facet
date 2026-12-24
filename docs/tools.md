@@ -107,7 +107,7 @@ don't have most of them: they're what ours adds ([what we run](stack.md#the-tool
   from the app's Always On camera, EyeBots (`look`) and SenseBots (`sensor`), with `facet` for one
   that belongs to a Facet; the server tells the other Facets in that room (the board at
   `POST /api/presence`, the app in its waiting request) and answers an `arrived` with whom to
-  greet. See [architecture](architecture.md#rooms-and-arrivals).
+  greet, and whether they're `alone` (only then is a stranger asked who they are). See [architecture](architecture.md#rooms-and-arrivals).
 - **Sensors:** `room_climate` (optional `room`): the temperature (°F) and humidity from every
   device with `climate` in its `caps` (piFacet's DHT22, SenseBots). `room_sensors` (optional
   `room`): what each sensor device picks up now: whether someone is there (radar, moving or still,

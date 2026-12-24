@@ -114,7 +114,7 @@ __attribute__((weak)) void link_on_event(uint8_t role, const char *json)
         const char *ev = cJSON_GetStringValue(cJSON_GetObjectItem(j, "presence"));
         if (ev && (!strcmp(ev, "arrived") || !strcmp(ev, "empty"))) {
             ESP_LOGI(TAG, "presence over ESP-NOW: %s", ev);
-            brain_presence(ev, "", 0, false);
+            brain_presence(ev, "", 0, false, false);
             cJSON_Delete(j);
             return;
         }

@@ -2022,7 +2022,7 @@ void brain_relay(const char *from, const char *message)
 // Someone came into this room, or it's empty (the tool server's RoomWatch: another camera here,
 // or a motion sensor). Arrived: wake (not in quiet hours), and greet when asked to (only one Facet
 // in the room is). Empty: go to sleep. Like web/app.js heardPresence.
-void brain_presence(const char *event, const char *names, int strangers, bool greet)
+void brain_presence(const char *event, const char *names, int strangers, bool alone, bool greet)
 {
     if (!strcmp(event, "arrived")) {
         taskENTER_CRITICAL(&s_others_mux);
@@ -2041,8 +2041,9 @@ void brain_presence(const char *event, const char *names, int strangers, bool gr
         char *t = malloc(n);
         if (!t) return;
         char unknown[120] = "";
-        if (strangers > 0) snprintf(unknown, sizeof(unknown), "%s you don't recognize just came in; you may ask who they are. ",
-                                    strangers == 1 ? "Someone" : "Some people");
+        if (strangers > 0) snprintf(unknown, sizeof(unknown), "%s you don't recognize just came in; %s. ",
+                                    strangers == 1 ? "Someone" : "Some people",
+                                    alone ? "you may ask who they are" : "don't ask who they are");
         snprintf(t, n, "[Not said aloud: %s%s%s Greet them briefly, in character and in your own words, using their names. "
                  "Don't mention cameras.]", names[0] ? names : "", names[0] ? " just came into the room. " : "", unknown);
         job_t j = { .kind = JOB_RELAY, .text = t };

@@ -396,7 +396,7 @@ static esp_err_t on_relay(httpd_req_t *req)
 }
 
 // The tool server (RoomWatch): someone came into this room ({"event": "arrived", "names": ["Sam"],
-// "strangers": 0, "greet": true}), or it's empty ({"event": "empty"}). Open like /api/relay: it
+// "strangers": 0, "alone": true, "greet": true}), or it's empty ({"event": "empty"}). Open like /api/relay: it
 // can only wake or sleep the face, or ask it to greet.
 static esp_err_t on_presence(httpd_req_t *req)
 {
@@ -419,7 +419,7 @@ static esp_err_t on_presence(httpd_req_t *req)
     const cJSON *st = cJSON_GetObjectItem(j, "strangers");
     bool greet = cJSON_IsTrue(cJSON_GetObjectItem(j, "greet"));
     ESP_LOGI(TAG, "presence: %s %s%s", ev, names, greet ? " (greet)" : "");
-    brain_presence(ev, names, cJSON_IsNumber(st) ? st->valueint : 0, greet);
+    brain_presence(ev, names, cJSON_IsNumber(st) ? st->valueint : 0, cJSON_IsTrue(cJSON_GetObjectItem(j, "alone")), greet);
     cJSON_Delete(j);
     return reply(req, "200 OK", "{\"ok\":true}");
 }

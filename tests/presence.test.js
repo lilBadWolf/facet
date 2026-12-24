@@ -17,7 +17,7 @@ test("steady movement means someone came in; a flicker doesn't", () => {
 test("a face says who, once per stay, and welcome back after they've been away", () => {
   const p = new Presence();
   for (let i = 0; i < 5; i++) p.frame(true, T0 + i * 250);
-  assert.deepEqual(p.faces(["Sam"], 0, T0 + 2000), { type: "arrive", people: ["Sam"], strangers: 0, back: {} });
+  assert.deepEqual(p.faces(["Sam"], 0, T0 + 2000), { type: "arrive", people: ["Sam"], strangers: 0, alone: true, back: {} });
   assert.equal(p.faces(["Sam"], 0, T0 + 90000), null, "already greeted");
   assert.equal(p.note(T0 + 40 * 60000), "In the room with you: Sam (for 40 minutes).");
   const gone = p.frame(false, T0 + 90000 + 3 * 60000 + 1);
@@ -44,13 +44,17 @@ test("sitting still: faces keep them here; nothing at all for a few minutes and 
   assert.ok(t - T0 > 16 * 60000, "3 minutes after the last face, not sooner");
 });
 
-test("someone new is greeted and may be asked who they are", () => {
+test("someone new is greeted, and asked who they are only when nobody else is there", () => {
   const p = new Presence();
   p.faces(["Sam"], 0, T0);
   const e = p.faces(["Sam"], 1, T0 + 5000);
-  assert.deepEqual(e, { type: "arrive", people: [], strangers: 1, back: {} });
-  assert.match(arrivalText(e), /Someone you don't recognize just came in; you may ask who they are/);
-  assert.equal(p.note(T0 + 6000), "In the room with you: Sam, someone you don't know (for a moment).");
+  assert.deepEqual(e, { type: "arrive", people: [], strangers: 1, alone: false, back: {} });
+  assert.match(arrivalText(e), /Someone you don't recognize just came in; don't ask who they are/);
+  const one = new Presence().faces([], 1, T0);
+  assert.equal(one.alone, true);
+  assert.match(arrivalText(one), /Someone you don't recognize just came in; you may ask who they are/);
+  assert.equal(new Presence().faces([], 2, T0).alone, false);
+  assert.equal(p.note(T0 + 6000), "In the room with you: Sam, someone you don't know (for a moment). Don't ask who anyone is: new faces are kept on the People page, to be named later.");
   assert.equal(span(90 * 60000), "2 hours");
 });
 

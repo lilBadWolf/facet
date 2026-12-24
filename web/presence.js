@@ -54,13 +54,15 @@ export class Presence {
   }
 
   // A look came back: the names of the people the tool server knows, and how many it didn't.
-  // Returns { type: "arrive", people, strangers, back } for people new to this stay (to greet),
-  // or null. A face is a sign someone's here, even sitting still; none says nothing on its own.
+  // Returns { type: "arrive", people, strangers, alone, back } for people new to this stay (to greet),
+  // or null. alone: one person, by themselves (only then is a stranger asked who they are). A face is a sign someone's here, even sitting still; none says nothing on its own.
   faces(names = [], strangers = 0, now = Date.now()) {
     if (!names.length && !strangers) return null;
     this.lastSign = now;
     if (!this.here) this.arrive(now);
     const fresh = names.filter((n) => !this.people.has(n) || now - this.people.get(n) > this.o.awayMs);
+    const others = [...this.people].filter(([n, at]) => !names.includes(n) && now - at <= this.o.awayMs).length;
+    const alone = names.length + strangers + others === 1;
     const back = {};
     for (const n of fresh) {
       const last = this.people.get(n) ?? this.left.get(n);
@@ -70,7 +72,7 @@ export class Presence {
     const newStrangers = Math.max(0, strangers - this.strangers);
     this.strangers = strangers;
     if (!fresh.length && !newStrangers) return null;
-    return { type: "arrive", people: fresh, strangers: newStrangers, back };
+    return { type: "arrive", people: fresh, strangers: newStrangers, alone, back };
   }
 
   arrive(now) {
@@ -99,7 +101,8 @@ export class Presence {
     const who = [...this.people.keys()];
     if (this.strangers) who.push(this.strangers === 1 ? "someone you don't know" : `${this.strangers} people you don't know`);
     if (!who.length) return "";
-    return `In the room with you: ${who.join(", ")} (for ${span(now - this.since)}).`;
+    const ask = this.strangers && this.people.size + this.strangers > 1 ? " Don't ask who anyone is: new faces are kept on the People page, to be named later." : "";
+    return `In the room with you: ${who.join(", ")} (for ${span(now - this.since)}).${ask}`;
   }
 }
 
@@ -115,9 +118,9 @@ export function span(ms) {
 }
 
 // What the persona is told when someone comes in (said aloud by it, in its own words).
-export function arrivalText({ people = [], strangers = 0, back = {} }) {
+export function arrivalText({ people = [], strangers = 0, alone = false, back = {} }) {
   const parts = people.map((n) => (back[n] ? `${n} (back after ${span(back[n])})` : n));
   const known = parts.length ? `${parts.join(" and ")} just came into the room.` : "";
-  const unknown = strangers ? `${strangers === 1 ? "Someone" : `${strangers} people`} you don't recognize just came in; you may ask who they are.` : "";
+  const unknown = strangers ? `${strangers === 1 ? "Someone" : `${strangers} people`} you don't recognize just came in; ${alone ? "you may ask who they are" : "don't ask who they are"}.` : "";
   return `[Not said aloud: ${[known, unknown].filter(Boolean).join(" ")} Greet them briefly, in character and in your own words, using their names. Don't mention cameras.]`;
 }

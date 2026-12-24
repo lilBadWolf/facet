@@ -122,7 +122,7 @@ esp_err_t brain_set_servers(const cJSON *list);   // POST /api/device "servers":
 void brain_servers_info(cJSON *o);    // GET /api/info: "servers" (keys left out) and "server", the one in use
 void brain_text_turn(const char *text);
 void brain_relay(const char *from, const char *message);   // another Facet's persona asks this one to pass a message on
-void brain_presence(const char *event, const char *names, int strangers, bool greet);   // the tool server: someone came into this room, or it's empty
+void brain_presence(const char *event, const char *names, int strangers, bool alone, bool greet);   // the tool server: someone came into this room, or it's empty
 void brain_set_persona(const persona_t *p, bool greet);
 const persona_t *brain_persona(void);
 void brain_forget(void);              // a fresh conversation from the next turn (woken after a long sleep)

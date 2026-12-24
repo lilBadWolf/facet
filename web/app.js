@@ -1196,7 +1196,7 @@ async function reportPresence(event, names = [], strangers = 0) {
 function heardPresence(ev) {
   if (ev.event === "arrived") {
     roomHeard = { names: ev.names || [], at: Date.now() };
-    if (ev.greet && (ev.names?.length || ev.strangers)) pendingArrival = { people: ev.names || [], strangers: ev.strangers || 0, back: {} };
+    if (ev.greet && (ev.names?.length || ev.strangers)) pendingArrival = { people: ev.names || [], strangers: ev.strangers || 0, alone: !!ev.alone, back: {} };
     if (!powered) {
       if (asleep() && !inQuietHours(idleCfg.quiet_hours, new Date())) { wakeQuietly = true; wake(); }
       return;
@@ -1230,8 +1230,9 @@ async function lookForPeople() {
   if (looking || !cam) return;
   looking = true;
   try {
-    const got = await identifyPicture(await camObj(cam).snapshot({ maxSide: 768 }));
-    if (got) presenceGreet(presence.faces(got.names, got.strangers));
+    const got = await identifyPicture(await camObj(cam).snapshot({ maxSide: 1024 }));
+    const e = got && presence.faces(got.names, got.strangers);
+    if (e) presenceGreet({ ...e, alone: e.alone && got.faces === 1 });
   } catch { /* the camera or tool server: next time */ } finally { looking = false; }
 }
 // around: by every camera in the room (the tool server's POST /cameras/look), with the picture from
@@ -1247,7 +1248,7 @@ async function identifyPicture(url, around = false) {
   if (j.picture) url = j.picture;
   const faces = j.faces || [];
   lastLook = { url, faces, at: Date.now() };
-  return { text: j.text || "", url, names: faces.filter((f) => f.name).map((f) => f.name), strangers: faces.filter(stranger).length };
+  return { text: j.text || "", url, names: faces.filter((f) => f.name).map((f) => f.name), strangers: faces.filter(stranger).length, faces: faces.length };
 }
 async function presenceGreet(e) {
   if (!e || e.type !== "arrive") return;
@@ -1259,6 +1260,7 @@ async function presenceGreet(e) {
   if (Array.isArray(room?.greet)) {
     people = people.filter((n) => room.greet.includes(n) || (e.back[n] || 0) > GREET_GAP);
     if (!room.strangers) strangers = 0;
+    if (room.alone === false) e = { ...e, alone: false };   // another camera here sees more people
   }
   if (!people.length && !strangers) return;
   for (const n of people) greeted.set(n, now);
@@ -1275,8 +1277,8 @@ function sayArrival() {
   if (face.state !== "idle" || audio.playing) { setTimeout(sayArrival, 1000); return; }
   const e = pendingArrival;
   pendingArrival = null;
-  // Someone it doesn't know: their face on the screen while it asks who they are.
-  if (e.strangers) unknownFaces(60000).then((u) => u && showPicture(u.url)).catch(() => {});
+  // Someone it doesn't know, by themselves: their face on the screen while it asks who they are.
+  if (e.strangers && e.alone) unknownFaces(60000).then((u) => u && showPicture(u.url)).catch(() => {});
   brain.notice(arrivalText(e));
 }
 // The room's been empty a while: sleep (it wakes when someone comes in).
