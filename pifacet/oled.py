@@ -171,7 +171,7 @@ class World:
             await asyncio.sleep(2)
 
     async def watch_gps(self):
-        """Satellites and the fix from gpsd: SKY reports (with the satellite list now and then) and TPV."""
+        """Satellites and the fix from gpsd (or a SenseBot plugged in by USB): SKY reports (with the satellite list now and then) and TPV."""
         while True:
             try:
                 r, w = await asyncio.wait_for(asyncio.open_connection("127.0.0.1", 2947), 5)
@@ -195,9 +195,12 @@ class World:
                         continue
                     g["at"] = time.monotonic()
                     self.gps = dict(g)
-            except Exception:
-                self.gps = None
-                await asyncio.sleep(10)
+            except Exception:                        # none here: a SenseBot's on the USB cable, through pieye
+                loc = await self.get("http://127.0.0.1:8081/api/location")
+                self.gps = {"mode": 3 if loc["fix"] else 1, "hdop": loc.get("hdop"), "at": time.monotonic(),
+                            "sats": [(s["az"], s["el"], s.get("snr") or 0, bool(s.get("used"))) for s in loc.get("sats", [])
+                                     if s.get("az") is not None and s.get("el") is not None]} if loc and loc.get("gpsd") else None
+                await asyncio.sleep(2 if self.gps else 10)
 
     async def watch_face(self):
         """The face's state, ten times a second, over the kiosk's debugging port."""

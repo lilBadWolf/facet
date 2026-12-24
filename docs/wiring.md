@@ -80,8 +80,6 @@ dtoverlay=pps-gpio,gpiopin=17     # its pulse on /dev/pps0
 - **GPS**: gpsd reads it read-only (`GPSD_OPTIONS="-n -b"`: it mistakes the ATGM336H for a
   u-blox otherwise). chrony takes the time from it and locks to the pulse (see
   [architecture](architecture.md#pifacet-a-raspberry-pi-as-a-facet-and-an-eyebot)).
-- **Lidar and radar (planned)**: the same modules as a SenseBot's. The VL53L1X shares the OLED's
-  I2C pins (0x29 doesn't clash with 0x3C) and 3.3 V; the LD2410C goes on the Pi 5's UART4
-  (GPIO12/13), since the GPS has UART0, and takes 5 V from pin 4. `pieye.py` doesn't read them
-  yet: once it serves `/api/radar` and `/api/distance` in the SenseBot's format and adds
-  `presence`/`distance` to its `caps`, the dashboard's Sensors tab and `room_sensors` pick them up.
+- **Lidar and radar**: plug a [SenseBot](#sensebot-esp32-c3-super-mini) into one of the Pi's USB ports
+  instead of wiring them here. Its climate sensor and GPS then stand in for the Pi's too, so only the
+  OLED needs the header (see [architecture](architecture.md#pifacet-a-raspberry-pi-as-a-facet-and-an-eyebot)).

@@ -1,0 +1,105 @@
+"""A SenseBot plugged into this computer by USB: its readings as they come (firmware-sensebot/main/
+usb.c). It streams only while asked, so this asks every 5 seconds.
+
+    @<what> <uptime ms> <json> *<crc>        crc: CRC-16/CCITT-FALSE from @ to the }
+
+Every ESP32 with its own USB port looks alike from here, so each is asked in turn and the first
+that answers is used; one that doesn't is left alone for a minute (it may be being flashed).
+"""
+import binascii
+import glob
+import json
+import logging
+import os
+import re
+import select
+import termios
+import threading
+import time
+import tty
+
+log = logging.getLogger("senseusb")
+PORTS = "/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_*"
+LINE = re.compile(rb"^(@(\w+) (\d+) (\{.*\})) \*([0-9a-f]{4})\s*$")
+FRESH = {"radar": 3, "distance": 3, "climate": 30, "gps": 10, "info": 20}      # seconds a reading counts
+
+
+def parse(line):
+    """(what, uptime ms, reading), or None for a log line or a damaged one."""
+    m = LINE.match(line)
+    if not m or binascii.crc_hqx(m[1], 0xFFFF) != int(m[5], 16):
+        return None
+    try:
+        return m[2].decode(), int(m[3]), json.loads(m[4])
+    except ValueError:
+        return None
+
+
+class SenseUsb:
+    def __init__(self, ports=PORTS, retry=60):
+        self.ports, self.retry = ports, retry
+        self.last = {}                       # what -> (when it came, uptime ms, reading)
+        self.port, self.damaged = "", 0
+        self.on_change = lambda: None
+        self.left = {}                       # port -> when it may be asked again
+        threading.Thread(target=self._run, daemon=True, name="senseusb").start()
+
+    def get(self, what):
+        """The latest reading, or None when there's none lately."""
+        at, _, r = self.last.get(what, (0, 0, None))
+        return r if r is not None and time.monotonic() - at < FRESH.get(what, 5) else None
+
+    def _run(self):
+        while True:
+            for port in sorted(glob.glob(self.ports)):
+                if time.monotonic() < self.left.get(port, 0):
+                    continue
+                try:
+                    if not self._read(port):
+                        self.left[port] = time.monotonic() + self.retry
+                except OSError as e:
+                    log.info("%s: %s", port, e)
+                if self.port:
+                    log.info("SenseBot gone from USB")
+                    self.port, self.last = "", {}
+                    self.on_change()
+            time.sleep(2)
+
+    def _read(self, port):
+        """Reads until it goes quiet or away. False when it never answered: not a SenseBot."""
+        fd = os.open(port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+        try:
+            tty.setraw(fd)
+            a = termios.tcgetattr(fd)
+            a[2] = (a[2] | termios.CLOCAL) & ~termios.HUPCL      # leave its control lines alone: they can reset it
+            termios.tcsetattr(fd, termios.TCSANOW, a)
+            buf, asked, heard = b"", 0.0, time.monotonic()
+            while time.monotonic() - heard < 12:
+                if time.monotonic() - asked > 5:
+                    asked = time.monotonic()
+                    try:
+                        os.write(fd, b"SENSE\n")
+                    except BlockingIOError:
+                        pass
+                if not select.select([fd], [], [], 1)[0]:
+                    continue
+                chunk = os.read(fd, 8192)
+                if not chunk:
+                    break
+                buf += chunk
+                *lines, buf = buf.split(b"\n")
+                buf = buf[-16384:]
+                for line in lines:
+                    got = parse(line)
+                    if got:
+                        heard = time.monotonic()
+                        self.last[got[0]] = (heard, got[1], got[2])
+                        if got[0] == "info" and self.port != port:
+                            self.port = port
+                            log.info("%s on USB", got[2].get("name", "a SenseBot"))
+                            self.on_change()
+                    elif line.startswith(b"@"):
+                        self.damaged += 1
+            return bool(self.port)
+        finally:
+            os.close(fd)

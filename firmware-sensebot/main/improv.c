@@ -132,6 +132,7 @@ static void improv_task(void *arg)
     for (;;) {
         uint8_t c;
         if (usb_serial_jtag_read_bytes(&c, 1, portMAX_DELAY) != 1) continue;
+        if (!n) usb_byte(c);                  // or a computer asking for the readings
         if (n < 6) {
             if (c == "IMPROV"[n]) buf[n++] = c;
             else n = (c == 'I') ? (buf[0] = c, 1) : 0;
@@ -153,11 +154,12 @@ void improv_start(void)
 {
     // The console's USB port, driven by the driver from now on, so log lines and Improv packets
     // each go out whole.
-    usb_serial_jtag_driver_config_t cfg = { .rx_buffer_size = 512, .tx_buffer_size = 1024 };
+    usb_serial_jtag_driver_config_t cfg = { .rx_buffer_size = 512, .tx_buffer_size = 4096 };
     if (usb_serial_jtag_driver_install(&cfg) != ESP_OK) {
         ESP_LOGW(TAG, "USB serial unavailable: no Wi-Fi setup over USB");
         return;
     }
     usb_serial_jtag_vfs_use_driver();
+    usb_start();
     xTaskCreate(improv_task, "improv", 3584, NULL, 3, NULL);
 }

@@ -49,6 +49,10 @@ void net_radio_release(void);
 // ---- improv.c: Wi-Fi setup over the USB port (the web flasher) ------------------------------
 void improv_start(void);
 
+// ---- usb.c: the readings over the USB cable, while a computer asks --------------------------------
+void usb_start(void);
+void usb_byte(uint8_t c);           // each byte that came in outside an Improv packet
+
 // ---- the sensors: each starts its own task and keeps its latest reading ----------------------
 void dht_start(void);
 bool dht_ok(void);                  // a good reading in the last 5 minutes

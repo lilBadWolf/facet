@@ -10,7 +10,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 tar -cz --exclude=web/firmware \
   web \
-  -C pifacet pieye.py oled.py webserve.py invisible_cursor.py kiosk_watchdog.py \
+  -C pifacet pieye.py senseusb.py oled.py webserve.py invisible_cursor.py kiosk_watchdog.py \
     pieye.service oled.service pifacet-web.service pifacet-kiosk.service pifacet-watchdog.service install.sh boot \
     51-pifacet-speakers.conf speakers.sh \
   -C "$root/firmware-eyebot/main" dashboard.html |

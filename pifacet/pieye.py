@@ -40,6 +40,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import numpy as np
 import simplejpeg
 
+from senseusb import SenseUsb
+
 log = logging.getLogger("pieye")
 HERE = os.path.dirname(os.path.abspath(__file__))
 VERSION = "pieye 1.0"
@@ -56,6 +58,21 @@ SIZE = {k: v for k, _, v in SIZES}
 CAMERA_DEFAULTS = {"size": "svga", "quality": 12, "brightness": 0, "contrast": 0, "saturation": 0,
                    "hmirror": False, "vflip": False, "motion": True, "sensitivity": 2, "quiet_min": 5,
                    "tools": "http://127.0.0.1:8282"}
+OWN_TOOLS = "http://127.0.0.1:8282"
+
+
+def tools_base(url=OWN_TOOLS):
+    """The Pi's own tool server sleeps while the main one answers, where modelgate runs it: then this
+    is the main one. Any other address is used as it is."""
+    if url.rstrip("/") != OWN_TOOLS:
+        return url
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:1234/health", timeout=3) as r:
+            return json.load(r)["tools"]["url"] or url
+    except (OSError, ValueError, KeyError, TypeError):
+        return url
+
+
 DEVICE_DEFAULTS = {"name": "piFacet camera", "room": "", "desc": "", "pin": ""}
 RANGES = {"quality": (10, 40), "brightness": (-2, 2), "contrast": (-2, 2), "saturation": (-2, 2),
           "sensitivity": (1, 3), "quiet_min": (1, 30)}
@@ -327,7 +344,7 @@ class Motion:
             self.last_result = "no tool server set"
             return
         q = urllib.parse.urlencode({"client": d["name"], "room": d["room"]}, quote_via=urllib.parse.quote)
-        req = urllib.request.Request(f"{c['tools']}/presence?{q}", method="POST",
+        req = urllib.request.Request(f"{tools_base(c['tools'])}/presence?{q}", method="POST",
                                      data=json.dumps({"event": event, "look": True}).encode(),
                                      headers={"Content-Type": "application/json"})
         try:
@@ -599,6 +616,18 @@ def mem_free():
     return 0
 
 
+# ---- a SenseBot on the USB cable -------------------------------------------------------------
+# Its readings count as this Pi's own, ahead of anything wired here. They're announced on the
+# network only while the SenseBot is off Wi-Fi: on it, it announces them itself.
+USB = SenseUsb()
+
+
+def usb_caps(announce=False):
+    if announce and (USB.get("info") or {}).get("ip"):
+        return []
+    return [c for c, what in (("climate", "climate"), ("presence", "radar"), ("distance", "distance"), ("location", "gps")) if USB.get(what)]
+
+
 # ---- climate: a DHT22 (or DHT11) on the kernel's dht11 driver --------------------------------
 # dtoverlay=dht11,gpiopin=N gives an IIO device named "dht11@N" whose files read in thousandths
 # (24500 = 24.5 °C). The sensor wants 2 s between reads and fails a read now and then (EIO), so
@@ -626,6 +655,9 @@ class Climate:
 
     def read(self):
         """{"temperature_c", "humidity", "age"} or None (no sensor, or no good reading lately)."""
+        u = USB.get("climate")
+        if u and u.get("temperature_c") is not None:
+            return {k: u[k] for k in ("temperature_c", "humidity", "age")}
         if not self.dev:
             return None
         with self.lock:
@@ -683,7 +715,7 @@ class Location:
             time.sleep(30)
             try:
                 q = urllib.parse.urlencode({"lat": f"{self.saved['lat']:.4f}", "lon": f"{self.saved['lon']:.4f}"})
-                with urllib.request.urlopen("http://127.0.0.1:8282/town?" + q, timeout=20) as r:
+                with urllib.request.urlopen(tools_base() + "/town?" + q, timeout=20) as r:
                     place = json.load(r).get("place", "")
             except (OSError, ValueError):
                 continue
@@ -803,7 +835,7 @@ class Location:
         SenseBot gets), else Nominatim, sent rounded to two decimals (~1 km)."""
         try:
             q = urllib.parse.urlencode({"lat": f"{lat:.4f}", "lon": f"{lon:.4f}"})
-            with urllib.request.urlopen("http://127.0.0.1:8282/town?" + q, timeout=20) as r:
+            with urllib.request.urlopen(tools_base() + "/town?" + q, timeout=20) as r:
                 place = json.load(r).get("place", "")
             if place:
                 return place
@@ -821,7 +853,23 @@ class Location:
         region = (a.get("ISO3166-2-lvl4") or "").split("-")[-1] if a.get("country_code") == "us" else a.get("state") or a.get("country") or ""
         return ", ".join(x for x in (town, region) if x)
 
+    def _usb(self, g):
+        """The SenseBot's GPS, in this one's words."""
+        sats = g.get("sats") or []
+        out = {"gpsd": True, "fix": bool(g.get("fix")), "sats_used": g.get("used", 0), "sats_seen": len(sats), "averaging": 0,
+               "sats": sats, "place": g.get("place") or (self.saved or {}).get("place", ""), "time": self.clock()}
+        for k in ("here", "alt_m", "hdop", "pps", "antenna"):
+            if g.get(k) is not None:
+                out[k] = round(g[k], 1) if k in ("alt_m", "hdop") else g[k]
+        saved = g.get("saved") or self.saved
+        if saved:
+            out["saved"] = {"lat": saved["lat"], "lon": saved["lon"]}
+        return out
+
     def read(self):
+        g = USB.get("gps")
+        if g:
+            return self._usb(g)
         now = time.monotonic()
         live = self.fix if self.fix and now - self.fix["at"] < 30 else None
         out = {"gpsd": self.gpsd, "fix": bool(live), "sats_used": self.sats[0], "sats_seen": self.sats[1]}
@@ -853,6 +901,7 @@ class Announcer:
         d, c, e = self.cfg.dev, self.cfg.cam, html.escape
         caps = "camera,stream,rtsp" + (",motion" if c["motion"] else "") + (",climate" if CLIMATE.dev else "") \
             + (",location" if LOCATION.available() else "")
+        caps = ",".join(dict.fromkeys(caps.split(",") + usb_caps(announce=True)))
         txt = {"kind": "camera", "room": d["room"], "desc": d["desc"], "caps": caps, "snap": "/capture", "api": "1"}
         records = "".join(f"<txt-record>{e(k)}={e(v)}</txt-record>" for k, v in txt.items())
         xml = ('<?xml version="1.0" standalone="no"?>\n<!DOCTYPE service-group SYSTEM "avahi-service.dtd">\n'
@@ -904,6 +953,7 @@ class App:
         self.motion = Motion(self.cam, self.cfg)
         self.rtsp = RtspServer(self.cam, self.cfg, args.rtsp_port)
         self.announcer = Announcer(self.cfg, args.port, args.rtsp_port, args.avahi)
+        USB.on_change = self.announcer.update
         LOCATION.on_change = self.announcer.update   # "location" joins the caps once there's a place
         self.pin = Pin(self.cfg)
         self.streams = 0
@@ -921,7 +971,9 @@ class App:
                 "uptime": int(time.monotonic() - STARTED), "mem": mem_free(),
                 "camera": self.cam.json(), "motion": self.motion.json(), "wifi": wifi_json(),
                 # the sensors wired here (a GPS counts once gpsd runs, before it has a fix)
-                "caps": [c for c, on in (("climate", CLIMATE.dev), ("location", LOCATION.gpsd or LOCATION.available())) if on]}
+                "caps": list(dict.fromkeys([c for c, on in (("climate", CLIMATE.dev), ("location", LOCATION.gpsd or LOCATION.available()))
+                                            if on] + usb_caps())),
+                "usb": {**USB.get("info"), "damaged": USB.damaged} if USB.get("info") else None}
 
     def update_camera(self, body):
         changes = {}
@@ -1042,6 +1094,9 @@ def make_handler(app):
                     self.send(503, {"error": "no temperature sensor" if not CLIMATE.dev else "the sensor isn't reading"})
             elif path == "/api/location":
                 self.send(200, {**LOCATION.read(), "room": app.cfg.dev["room"], "name": app.cfg.dev["name"]})
+            elif path in ("/api/radar", "/api/distance"):
+                r = USB.get(path.rsplit("/", 1)[1])
+                self.send(200 if r else 503, r or {"error": "no SenseBot on the USB cable, or it isn't reading"})
             elif path == "/api/scan":
                 self.send(400, {"error": "Wi-Fi on a Pi is NetworkManager's: use nmcli or raspi-config"})
             else:
