@@ -21,6 +21,9 @@ export class AudioIO {
     this.recording = false;
     this.chunks = [];
     this.micLevel = 0;
+    this.tap = null;              // gets every microphone block (the wake word's listener)
+    this.recent = []; this.recentLen = 0;   // while tapped: the last moments heard, and the room's noise floor
+    this.room = null; this.roomSum = 0; this.roomLen = 0;
     this.playhead = 0;
     this.sources = new Set();
     this.level = 0;
@@ -67,7 +70,10 @@ export class AudioIO {
     this.freqBuf = new Uint8Array(this.analyser.frequencyBinCount);
   }
 
-  async enableMic() {
+  // Two callers at once share one microphone.
+  enableMic() { return (this.micWait ||= this.openMic().finally(() => { this.micWait = null; })); }
+
+  async openMic() {
     await this.start();
     if (this.mic) return;
     const stream = await navigator.mediaDevices.getUserMedia({
@@ -84,6 +90,7 @@ export class AudioIO {
       const db = 10 * Math.log10(sum / buf.length + 1e-10);
       this.micLevel = Math.max(0, Math.min(1, (db + 55) / 40));
       if (this.recording) this.chunks.push(buf);
+      if (this.tap) { this.tap(buf); this.remember(buf, sum); }
       if (this.vad) this.feedVad(buf);
     };
     src.connect(node);
@@ -107,14 +114,28 @@ export class AudioIO {
     this.micLevel = 0;
   }
 
+  // While tapped: the last second (a name is known half a second after it's said: the question may have begun), and the room's
+  // noise floor, which falls quickly and rises slowly, so talking barely moves it.
+  remember(buf, sum) {
+    this.recent.push(buf); this.recentLen += buf.length;
+    while (this.recentLen - this.recent[0].length > this.ctx.sampleRate) this.recentLen -= this.recent.shift().length;
+    this.roomSum += sum; this.roomLen += buf.length;
+    if (this.roomLen < this.ctx.sampleRate * FRAME_MS / 1000) return;
+    const db = 10 * Math.log10(this.roomSum / this.roomLen + 1e-10);
+    this.room = this.room === null ? db : this.room + (db - this.room) * (db < this.room ? 0.3 : 0.002);
+    this.roomSum = this.roomLen = 0;
+  }
+
   startRecording() { this.cancelListen(); this.chunks = []; this.recording = true; }
 
   // Hands-free: record until you've spoken and gone quiet. Resolves "end" (stopRecording()
   // then has your words), "timeout" (nobody spoke) or "cancel". onStart: you began talking.
-  listen({ waitMs, silenceMs, onStart } = {}) {
+  // called: right after a wake word, when you may be talking already. drop: see vad.js.
+  listen({ waitMs, silenceMs, onStart, called = false, drop } = {}) {
     this.cancelListen();
-    this.chunks = []; this.recording = true;
-    this.vad = new Vad({ waitMs, silenceMs });
+    this.chunks = called ? [...this.recent] : []; this.recording = true;
+    this.vad = new Vad({ waitMs, silenceMs, floor: called ? this.room : null, drop });
+    this.keep = called ? 1.5 : 0.5;
     this.vadBuf = []; this.vadLen = 0;
     this.vadFrame = Math.round(this.ctx.sampleRate * FRAME_MS / 1000);
     return new Promise((resolve) => { this.vadDone = resolve; this.vadStart = onStart; });
@@ -141,8 +162,8 @@ export class AudioIO {
       this.vadBuf = [all.slice(this.vadFrame)]; this.vadLen -= this.vadFrame;
       const e = this.vad.feed(frameDb(frame));
       if (e === "start") {
-        // Keep half a second before the speech (the first syllable), drop the wait before it.
-        let keep = Math.round(this.ctx.sampleRate * 0.5), kept = [];
+        // Keep half a second before the speech (the first syllable; more after a name), drop the wait before it.
+        let keep = Math.round(this.ctx.sampleRate * this.keep), kept = [];
         for (let i = this.chunks.length - 1; i >= 0 && keep > 0; i--) { kept.unshift(this.chunks[i]); keep -= this.chunks[i].length; }
         this.chunks = kept;
         this.vadStart?.();

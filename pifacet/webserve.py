@@ -14,9 +14,12 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 # What the face waits for at boot, heaviest first: (user unit, what the box says, weight, URL, ready?)
 # A unit that isn't installed or enabled is left out, so a Pi without a camera still finishes.
+# The Pi's own models only load when the main model server is away (modelgate), so they aren't enabled
+# and don't count; a Pi that loads them at boot has them enabled.
 STEPS = [
+    ("modelgate", "model server", 1, "http://127.0.0.1:1234/health", lambda j: bool(j.get("ok"))),
     ("llama-chat", "chat model", 4, "http://127.0.0.1:8090/health", lambda j: j.get("status") == "ok"),
-    ("modelhub", "voice and listening", 3, "http://127.0.0.1:1234/health",
+    ("modelhub", "voice and listening", 3, "http://127.0.0.1:1235/health",
      lambda j: bool(j.get("ok") and j.get("stt_loaded") and j.get("speech_loaded"))),
     ("mcp-server", "tool server", 3, "http://127.0.0.1:8282/actuator/health", lambda j: j.get("status") == "UP"),
     ("llama-embed", "memory search", 1, "http://127.0.0.1:8091/health", lambda j: j.get("status") == "ok"),

@@ -371,7 +371,9 @@ export class Brain extends EventTarget {
   // ---- turns --------------------------------------------------------------
   // Emits: state(idle|thinking|speaking), stt(text), face(expr), say(text), audio(Int16Array), error(msg),
   // sleep (the whole utterance was "go to sleep": the app puts the face to sleep)
-  async voiceTurn(wavBlob) {
+  // after: what's left of the words once a wake word is taken off; with nothing left this answers
+  // nobody and resolves "name".
+  async voiceTurn(wavBlob, { after } = {}) {
     this.abort();
     const ctl = (this.abortCtl = new AbortController());
     this.emit("state", "thinking");
@@ -379,7 +381,8 @@ export class Brain extends EventTarget {
       // Who's speaking, by voice (the app's identifyVoice), alongside the speech-to-text: waited
       // for at most VOICE_WAIT once the words are in, so it never holds up the reply for long.
       const who = this.identifyVoice ? this.identifyVoice(wavBlob).catch(() => null) : Promise.resolve(null);
-      const text = await this.transcribe(wavBlob, ctl.signal);
+      let text = await this.transcribe(wavBlob, ctl.signal);
+      if (after && !(text = after(text)) && !ctl.signal.aborted) { this.emit("state", "idle"); return "name"; }
       this.speaker = text ? await Promise.race([who, new Promise((r) => setTimeout(() => r(null), VOICE_WAIT))]) : null;
       if (this.speaker) this.emit("speaker", this.speaker);
       this.emit("stt", text);

@@ -1,6 +1,7 @@
 // Wires the face, the brain (model servers) and browser audio together.
 
 import "./keys.js";   // first: moves saved data from older key names
+import { WAKE_KEY, WakeWord, afterName, saysName, wakeSettings } from "./wakeword.js";
 import { PLACE_KEY, LOOKUP_EVERY, lookUpPlace, placeFromTools, placeOf } from "./place.js";
 import { Face, EXPRESSIONS } from "./face.js";
 import { Brain } from "./brain.js";
@@ -164,24 +165,81 @@ function idleWhenQuiet() {
 // you to start, and stops once you've gone quiet (vad.js). Not after a typed turn (you're
 // typing), and not until the mic has been used once (no surprise permission prompt).
 const listenCfg = pack.settings.listen || {};
+// Done talking: this long without your voice, or with only sound far below it (music in the room).
+const DONE = { silenceMs: Math.min(listenCfg.silence_ms ?? 800, 550), drop: 25 };
 let autoListen = (localStorage.getItem("facet.followup") ?? (listenCfg.follow_up === false ? "0" : "1")) !== "0";
 let lastSaid = "", typedLast = false, idleTurn = false;
 brain.addEventListener("state", (e) => { if (e.detail === "thinking") lastSaid = ""; });
 brain.addEventListener("say", (e) => { lastSaid = e.detail; });
 function followUp() {
   if (idleTurn) { idleTurn = false; return; }      // an idle line asks nobody in particular
-  if (!autoListen || !powered || !audio.mic || typedLast || talking || !endsWithQuestion(lastSaid)) return;
+  if (greetingCall || !autoListen || !powered || !audio.mic || typedLast || talking || !endsWithQuestion(lastSaid)) return;
   lastSaid = "";
   setTimeout(async () => {           // let the room go quiet after the last word
     if (!powered || talking || face.state !== "idle" || audio.playing || !audio.mic) return;
     face.setState("listening");
-    const r = await audio.listen({ waitMs: listenCfg.wait_ms, silenceMs: listenCfg.silence_ms });
+    const r = await audio.listen({ waitMs: listenCfg.wait_ms, ...DONE });
     if (r === "end") {
       const { wav, seconds } = audio.stopRecording();
       if (seconds >= 0.3) return brain.voiceTurn(wav);
     }
     if (r !== "cancel" && face.state === "listening") face.setState("idle");
   }, 250);
+}
+
+// ---- "Hey Viktor" (wakeword.js) ------------------------------------------------------------------
+// On a piFacet: a persona on the screen called by name comes on. Said with a question ("Hey Viktor,
+// what time is it?") it answers that; the name alone gets its greeting, and then it listens. Asleep
+// too, unless that's turned off. While this is on, the microphone stays open, its sound going only
+// to the listener on the same computer.
+let wakeCfg = wakeSettings(), called = null, greetingCall = false;
+const wakeWord = new WakeWord(audio, nameCalled);
+const wakeWanted = () => wakeCfg.enabled && (powered || wakeCfg.asleep);
+async function applyWake() {
+  if (wakeWanted()) {
+    try { await audio.enableMic(); } catch { return; }        // no microphone yet: tried again below
+    if (wakeWanted()) { wakeWord.start(); return; }           // it may have gone to sleep meanwhile
+  }
+  wakeWord.stop();
+  if (!powered) audio.disableMic();
+}
+setInterval(() => { if (wakeWanted() && !audio.mic) applyWake(); }, 10000);   // unplugged and back
+function nameCalled(id, phrase) {
+  if (!pack.personas.some((p) => p.id === id) || talking || waking) return;
+  if (audio.vad && brain.persona.id === id) return;           // listening already
+  if (audio.playing && saysName(lastSaid, phrase)) return;    // it said the name itself
+  idleTimer.activity();
+  if (powered) { brain.abort(); audio.stopPlayback(); }
+  if (brain.persona.id !== id) brain.setPersona(id);
+  typedLast = idleTurn = greetingCall = false;
+  const more = { names: [phrase, brain.persona.name], heard: audio.listen({ waitMs: MORE_MS, ...DONE, called: true }) };
+  if (powered) answerCall(more); else { called = more; wake(); }      // it records while it wakes
+}
+const MORE_MS = 700;                     // this long after the name for more to come
+async function answerCall({ names, heard }) {
+  if (audio.vad) face.setState("listening");
+  const r = await heard;
+  if (r === "cancel" || !powered || talking) return;
+  if (r === "end") {
+    const { wav } = audio.stopRecording();
+    if (await brain.voiceTurn(wav, { after: (text) => afterName(text, names) }) !== "name") return;
+  }
+  // Its greeting, then your turn. Anything that takes over meanwhile (a tap, another name) ends this.
+  greetingCall = true;                   // no follow-up listening besides, if the greeting is a question
+  const said = brain.greet(brain.persona.id), turn = brain.abortCtl;
+  const mine = () => powered && !talking && !turn.signal.aborted && brain.abortCtl === turn;
+  try {
+    await said;
+    while (mine() && (audio.playing || face.state === "speaking")) await new Promise((r) => setTimeout(r, 30));
+  } finally { if (brain.abortCtl === turn) greetingCall = false; }
+  if (!mine()) return;
+  face.setState("listening");
+  const reply = await audio.listen({ waitMs: listenCfg.wait_ms ?? 5000, ...DONE });
+  if (reply === "end") {
+    const { wav, seconds } = audio.stopRecording();
+    if (seconds >= 0.3) { brain.voiceTurn(wav); return; }
+  }
+  if (reply !== "cancel" && face.state === "listening") face.setState("idle");
 }
 
 // ---- replay: say the last reply (or greeting) again -----------------------------
@@ -374,7 +432,8 @@ brain.addEventListener("persona", () => { if (powered) setTimeout(() => brain.wa
 $("power").onclick = async () => {
   if (waking) return;
   waking = true;
-  try { await powerOn(); } finally { waking = false; }
+  try { await powerOn(); } finally { waking = false; called = null; }
+  applyWake();
 };
 async function powerOn() {
   await audio.start();
@@ -404,7 +463,8 @@ async function powerOn() {
   // The tool server in use, connected now; then the chat model reads the persona's prompt and
   // tools ahead of the first question (on a Pi that's most of the wait).
   checkTools().then(() => brain.tools()).then(() => { refreshClimate(); return powered && brain.warmChat(); });
-  if (wakeQuietly) { wakeQuietly = false; sayArrival(); }   // woken by someone coming in: greet them, not a hello to the room
+  if (called) { const c = called; called = null; wakeQuietly = false; answerCall(c); }   // by name
+  else if (wakeQuietly) { wakeQuietly = false; sayArrival(); }   // woken by someone coming in: greet them, not a hello to the room
   else brain.greet(brain.persona.id);
   sayReminders();          // any that arrived just before it went to sleep
   applyCamera();           // camera following, and the note on whether the chat model can see
@@ -427,7 +487,9 @@ function sleep(bedtime = false) {
   sleptAt = Date.now();
   bedtimeSleep = sleptAtBedtime;
   talking = false; $("talk").classList.remove("on");
-  brain.abort(); audio.stopPlayback(); audio.disableMic();
+  brain.abort(); audio.stopPlayback(); audio.cancelListen(); audio.recording = false;
+  if (!wakeWanted()) audio.disableMic();          // a name can wake it: the mic stays on for that
+  applyWake();
   brain.stopKeepalive();
   applyCamera();           // the camera goes off with the mic (unless it's noticing who comes and goes)
   clearTimeout(reminderWait); reminderWait = null;
@@ -466,7 +528,7 @@ async function talkStart() {
       : `Microphone unavailable: ${e.message}. Use http://localhost or https.`, true);
     talking = false; $("talk").classList.remove("on"); return;
   }
-  if (!powered) { audio.disableMic(); return; }   // put to sleep while the permission prompt was up
+  if (!powered) { applyWake(); talking = false; return; }   // put to sleep while the permission prompt was up
   if (!talking) return;                           // released while the permission prompt was up
   brain.abort(); audio.stopPlayback();             // barge-in
   audio.startRecording();
@@ -868,6 +930,7 @@ const gifRating = () => GIF_RATINGS.includes(localStorage.getItem("facet.gifs"))
 face.switchFx = localStorage.getItem("facet.switch") === "fade" ? "fade" : "swipe";
 face.reveal();             // the first sight of it fades up too
 const LOCAL = {
+  [WAKE_KEY]: () => { wakeCfg = wakeSettings(); applyWake(); },   // the Pi's dashboard, Wake word
   "facet.volume": () => audio.setVolume(Number(localStorage.getItem("facet.volume") ?? 1)),
   "facet.captions": () => {
     showCaptions = localStorage.getItem("facet.captions") !== "0";
@@ -1447,6 +1510,7 @@ if (qs.get("kiosk")) {
   $("power").addEventListener("click", () => setKiosk(true), { once: true });
 }
 fitCanvas();
+applyWake();
 if (!powered) status(ASLEEP);   // it starts asleep
 
 // ---- a Pi's boot ------------------------------------------------------------------------

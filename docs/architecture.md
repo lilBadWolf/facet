@@ -396,6 +396,22 @@ and the EyeBot dashboard, then runs `install.sh` there.
 - **People**: `people.html` takes `?embed=1` (no link back to the face) and `?snap=<url>` ("Picture
   from the camera" instead of this computer's webcam), so the Pi's dashboard can run it against the
   Pi's tool server.
+- **Wake word**: "Hey Viktor" (`web/wakeword.js`), off until `facet.wake` in the page's storage turns
+  it on. The page sends its microphone to a listener on the same computer
+  (`ws://127.0.0.1:8292/listen`, 16 kHz int16; not in this repo) and gets back which persona was
+  called. A question said with the name is answered; the name alone gets the greeting, then the
+  face listens. Nothing leaves the Pi until a name is heard.
+- **Its own models and tool server sleep** while the main ones answer (the Pi's `modelgate`, not in this
+  repo, on :1234 in place of the model server). They load when the main one has been away for 15
+  seconds, or when somebody asks for them, and unload 5 minutes after it's back. `GET :1234/health`
+  says which tool server to use now (`tools.url`): `pieye.py` sends presence and asks for town
+  names there. Without a modelgate it uses the Pi's own.
+- **A SenseBot on the USB cable**: its radar, distance, climate and GPS count as the Pi's own, ahead of
+  anything on the header (`senseusb.py`, inside `pieye`): `/api/radar`, `/api/distance`,
+  `/api/climate`, `/api/location`. The Pi sends `SENSE` every 5 seconds and the SenseBot
+  streams while it's asked (`firmware-sensebot/main/usb.c`): one line a reading,
+  `@<what> <uptime ms> <json> *<crc16>`, radar and distance 10 times a second. It stays on Wi-Fi
+  as well, and the Pi announces the readings over mDNS only when the SenseBot isn't.
 - **Its pack**: `~/pifacet/pack.json` on the Pi, when there, goes over `web/pack.json` at each deploy.
   In kiosk mode, arrows in the face's bottom corners step through the available personas (when
   there's more than one); which are available is the pack's `available` flag.
