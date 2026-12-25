@@ -9,11 +9,11 @@ reads its sensors.
 drawn from photos, so [measure yours](#measure-before-printing) before printing. The firmware for
 both C3 boards isn't written yet ([still to do](#still-to-do)).
 
-![The robot from the front, at an angle: TV head with a face on its screen, camera on top, speaker shoulders, ribbed arms, two wheels and four landing arms](img/robot-front.png)
+![The robot from the front, at an angle: TV head with a face on its screen, camera above the screen, room scanner on the roof, speaker shoulders, ribbed arms, two wheels and four landing arms](img/robot-front.png)
 
 | | |
 |---|---|
-| Size | 29 cm across the shoulders, 28 cm front to back over the landing arms, 33 cm tall (39 cm with the antenna) |
+| Size | 29 cm across the shoulders, 28 cm front to back over the landing arms, 34 cm tall |
 | Weight | about 1.8 kg |
 | Drive | two 65 mm wheels, each on its own N20 gear motor; it steers by driving them at different speeds |
 | Power | three 18650 cells: 5 V for the electronics, 9 to 12.6 V straight to the motors |
@@ -29,7 +29,6 @@ In [`printables/robot/`](../printables/robot/):
 |---|---|
 | [`pifacet-robot.step`](../printables/robot/pifacet-robot.step) | The whole assembly as exact CAD solids, in mm, bought parts included. Opens in Fusion, FreeCAD, SolidWorks and Onshape. Use this one to change or measure the design |
 | `pifacet-robot-print-plate-1-petg.3mf` to `-6-petg.3mf` | The printed parts, laid out on a 256 × 256 mm bed, ready to slice |
-| `pifacet-robot-print-plate-7-tpu.3mf` | The antenna ornament, in flexible filament |
 
 STEP carries the shapes and where they go, but not the joints' motion or the print settings. The
 3MF files are the ones to print.
@@ -53,7 +52,8 @@ STEP carries the shapes and where they go, but not the joints' motion or the pri
 | Part | Qty | Job |
 |---|---|---|
 | MPU-6050 (GY-521) | 1 | tilt and turning, for balance |
-| VL53L7CX laser board, 25 × 10 mm | 1 | distance in 8×8 zones, swept by the servo |
+| LD19 lidar (LDROBOT D300 kit), with its USB board and cable | 1 | maps the room all round, up to 12 m |
+| VL53L7CX laser board, 25 × 10 mm | 1 | distance in 8×8 zones, swept by the servo; sees low things that the lidar looks over |
 | HLK-LD2450 radar | 1 | tracks where people are |
 | HLK-LD2410C radar | 1 | presence, even when someone sits still |
 | DHT22 | 1 | temperature and humidity |
@@ -83,6 +83,7 @@ STEP carries the shapes and where they go, but not the joints' motion or the pri
 | Camera ribbon for the Pi 5, 15 to 22 pin, 300 mm | 1 | |
 | Display ribbon for the Pi 5, 300 mm | 1 | 22-pin at the Pi; check whether your screen's end is 15 or 22 |
 | USB-A to USB-C data cable, right-angled USB-A plug | 2 | 20 cm and 40 cm, Pi to the C3 boards |
+| Right-angled USB-A adapter | 1 | for the lidar's own cable, if its plug is straight |
 | Stranded wire, 18 AWG (power) and 26 AWG (signals) | | about 1 m of the 18 AWG in each color |
 
 ### Printing and fasteners
@@ -90,8 +91,7 @@ STEP carries the shapes and where they go, but not the joints' motion or the pri
 For a print service, send [Print requirements](print-requirements.md) first. The figures below are
 for filament.
 
-About 1.1 kg of PETG and 5 g of TPU, plus supports: two 1 kg spools of PETG leave room for a few
-failed prints.
+About 1.1 kg of PETG, plus supports: two 1 kg spools leave room for a few failed prints.
 
 | Fastener | Qty | Where |
 |---|---|---|
@@ -103,19 +103,20 @@ failed prints.
 | M3 × 20 cap screw | 4 | waist, through the board tray |
 | M3 × 16 cap screw | 2 | wrists |
 | M3 × 12 countersunk | 8 | shoulder base plates |
-| M3 × 10 button head | 20 | head, back cover, screen clips, antenna, claws |
-| M3 × 8 button head | 20 | the other M3 holes |
+| M3 × 10 button head | 19 | head, back cover, screen clips, claws |
+| M3 × 8 button head | 18 | the other M3 holes |
 | M3 × 6 button head | 6 | power module, laser |
 | M3 × 6 countersunk | 4 | bezel |
 | M2.5 × 10 cap screw | 6 | motor caps |
 | M2.5 × 8 pan head | 4 | Raspberry Pi |
+| M2 × 8 pan head, heads under 4.4 mm | 3 | lidar |
 | M2 × 4 pan head | 10 | camera, amplifiers |
 
 Also heat-shrink tube, thin double-sided foam tape and cable ties.
 
 ## Where things sit
 
-![A cut through the middle, from the side: screen in the head, Pi in the waist, power module in the drum below it, the laser at the front](img/robot-inside.png)
+![A cut through the middle, from the side: lidar under the roof, camera above the screen, Pi in the waist, power module in the drum below it, the laser at the front](img/robot-inside.png)
 
 From the bottom up:
 
@@ -124,8 +125,11 @@ From the bottom up:
 - **Drum**: the power module on a sled that slides out of the back. The laser looks out of the
   front slot, about 13 cm above the floor. The DHT22 is behind the air slots.
 - **Waist**: the balance C3 and motor driver on a tray, with the Pi above them.
-- **Head**: screen, microphones, both radars, the GPS and its antenna, and the sensor C3. The stop
-  button is on the back.
+- **Head**: the screen, with the camera above it, tilted 10° up. The LD2410C is beside the camera
+  and the LD2450 behind the chin. The microphones, the GPS and its antenna, and the sensor C3 are
+  in here too. The stop button is on the back.
+- **Roof**: the lidar hangs under it with only its dome outside. It scans a flat slice 33 cm above
+  the floor, just clearing the shoulders.
 - **Shoulders**: a speaker in a closed cup, with its amplifier behind it.
 
 The arms are posed by hand and don't move on their own.
@@ -202,7 +206,8 @@ The pins for the laser and the LD2410C are the same as on a [SenseBot](wiring.md
 - Keep pin 36 (GPIO16) empty: the sound driver uses it. What the amplifiers' SD and GAIN pins do is in
   [Wiring](wiring.md#sound-inmp441-and-max98357a).
 - The LD2450 can also go on the Pi, on pins 32 and 33, where `pieye` reads it today, instead of the sensor C3.
-- The screen plugs into CAM/DISP 0 and the camera into CAM/DISP 1. Both C3 boards plug into USB.
+- The screen plugs into CAM/DISP 0 and the camera into CAM/DISP 1. Both C3 boards and the lidar's
+  USB board plug into USB, which leaves one port free.
 - This replaces the header in [Wiring](wiring.md#pifacet-raspberry-pi-5), which is piFacet
   without a body. The DHT22 and the GPS data pins stay the same, and there's no OLED.
 
@@ -216,6 +221,8 @@ The pins for the laser and the LD2410C are the same as on a [SenseBot](wiring.md
 - **Power module**: height, which way its sockets face, and the holes for its button and charge
   socket.
 - **Microphones**: 14 mm round, with two edge notches.
+- **Lidar**: the three ears (46.8 mm and 31.9 mm apart on the maker's drawing), the height of its
+  square body (22.2 mm), and the USB board, whose size is a guess from photos.
 
 Then print one fork leg first, and check that the bearing presses in and the motor slides in.
 
@@ -229,7 +236,7 @@ Then print one fork leg first, and check that the bearing presses in and the mot
 4. Board tray: servo and laser, balance C3, motor driver. Wire the motors and the power, then
    screw the Pi above them and wire its header.
 5. Waist over the tray, then the four landing arms.
-6. Head: bezel, camera, antenna, radars, microphones, GPS antenna. Then the shoulders with their
+6. Head: bezel, camera and its ring, lidar, radars, microphones, GPS antenna. Then the shoulders with their
    speakers and amplifiers.
 7. Set the head on the waist. Fit the screen and its four clips **before** the sensor deck, which
    blocks one of them.
@@ -265,6 +272,8 @@ assumption (0.118 N·m stall), not a measurement.
 - **It needs about 36 cm of clear floor to turn around.**
 - **Carpet wasn't tested**, and will make turning harder. If the motors turn out weak, change to
   100 RPM N20s before changing the wheels.
+- **The lidar tilts with the robot.** At 3.5° of lean its beam meets the floor about 5½ m ahead, so
+  the software has to use the tilt sensor. It also looks over anything lower than 33 cm.
 - **It doesn't avoid obstacles yet.** In one run it drove into a book and stayed there.
 
 ## Still to do
@@ -275,6 +284,7 @@ assumption (0.118 N·m stall), not a measurement.
       and the insert holes again
 - [ ] Balance C3 firmware: balancing, driving, steering, encoders
 - [ ] Sensor C3 firmware: both radars, the VL53L7CX and the servo sweep
+- [ ] Read the lidar on the Pi (USB serial, 230400 baud) and correct it for tilt
 - [ ] Try two INMP441 and two MAX98357A together on the Pi 5 with the `googlevoicehat-soundcard` overlay ([how](wiring.md#sound-inmp441-and-max98357a))
 - [ ] Let piFacet pick the I2S speakers: it prefers USB ones now
 - [ ] Try the IMX708 with `pieye.py`, which now has its autofocus, HDR and whole wide view ([camera](wiring.md#camera))
@@ -285,5 +295,6 @@ As of 24 December 2026:
 
 - **On hand**: Raspberry Pi 5, 4.3" screen, ESP32-C3 Super Minis, TB6612FNG, DHT22, ATGM336H, LD2410C, MPU-6050, motors, speakers, amplifiers, microphones, camera and its ribbon, LD2450, servo
 - **Due about 30 December**: VL53L7CX
-- **To buy**: display ribbon, two USB cables, 5 A fuse and holder, 18 AWG wire, filament
+- **Due about 31 December**: LD19 lidar
+- **To buy**: display ribbon, two USB cables, right-angled USB adapter, 5 A fuse and holder, 18 AWG wire, filament
 - **To check**: wheels and couplings, UPS module, cells and charger, stop button, bearings, capacitor, fasteners

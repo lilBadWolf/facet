@@ -26,6 +26,7 @@
 <text x="705.0" y="101" font-size="11" font-weight="400" fill="#495057" text-anchor="middle">screen and camera (ribbons)</text>
 <text x="705.0" y="117" font-size="11" font-weight="400" fill="#495057" text-anchor="middle">amplifiers, servo (pins 2, 4)</text>
 <text x="705.0" y="133" font-size="11" font-weight="400" fill="#495057" text-anchor="middle">GPS, temperature, mics (3.3 V)</text>
+<text x="705.0" y="149" font-size="11" font-weight="400" fill="#495057" text-anchor="middle">lidar (USB)</text>
 <polyline points="800,90 941,90" fill="none" stroke="#1c7ed6" stroke-width="4"/>
 <path d="M950,90 l-11,-6 v12 z" fill="#1c7ed6"/>
 <text x="872.0" y="81" font-size="11" font-weight="600" fill="#1c7ed6" text-anchor="middle">USB</text>

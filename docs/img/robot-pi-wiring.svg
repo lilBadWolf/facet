@@ -208,6 +208,6 @@
 <text x="574.8000000000001" y="606" font-size="12" font-weight="700" fill="#191919" text-anchor="start">Speaker amps</text>
 <text x="574.8000000000001" y="621" font-size="11" font-weight="400" fill="#495057" text-anchor="start">MAX98357A</text>
 <text x="20" y="650" font-size="12" font-weight="400" fill="#191919" text-anchor="start">x2: both boards join on that pin. MIC SD is shared: L/R tied to GND on one mic and to 3V3 on the other.</text>
-<text x="20" y="670" font-size="12" font-weight="400" fill="#191919" text-anchor="start">Not on the header: USB-C power from the UPS, screen on CAM/DISP 0, camera on CAM/DISP 1, both ESP32-C3 boards on USB.</text>
+<text x="20" y="670" font-size="12" font-weight="400" fill="#191919" text-anchor="start">Not on the header: USB-C power from the UPS, screen on CAM/DISP 0, camera on CAM/DISP 1, both ESP32-C3 boards and the lidar on USB.</text>
 <text x="20" y="690" font-size="12" font-weight="600" fill="#191919" text-anchor="start">Microphones take 3.3 V only. Any GND pin will do for a ground.</text>
 </svg>

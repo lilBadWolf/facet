@@ -25,20 +25,18 @@ a little before we order.
 
 | Model | Assembled size (mm) | Pieces | Largest pieces (mm) | Volume |
 |---|---|---|---|---|
-| **A.** Large robot | 290 × 280 × 330 | 41 in PA12, 1 in TPU | 154 × 122 × 36, 132 × 126 × 88, 138 × 46 × 46 | about 1,330 cm³ |
+| **A.** Large robot | 290 × 280 × 340 | 40 | 154 × 122 × 36, 132 × 130 × 88, 138 × 46 × 46 | about 1,310 cm³ |
 | **B.** Small desk robot | 128 × 112 × 168 | 11 | 122 × 38 × 63, 120 × 112 × 26 | about 320 cm³ |
 | **C.** Ball camera on a stand | 134 wide at the base, about 270 tall without its antennas | 13, spares included | 134 × 134 × 17, 110 × 48 × 185, 109 × 107 × 43 | about 370 cm³ |
 
 ## Material
 
-**PA12 nylon for everything structural.** The parts need its toughness:
+**PA12 nylon for everything.** The parts need its toughness:
 
 - screws cut their own threads straight into the plastic
 - model C has spring clips that flex every time they're used
 - model A carries motors and has to take small knocks
 - the electronics inside give off some heat
-
-**One small flexible part** (model A, 25 × 14 × 69 mm): TPU, about 90 to 95 Shore A.
 
 **Please don't substitute** PLA, which softens in heat, or standard resin, which is too brittle for
 the clips and screws. Glass-filled nylon is too stiff for the clips. No metal-filled or
@@ -77,7 +75,7 @@ and C need powder-bed nylon.
 
 | | |
 |---|---|
-| Material | PETG, plus a little TPU |
+| Material | PETG |
 | Bed | 256 × 256 mm or larger |
 | Nozzle and layers | 0.4 mm nozzle, 0.2 mm layers or finer |
 | Walls | 3 for most parts, 4 for the wheel supports, 6 for the four landing legs |
@@ -96,7 +94,6 @@ and C need powder-bed nylon.
 3. Which colors can you dye or paint, and what does each finish add in cost?
 4. Do you offer vapor smoothing, and how does it change sizes?
 5. Can you fit brass heat-set inserts? Model A has 42.
-6. Can you print the small TPU part?
-7. What are your minimum order, setup charges and usual turnaround?
-8. Will you check the files and tell us about weak or risky spots before printing?
-9. Will you keep our files private and delete them when we ask?
+6. What are your minimum order, setup charges and usual turnaround?
+7. Will you check the files and tell us about weak or risky spots before printing?
+8. Will you keep our files private and delete them when we ask?
