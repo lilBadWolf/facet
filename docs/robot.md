@@ -91,7 +91,15 @@ STEP carries the shapes and where they go, but not the joints' motion or the pri
 For a print service, send [Print requirements](print-requirements.md) first. The figures below are
 for filament.
 
-About 1.1 kg of PETG, plus supports: two 1 kg spools leave room for a few failed prints.
+About 1.1 kg of PETG, plus supports. The colors are Bambu PETG Basic:
+
+| Color | Needs | 1 kg spools | Parts |
+|---|---|---|---|
+| Misty Blue (30108) | about 780 g | 2 | head, shoulders, body, forearms, legs, landing arms |
+| Gray (30107) | about 180 g | 1 | ribbed waist and arms |
+| Dark Beige (30403) | about 140 g | 1 | screen frame, shoulder plates, top plate, claws, small parts |
+
+On a printer with two nozzles, supports made of PLA should peel off PETG cleanly.
 
 | Fastener | Qty | Where |
 |---|---|---|

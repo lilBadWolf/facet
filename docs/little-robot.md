@@ -52,15 +52,18 @@ small holes. If they smooth the parts, ask whether sizes change: the screw holes
 
 | Part | Qty | Size (mm) | Color |
 |---|---|---|---|
-| Head and shoulders | 1 | 122 × 38 × 63 | blue-grey |
-| Screen frame (`bezel`) | 1 | 60 × 5 × 78 | brown |
-| Waist | 1 | 50 × 35 × 18 | brown |
-| Fork | 1 | 54 × 35 × 57 | blue-grey |
-| Wheel | 1 | 30 × 60 × 53 | dark grey |
-| Base | 1 | 120 × 112 × 26 | blue-grey |
-| Cover | 1 | 120 × 112 × 11 | blue-grey |
-| Arm | 2 | 21 × 21 × 52 | brown |
-| Hand | 2 | 25 × 11 × 40 | light grey |
+| Head and shoulders | 1 | 122 × 38 × 63 | Misty Blue |
+| Screen frame (`bezel`) | 1 | 60 × 5 × 78 | Dark Beige |
+| Waist | 1 | 50 × 35 × 18 | Gray |
+| Fork | 1 | 54 × 35 × 57 | Misty Blue |
+| Wheel | 1 | 30 × 60 × 53 | Black |
+| Base | 1 | 120 × 112 × 26 | Misty Blue |
+| Cover | 1 | 120 × 112 × 11 | Misty Blue |
+| Arm | 2 | 21 × 21 × 52 | Gray |
+| Hand | 2 | 25 × 11 × 40 | Dark Beige |
+
+The colors are named after Bambu PETG Basic, and match the [big robot](robot.md): Misty Blue `#688197`,
+Gray `#7F7E82`, Dark Beige `#DBC8B7`, and black.
 
 ## How the unit fits
 
