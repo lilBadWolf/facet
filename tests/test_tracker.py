@@ -12,7 +12,7 @@ import tty
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "pifacet")]
 
-# The manual's example: x -782 mm, y 1713 mm, -16 cm/s; and a second person, right of it and still.
+# The manual's example: x -782 mm, y 1713 mm, -16 cm/s; and a second person, left of it and still.
 ONE = bytes.fromhex("aaff0300" "0e03b18610004001" + "00" * 16 + "55cc")
 TWO = bytes.fromhex("aaff0300" "0e03b18610004001" "e883d08700004001" + "00" * 8 + "55cc")
 NONE = bytes.fromhex("aaff0300" + "00" * 24 + "55cc")
@@ -20,8 +20,8 @@ NONE = bytes.fromhex("aaff0300" + "00" * 24 + "55cc")
 
 def test_people():
     from tracker import people
-    assert people(ONE) == [{"id": 1, "x_cm": -78, "y_cm": 171, "cm": 188, "speed_cms": -16}]
-    assert people(TWO)[1] == {"id": 2, "x_cm": 100, "y_cm": 200, "cm": 224, "speed_cms": 0}
+    assert people(ONE) == [{"id": 1, "x_cm": 78, "y_cm": 171, "cm": 188, "speed_cms": -16}]
+    assert people(TWO)[1] == {"id": 2, "x_cm": -100, "y_cm": 200, "cm": 224, "speed_cms": 0}
     assert people(NONE) == []
 
 

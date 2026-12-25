@@ -142,8 +142,10 @@ dtoverlay=googlevoicehat-soundcard  # only with the I2S microphones and amplifie
 | RX | 32 (GPIO12) |
 | TX | 33 (GPIO13) |
 
-Leave its 3.3V, PA9, DP and DM empty. `tracker.py` (inside `pieye`) reads it. Mount it upright, about 1.5 m up,
-its antenna side to the room; thin plastic in front is fine, metal isn't. It sees movement through thin
+Leave its 3.3V, PA9, DP and DM empty. `tracker.py` (inside `pieye`) reads it. Mount it about 1.5 m up,
+standing on edge like a picture on a wall (not lying flat), its antenna side to the room. Its long side
+goes across, with the "HLK-LD2450" lettering the right way up. To check: face it and step to your left, and the
+dot on the People card goes right (the map looks out from the radar). Thin plastic in front is fine, metal isn't. It sees movement through thin
 walls. It goes well with a SenseBot's LD2410C: that one notices people sitting still, which this one loses.
 
 ### Sound: INMP441 and MAX98357A

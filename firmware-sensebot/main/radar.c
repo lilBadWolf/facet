@@ -3,6 +3,7 @@
 //
 // LD2450: 30 bytes, ten times a second: AA FF 03 00 | 3 people of x y speed step (2 each, LE) | 55 CC.
 // mm and cm/s (+ going away), the top bit set for positive (not two's complement); all zeros = nobody.
+// Its x grows to its left with the lettering upright; x_cm is turned round, to grow to its right looking out.
 // pifacet/tracker.py reads the same radar on the Pi.
 //
 // LD2410C presence radar (its TX -> GPIO6, its RX <- GPIO7), 256000 baud.
@@ -220,7 +221,7 @@ static cJSON *people_json(bool ok, const person_t *who)
         if (!near[m] || cm < near[m]) near[m] = cm;
         cJSON *p = cJSON_CreateObject();
         cJSON_AddNumberToObject(p, "id", i + 1);
-        cJSON_AddNumberToObject(p, "x_cm", lroundf(who[i].x / 10.0f));
+        cJSON_AddNumberToObject(p, "x_cm", lroundf(-who[i].x / 10.0f));
         cJSON_AddNumberToObject(p, "y_cm", lroundf(who[i].y / 10.0f));
         cJSON_AddNumberToObject(p, "cm", cm);
         cJSON_AddNumberToObject(p, "speed_cms", who[i].speed);

@@ -3,7 +3,8 @@
 Its TX goes to GPIO13 and its RX to GPIO12 (/dev/ttyAMA4, dtoverlay=uart4-pi5), at 256000 baud.
 A report is 30 bytes: AA FF 03 00, three people of 8 bytes, 55 CC. Each person is x, y (mm),
 speed (cm/s, + going away) and a distance step, 16 bits little-endian; the top bit set means
-positive (not two's complement). All zeros: nobody in that place. The firmware's radar.c reads the
+positive (not two's complement). Its x grows to its left with the lettering upright, so it's turned
+round here: x_cm grows to the radar's right, looking out. All zeros: nobody in that place. The firmware's radar.c reads the
 same radar on a SenseBot.
 """
 import logging
@@ -32,7 +33,7 @@ def people(frame):
     for i in range(3):
         x, y, v = (signed(n) for n in struct.unpack_from("<3H", frame, 4 + 8 * i))
         if x or y:
-            out.append({"id": i + 1, "x_cm": round(x / 10), "y_cm": round(y / 10), "cm": round(math.hypot(x, y) / 10), "speed_cms": v})
+            out.append({"id": i + 1, "x_cm": round(-x / 10), "y_cm": round(y / 10), "cm": round(math.hypot(x, y) / 10), "speed_cms": v})
     return out
 
 
