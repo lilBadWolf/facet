@@ -7,7 +7,7 @@ the sign clicks out so you can make your own. The thin antennas are only for loo
 **Status: designed, not built. Don't order prints yet:** several board sizes were read off shop
 photos. [Measure your boards](#measure-before-ordering) first.
 
-![The EyeBot from the front, at an angle: a blue-grey ball with a brown grille and a big lens ring, long thin antennas swept back, on a pole with a sign that says EYEBOT and a round base](img/eyebot-body-front.png)
+![The EyeBot from the front, at an angle: a blue ball with a beige grille and a big black lens ring, long thin antennas swept back, on a pole with a sign that says EYEBOT and a round base](img/eyebot-body-front.png)
 
 | | |
 |---|---|
@@ -79,6 +79,11 @@ The wall arms have no sign.
 | **Wall:** stick-on cable clip | 4 | takes the cable's weight off the arm |
 | **Short arm, taped:** 3M VHB 5952 strip, 25 × 118 mm | 4 | in place of the screws |
 
+The rods and tips are ordinary hobby parts. Search for "2 mm solid fiberglass rod" at kite-making
+shops ([Fly Market](https://www.flymarketkites.com/economy-carbon-fiberglass/fiberglass-solid-rod),
+[Prism](https://prismkites.com/products/solid-fiberglass-rods)), eBay or Amazon, and "2 mm vinyl end
+cap" for the tips. Get solid rod, not tube, and not carbon: carbon blocks Wi-Fi.
+
 ### Printed parts
 
 PA12 nylon by SLS or MJF, from a print service. [Print requirements](print-requirements.md) has the
@@ -87,17 +92,20 @@ service their sizes too.
 
 | Part | Size (mm) | Color |
 |---|---|---|
-| `back-shell` | 110 × 69 × 107 | blue-grey |
-| `front-shell` | 110 × 43 × 107 | blue-grey |
-| `grille` | 76 × 38 × 61 | brown |
-| `neck-joint` | 33 × 38 × 36 | brown, unpainted |
-| `coil-mount` | 14 × 14 × 37 | black, unpainted |
-| `lens-ring-esp32-cam` or `lens-ring-waveshare` | 36 × 18 × 36 or 36 × 21 × 36 | light grey |
-| `carrier-esp32-cam` or `carrier-waveshare` | 76 × 22 × 62 or 76 × 14 × 58 | light grey, unpainted |
-| `pole` (desk) | 111 × 48 × 186 | light grey |
-| `base` (desk) | 134 × 134 × 17 | light grey |
-| `sign-eyebot`, `sign-blank` (desk) | 105 × 52 × 6, 105 × 52 × 4 | blue-grey |
-| `wall-arm-short` or `wall-arm-long` | 120 × 147 × 173 or 120 × 198 × 173 | light grey |
+| `back-shell` | 110 × 69 × 107 | Misty Blue |
+| `front-shell` | 110 × 43 × 107 | Misty Blue |
+| `grille` | 76 × 38 × 61 | Dark Beige |
+| `neck-joint` | 33 × 38 × 36 | Dark Beige, unpainted |
+| `coil-mount` | 14 × 14 × 37 | Black, unpainted |
+| `lens-ring-esp32-cam` or `lens-ring-waveshare` | 36 × 18 × 36 or 36 × 21 × 36 | Black |
+| `carrier-esp32-cam` or `carrier-waveshare` | 76 × 22 × 62 or 76 × 14 × 58 | Gray, unpainted |
+| `pole` (desk) | 111 × 48 × 186 | Gray |
+| `base` (desk) | 134 × 134 × 17 | Gray |
+| `sign-eyebot`, `sign-blank` (desk) | 105 × 52 × 6, 105 × 52 × 4 | Misty Blue, with Dark Beige letters |
+| `wall-arm-short` or `wall-arm-long` | 120 × 147 × 173 or 120 × 198 × 173 | Gray |
+
+The colors match the [two](robot.md) [robots](little-robot.md) and are named after Bambu PETG Basic:
+Misty Blue `#688197`, Gray `#7F7E82`, Dark Beige `#DBC8B7`, and black.
 
 One of each. Paint would jam the unpainted ones. On the others, keep paint off the rod holes, the
 sign clips, the seam, and the top of the pole or arm.

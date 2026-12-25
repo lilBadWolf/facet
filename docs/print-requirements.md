@@ -61,8 +61,8 @@ carbon-filled material either: there are Wi-Fi, GPS and radar antennas inside.
 ## Finish and color
 
 - Smooth, even surfaces, with the best face on the outside.
-- Four colors: **blue-grey** (near `#626873`), **brown** (near `#8B5E48`), **warm light grey** (near
-  `#A9A59C`) and **dark grey** (near `#3B3A3A`). A close match is fine.
+- Four colors: **misty blue** (near `#688197`), **beige** (near `#DBC8B7`), **mid gray** (near
+  `#7F7E82`) and **black**. A close match is fine.
 - Dyeing suits us, since it adds almost no thickness. If your nylon comes out grey and can't be dyed
   these colors, quote for painting, or for bare parts that we paint ourselves.
 - Paint must stay off sliding faces, clips and screw holes. We'll mark them.
