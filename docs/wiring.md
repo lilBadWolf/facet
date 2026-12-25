@@ -9,7 +9,7 @@ Every setup we have, and how each part connects. The firmware and `pieye.py` exp
 | &nbsp;&nbsp;+ [LD2450](#people-ld2450) | where people are | read by `pieye` |
 | &nbsp;&nbsp;+ [microphones and speakers](#sound-inmp441-and-max98357a) | in place of the USB ones | wiring settled, not tried yet |
 | &nbsp;&nbsp;+ [MPU-6050](#tilt-mpu-6050) | tilt and turning | nothing reads it yet; it's for the robot |
-| &nbsp;&nbsp;+ [IMX708 camera](#camera) | wide, with autofocus | `pieye` is ready, not tried yet |
+| &nbsp;&nbsp;+ [IMX708 camera](#camera) | wide, with autofocus | read by `pieye` |
 | [EyeBot](#eyebot-esp32-cam) | a camera on Wi-Fi | in use |
 | [Facet board](#facet-board-and-camera-station) | the Waveshare AMOLED unit | in use |
 | [Robot](robot.md#wiring) | the Pi and two C3 boards in a balancing body | planned |
@@ -216,7 +216,12 @@ ribbon's narrow, 22-pin end goes in the Pi, and its contacts face the same way a
   is still moving waits up to 1.5 s for it, so something just held up comes out sharp.
 - An IMX708 always uses its whole width: its fast mode, which small pictures would get, sees only the middle.
   Choose a **wide** resolution, since the 4:3 ones cut off the sides.
-- **Wide (120°) lens**: tick it for a board that calls itself plain `imx708` (the Arducam may).
+- **Upside down?** Its ribbon may leave from the other side than the old camera's: tick both flips on its page.
+- **Wide (120°) lens**: tick it for a board that calls itself plain `imx708`. (An Arducam 120° said `imx708_wide`.)
+- **Focus distances that are off**: Arducam's lens can sit differently from Raspberry Pi's, so 1 m comes out
+  blurred and autofocus can't reach close things. `focus_zero` puts it right: where the lens is, in 1/metres,
+  when the far side of a room is sharp. Ours needed 9:
+  `curl -X POST http://<the Pi>:8081/api/camera -d '{"focus_zero": 9}'` (with `X-Facet-Pin` when it has a PIN).
 - It should be found by itself (`camera_auto_detect=1`). If it isn't, Arducam's way is these two lines in
   `config.txt`. With them the OV5647 won't be found, so undo them to go back:
 

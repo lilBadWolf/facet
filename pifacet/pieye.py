@@ -58,9 +58,10 @@ SIZES = [
 ]
 SIZE = {k: v for k, _, v in SIZES}
 # With an IMX708 (Camera Module 3): focus by itself or fixed at a distance, bright and dark together (HDR),
-# and the wide lens's own tuning, for boards that don't say they're wide.
+# and the wide lens's own tuning, for boards that don't say they're wide. focus_zero: where the lens is
+# when far things are sharp, in 1/metres, for a module whose lens sits differently from Raspberry Pi's.
 CHOICES = {"focus": ("auto", "fixed"), "focus_range": ("normal", "macro", "full"), "hdr": ("off", "on", "night")}
-CAMERA_DEFAULTS = {"focus": "auto", "focus_cm": 100, "focus_range": "normal", "hdr": "off", "wide": False,
+CAMERA_DEFAULTS = {"focus": "auto", "focus_cm": 100, "focus_range": "normal", "hdr": "off", "wide": False, "focus_zero": 0,
                    "size": "svga", "quality": 12, "brightness": 0, "contrast": 0, "saturation": 0,
                    "hmirror": False, "vflip": False, "motion": True, "sensitivity": 2, "quiet_min": 5,
                    "tools": "http://127.0.0.1:8282"}
@@ -81,7 +82,7 @@ def tools_base(url=OWN_TOOLS):
 
 DEVICE_DEFAULTS = {"name": "piFacet camera", "room": "", "desc": "", "pin": ""}
 RANGES = {"quality": (10, 40), "brightness": (-2, 2), "contrast": (-2, 2), "saturation": (-2, 2),
-          "sensitivity": (1, 3), "quiet_min": (1, 30), "focus_cm": (5, 500)}
+          "sensitivity": (1, 3), "quiet_min": (1, 30), "focus_cm": (5, 500), "focus_zero": (0, 15)}
 MAX_STREAMS = 3
 FPS = 15
 IDLE_FPS = 6        # nobody watching: enough for the motion check, less work for the Pi
@@ -124,6 +125,16 @@ def encode_yuv420(arr, w, h, quality):
     u = halves[2 * h: 2 * h + h // 2, :w // 2]
     v = halves[2 * h + h // 2: 3 * h, :w // 2]
     return simplejpeg.encode_jpeg_yuv_planes(y, u, v, quality)
+
+
+def shifted(tuning, zero):
+    """An IMX708's tuning with its focus scale (1/metres to lens positions) starting at `zero`."""
+    for a in tuning["algorithms"]:
+        if "rpi.af" in a:
+            m = a["rpi.af"]["map"]               # [1/m, position, 1/m, position, ...], a straight line
+            by = zero * (m[-1] - m[1]) / (m[-2] - m[0])
+            a["rpi.af"]["map"] = [round(v + by) if i % 2 else v for i, v in enumerate(m)]
+    return tuning
 
 
 # ---- the camera ------------------------------------------------------------------------------
@@ -197,7 +208,10 @@ class Camera:
             if model.startswith("imx708"):
                 self.sensor_hdr(c["hdr"] == "on")
             wide = model == "imx708" and c["wide"]
-            self.picam = Picamera2(tuning=Picamera2.load_tuning_file("imx708_wide.json")) if wide else Picamera2()
+            zero = c["focus_zero"] if model.startswith("imx708") else 0
+            tuning = Picamera2.load_tuning_file(f"{'imx708_wide' if wide else model}.json") if wide or zero else None
+            Picamera2._cm._cms = None            # asking for the model started libcamera, which reads the tuning only then
+            self.picam = Picamera2(tuning=shifted(tuning, zero) if zero else tuning) if tuning else Picamera2()
             self.sensor = str(self.picam.camera_properties.get("Model", "camera"))
             self.lens, self.hdr = "AfMode" in self.picam.camera_controls, "HdrMode" in self.picam.camera_controls
             self.focusing, self.focus_at = False, None
@@ -237,7 +251,12 @@ class Camera:
 
     def loop(self):
         frames, window, rate = 0, time.monotonic(), 0
+        place, again = None, 0
         while True:
+            if place and again:                  # a distance sent along with "stop focusing" is ignored
+                again -= 1
+                if not again:
+                    self.picam.set_controls(place)
             if self.reconfigure:
                 self.reconfigure = False
                 self.open()
@@ -245,7 +264,10 @@ class Camera:
                 rate = FPS
             if self.controls_dirty:
                 self.controls_dirty = False
-                self.picam.set_controls(self.controls())
+                now = self.controls()
+                self.picam.set_controls(now)
+                place = {"LensPosition": now["LensPosition"]} if "LensPosition" in now else None
+                again = 5
             want = FPS if self.watchers or time.monotonic() - self.want < 3 else IDLE_FPS
             if want != rate:
                 rate = want
@@ -316,7 +338,7 @@ class Camera:
         out.update(ok=self.ok, sensor=self.sensor, fps=round(self.fps, 1),
                    sizes=[{"id": k, "label": label} for k, label, _ in SIZES if k != "qhd" or self.imx708])
         if self.lens:                            # the dashboard shows only what this camera can do
-            out.update({k: c[k] for k in ("focus", "focus_cm", "focus_range")}, focus_at=self.focus_at, focusing=self.focusing)
+            out.update({k: c[k] for k in ("focus", "focus_cm", "focus_range", "focus_zero")}, focus_at=self.focus_at, focusing=self.focusing)
         if self.hdr or self.imx708:
             out["hdr"] = c["hdr"]
         if self.sensor == "imx708":
@@ -1050,7 +1072,7 @@ class App:
                 if isinstance(v, bool) or not isinstance(v, (int, float)):
                     raise ValueError(f"{k} takes a number")
                 lo, hi = RANGES[k]
-                v = max(lo, min(hi, int(v)))
+                v = max(lo, min(hi, round(v, 1) if k == "focus_zero" else int(v)))
             elif k in CHOICES:
                 if v not in CHOICES[k]:
                     raise ValueError(f"{k} is one of {', '.join(CHOICES[k])}")
@@ -1070,7 +1092,7 @@ class App:
             self.cfg.save()
         if any(old[k] != self.cfg.cam[k] for k in ("size", "hmirror", "vflip")):
             self.cam.reconfigure = True
-        if old["wide"] != self.cfg.cam["wide"] or (self.cam.imx708 and old["hdr"] != self.cfg.cam["hdr"]):
+        if any(old[k] != self.cfg.cam[k] for k in ("wide", "focus_zero")) or (self.cam.imx708 and old["hdr"] != self.cfg.cam["hdr"]):
             self.cam.reopen = self.cam.reconfigure = True
         if any(old[k] != self.cfg.cam[k] for k in ("brightness", "contrast", "saturation", "focus", "focus_cm", "focus_range", "hdr")):
             self.cam.controls_dirty = True

@@ -33,8 +33,11 @@ class Request:
 class Pretend:
     model, asked, sharp_at = "imx708", 0, 0
 
+    _cm = types.SimpleNamespace(_cms=None)
+
     @staticmethod
     def global_camera_info():
+        Pretend._cm._cms = "started"
         return [{"Model": Pretend.model}]
 
     @staticmethod
@@ -42,6 +45,7 @@ class Pretend:
         return name
 
     def __init__(self, tuning=None):
+        assert self._cm._cms is None, "libcamera is running: it won't read this tuning"
         did.append(("open", tuning))
         self.camera_properties = {"Model": self.model}
         self.camera_controls = {"AfMode": 1, "HdrMode": 1} if self.model.startswith("imx708") else {"HdrMode": 1}
@@ -101,6 +105,7 @@ def test_imx708():
     a.update_camera({"focus": "fixed", "focus_cm": 25})
     time.sleep(0.2)
     assert last_set("AfMode") == lc.AfModeEnum.Manual and last_set("LensPosition") == 4
+    assert ("set", {"LensPosition": 4}) in did, "sent again once the lens has stopped looking"
     did.clear()
     a.update_camera({"hdr": "on"})
     time.sleep(0.2)
@@ -117,10 +122,25 @@ def test_imx708():
             pass
 
 
+def test_a_lens_that_sits_differently():
+    t = {"algorithms": [{"rpi.awb": {}}, {"rpi.af": {"map": [0.0, 420, 35.0, 920]}}]}
+    was, Pretend.load_tuning_file = Pretend.load_tuning_file, staticmethod(lambda name: did.append(("file", name)) or t)
+    try:
+        a = app("imx708_wide", focus_zero=9)
+    finally:
+        Pretend.load_tuning_file = was
+    assert ("file", "imx708_wide.json") in did and ("open", t) in did
+    assert t["algorithms"][1]["rpi.af"]["map"] == [0.0, 549, 35.0, 1049] and a.cam.json()["focus_zero"] == 9
+    did.clear()
+    a.update_camera({"focus_zero": 0})
+    time.sleep(0.2)
+    assert ("open", None) in did, "back to Raspberry Pi's own"
+
+
 def test_a_picture_waits_for_focus():
     a = app("imx708_wide")
     assert ("open", None) in did and "wide" not in a.cam.json()          # it says it's wide: tuned already
-    Pretend.sharp_at = Pretend.asked + 25                                  # about half a second of looking
+    Pretend.sharp_at = Pretend.asked + 40                                  # looks for a while (every pretend camera so far counts)
     time.sleep(0.05)
     t = time.monotonic()
     assert a.cam.fresh_jpeg() and 0.2 < time.monotonic() - t < 1.4 and not a.cam.focusing
