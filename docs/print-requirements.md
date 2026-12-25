@@ -27,7 +27,7 @@ a little before we order.
 |---|---|---|---|---|
 | **A.** Large robot | 290 × 280 × 340 | 40 | 154 × 122 × 36, 132 × 130 × 88, 138 × 46 × 46 | about 1,310 cm³ |
 | **B.** Small desk robot | 128 × 112 × 168 | 11 | 122 × 38 × 63, 120 × 112 × 26 | about 340 cm³ |
-| **C.** Ball camera on a stand | 134 wide at the base, about 270 tall without its antennas | 13, spares included | 134 × 134 × 17, 110 × 48 × 185, 109 × 107 × 43 | about 370 cm³ |
+| **C.** Ball camera on a stand | 134 wide at the base, about 270 tall without its antennas | 13, spares included | 134 × 134 × 17, 110 × 48 × 185, 109 × 107 × 43 | about 380 cm³ |
 
 ## Material
 
@@ -70,16 +70,16 @@ carbon-filled material either: there are Wi-Fi, GPS and radar antennas inside.
 
 ## If you only print filament
 
-We'd still like to hear from you about **models A and B**, which are laid out for filament. Model C
-needs powder-bed nylon for its spring clips.
+We'd still like to hear from you: all three models are set up for filament. Model C needs supports, best
+with PLA where they touch the PETG.
 
 | | |
 |---|---|
 | Material | PETG |
 | Bed | 256 × 256 mm or larger |
 | Nozzle and layers | 0.4 mm nozzle, 0.2 mm layers or finer |
-| Walls | Model A: 3 for most parts, 4 for the wheel supports, 6 for the four landing legs. Model B: 4 |
-| Infill | Model A: 12% for most parts, 30% to 50% for those that carry load. Model B: 15% to 40%, set in the files |
+| Walls | Model A: 3 for most parts, 4 for the wheel supports, 6 for the four landing legs. Model B: 4. Model C: 3 to 6 |
+| Infill | Model A: 12% for most parts, 30% to 50% for those that carry load. Model B: 15% to 40%. Model C: 20% to 70%. All set in the files |
 
 ## Order of work
 

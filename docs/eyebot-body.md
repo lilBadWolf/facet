@@ -4,8 +4,8 @@ A ball on a pole for an [EyeBot camera](architecture.md#eyebot-cameras), for a s
 wall. You aim the ball by hand while the base stays put, the cable runs down inside the pole, and
 the sign clicks out so you can make your own. The thin antennas are only for looks.
 
-**Status: designed, not built. Don't order prints yet:** several board sizes were read off shop
-photos. [Measure your boards](#measure-before-ordering) first.
+**Status: designed, not built. Don't print or order the whole set yet:** several board sizes were read
+off shop photos. [Measure your boards](#measure-before-printing) first.
 
 ![The EyeBot from the front, at an angle: a blue ball with a beige grille and a big black lens ring, long thin antennas swept back, on a pole with a sign that says EYEBOT and a round base](img/eyebot-body-front.png)
 
@@ -22,12 +22,15 @@ photos. [Measure your boards](#measure-before-ordering) first.
 
 ## Files
 
-In [`printables/eyebot/`](../printables/eyebot/), all STEP, in mm:
+In [`printables/eyebot/`](../printables/eyebot/):
 
 | File | For |
 |---|---|
-| [`eyebot.step`](../printables/eyebot/eyebot.step) | Everything, bought parts included. It's shown on the desk stand, with the other camera set, the blank sign and both wall arms beside it. Use this one to change or measure the design |
-| [`print/`](../printables/eyebot/print/) | One file per printed part, to send to a print service. Order only the ones for your camera board and stand |
+| [`eyebot.step`](../printables/eyebot/eyebot.step) | The whole assembly as STEP, in mm, bought parts included. It's shown on the desk stand, with the other camera set, the blank sign and both wall arms beside it. Use this one to change or measure the design |
+| [`petg/`](../printables/eyebot/petg/) | Printing at home in PETG: one `.3mf` per part, the right way up, with walls, infill and supports set. See [Print it at home](#print-it-at-home) |
+| [`print/`](../printables/eyebot/print/) | One STEP file per printed part, in mm, to send to a print service |
+
+Print or order only the parts for your camera board and stand.
 
 ## Pick a camera board
 
@@ -86,19 +89,17 @@ cap" for the tips. Get solid rod, not tube, and not carbon: carbon blocks Wi-Fi.
 
 ### Printed parts
 
-PA12 nylon by SLS or MJF, from a print service. [Print requirements](print-requirements.md) has the
-material, accuracy and finish to ask for. It lists this model without the wall arms, so give the
-service their sizes too.
+Print them at home in PETG, or have a print service make them in nylon. The files are the same shapes.
 
 | Part | Size (mm) | Color |
 |---|---|---|
 | `back-shell` | 110 × 69 × 107 | Misty Blue |
 | `front-shell` | 110 × 43 × 107 | Misty Blue |
 | `grille` | 76 × 38 × 61 | Dark Beige |
-| `neck-joint` | 33 × 38 × 36 | Dark Beige, unpainted |
-| `coil-mount` | 14 × 14 × 37 | Black, unpainted |
+| `neck-joint` | 33 × 38 × 36 | Dark Beige |
+| `coil-mount` | 14 × 14 × 37 | Black |
 | `lens-ring-esp32-cam` or `lens-ring-waveshare` | 36 × 18 × 36 or 36 × 21 × 36 | Black |
-| `carrier-esp32-cam` or `carrier-waveshare` | 76 × 22 × 62 or 76 × 14 × 58 | Gray, unpainted |
+| `carrier-esp32-cam` or `carrier-waveshare` | 76 × 22 × 62 or 76 × 14 × 58 | Gray |
 | `pole` (desk) | 111 × 48 × 186 | Gray |
 | `base` (desk) | 134 × 134 × 17 | Gray |
 | `sign-eyebot`, `sign-blank` (desk) | 105 × 52 × 6, 105 × 52 × 4 | Misty Blue, with Dark Beige letters |
@@ -107,10 +108,75 @@ service their sizes too.
 The colors match the [two](robot.md) [robots](little-robot.md) and are named after Bambu PETG Basic:
 Misty Blue `#688197`, Gray `#7F7E82`, Dark Beige `#DBC8B7`, and black.
 
-One of each. Paint would jam the unpainted ones. On the others, keep paint off the rod holes, the
-sign clips, the seam, and the top of the pole or arm.
+One of each.
 
-## Measure before ordering
+## Print it at home
+
+Every part fits a 256 × 256 mm bed, such as a Bambu Lab P3C's. The largest is the base, 134 mm across.
+**Nobody has printed this yet**, so start with [the front](#print-the-front-first).
+
+| Color | Desk stand, ESP32-CAM parts | PETG |
+|---|---|---|
+| Misty Blue | both shells, `sign-eyebot` | about 129 g |
+| Gray | base, pole, carrier | about 170 g |
+| Dark Beige | grille, neck joint, sign letters | about 30 g |
+| Black | lens ring, coil mount | about 10 g |
+
+That's about 340 g, plus supports. For a wall, swap the base, pole and sign for an arm: about 264 g for
+the long one, or 232 g for the short one.
+
+### Settings
+
+The files carry the walls, infill and supports. Some slicers drop them, so check.
+
+| Part | Walls | Infill | Supports | On the bed |
+|---|---|---|---|---|
+| `back-shell`, `front-shell` | 3 | 20% | **on** | the open side |
+| `grille` | 3 | 40% | **on** | its back |
+| `neck-joint` | 5 | 60% | **on** | the bottom of its ring |
+| `pole` | 6 | 70% | **on** | its foot, standing up |
+| `wall-arm-long`, `wall-arm-short` | 6 | 50% | **on** | the wall plate |
+| `base` | 4 | 20% | off | its top, so upside down |
+| `carrier-*` | 4 | 50% | off | its back |
+| `lens-ring-*` | 3 | 30% | off | the wide front rim |
+| `coil-mount` | 4 | 40% | off | its top, so upside down |
+| `sign-*` | 3 | 30% | off | its back, letters up |
+
+- **Material:** PETG, dried first. PLA softens in heat, and the ball gets warm.
+- **Layers:** 0.2 mm, with a 0.4 mm nozzle, on a textured plate.
+- **Supports:** if your printer can switch filaments, use PLA just for the layers that touch the part,
+  with no gap. PLA lifts off PETG cleanly. Set this in the slicer, as the files don't carry it.
+- **Brim:** add one to the pole and the coil mount, which stand tall.
+- **Sign:** `sign-eyebot` prints in two colors at once. Pick the filament for the plate and the letters
+  in the slicer.
+
+### Print the front first
+
+1. Print the front shell, the grille, the lens ring and your carrier.
+2. The grille should drop into the window, and the ring into the grille. The board should go into its
+   carrier without force.
+3. Drive one M3 × 12 screw into a post. It should cut its thread without splitting the plastic. If it's
+   very stiff, turn a 2.5 mm drill through by hand.
+4. Then print the rest. Click a sign into the clips early on, as PETG clips may feel stiff.
+
+### Clean up
+
+- Take out all the supports, above all inside the shells and the arm's cable way. Pass the cable's
+  straight plug through the pole or arm.
+- Sand the top of the pole or arm until the neck joint turns on it.
+- Turn a 2.2 mm drill through each rod hole by hand, and roughen every spot you'll glue. Pick an epoxy
+  that lists PETG.
+
+## Or use a print service
+
+Ask for PA12 nylon by SLS or MJF, and upload the STEP files in millimeters.
+[Print requirements](print-requirements.md) has the material, accuracy and finish to ask for. It lists
+this model without the wall arms, so give the service their sizes too.
+
+If the parts are painted, leave the neck joint, coil mount and carrier bare, since paint would jam them.
+On the others, keep paint off the rod holes, the sign clips, the seam, and the top of the pole or arm.
+
+## Measure before printing
 
 If a figure is off by more than 0.3 mm, correct the model first.
 
@@ -188,17 +254,27 @@ ball should feel warm at most, not hot.
 
 Calculated or simulated, never built:
 
-- **Wall clearance**, at every degree of turn and tilt: the rods stay about 12 mm clear with the long
-  arm, and with the short arm once trimmed. Full-length rods on the short arm hit the wall.
-- **A hard knock on a wall arm** (30 N sideways and 50 N down): the short arm holds 3.4 times that and
-  the long one 2.75 times. The end moves about 3 mm and 6 mm.
-- **Not checked:** the pole, joint, clips, screws, anchors and tape, sagging over the years, wear in
-  the joint, and heat inside the ball.
+- **Rod clearance on a wall arm**, at every degree of turn and tilt: the closest rod passes the long arm
+  itself by about 6 mm. With trimmed rods, the short arm's come within about 8 mm of the wall.
+  Full-length rods on the short arm hit the wall.
+- **A hard knock, printed in PETG** (30 N sideways at the ball, plus 50 N down on the wall arms). The aim
+  was to hold twice that:
+
+  | | Holds | The end moves |
+  |---|---|---|
+  | Pole | 2.4 times | about 3 mm |
+  | Long wall arm | 2.35 times | about 4 mm |
+  | Short wall arm | 3.3 times | about 2 mm |
+
+  That's for a good print. **A poor one could break below the knock itself**, because layers pull apart,
+  so don't cut the walls or infill on the pole and arms.
+- **Not checked:** the 3MF files in a slicer, the joint, clips, screws, anchors and tape, sagging over
+  the years, wear in the joint, and heat inside the ball.
 
 ## Still to do
 
 - [ ] Measure the real boards and cables, and correct the model
 - [ ] Add the wall arms to the [print requirements](print-requirements.md)
-- [ ] Order the front shell, grille, lens ring and carrier as a test piece
+- [ ] Print the front shell, grille, lens ring and carrier as a test piece
 - [ ] Have someone qualified look over the design, the wall arms above all
 - [ ] A holder for the Waveshare board's speaker, once it's measured
