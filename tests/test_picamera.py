@@ -6,7 +6,13 @@ import tempfile
 import time
 import types
 
-import numpy as np
+try:
+    import numpy as np
+    from libcamera import controls as lc
+except ImportError:                      # not a Pi: GitHub's tests, run with pytest, pass this file by
+    if "pytest" in sys.modules:
+        sys.modules["pytest"].skip("needs a Pi's libcamera", allow_module_level=True)
+    raise
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "pifacet")]
@@ -71,7 +77,6 @@ class Pretend:
 fake = types.ModuleType("picamera2")
 fake.Picamera2 = Pretend
 sys.modules["picamera2"] = fake
-from libcamera import controls as lc  # noqa: E402
 import pieye  # noqa: E402
 
 pieye.Camera.sensor_hdr = staticmethod(lambda on: did.append(("hdr", on)))

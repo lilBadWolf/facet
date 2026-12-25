@@ -23,7 +23,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-      - run: pip install pyyaml pytest
+      - run: pip install pyyaml pytest pyserial
       - run: node --test tests/*.test.js
       - run: python -m pytest -q tests
 
