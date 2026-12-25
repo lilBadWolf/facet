@@ -72,6 +72,18 @@ export const VISION_RULES =
   "in character, as your own sight: never mention a camera, a picture, a photo or a tool. When you are told who " +
   "you see, use their name naturally. Never make up what you see.";
 
+// Whether this device has a webcam a page can use. A Pi lists the raw ends of its ribbon camera (rp1-cfe
+// and the like), which aren't: pieye has that one. No answer in time counts as none.
+export async function webcamHere(media = globalThis.navigator?.mediaDevices, ms = 4000) {
+  if (!media?.enumerateDevices) return false;
+  let timer;
+  const late = new Promise((r) => { timer = setTimeout(() => r([]), ms); });
+  try {
+    const all = await Promise.race([media.enumerateDevices(), late]);
+    return all.some((d) => d.kind === "videoinput" && !/rp1-cfe|pispbe|hevc-dec/i.test(d.label || ""));
+  } catch { return false; } finally { clearTimeout(timer); }
+}
+
 export class Camera {
   constructor(deviceId = "") {
     this.deviceId = deviceId;   // "" = the default camera

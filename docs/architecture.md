@@ -133,7 +133,8 @@ Key behaviours, in both brains:
 - **Share Camera (with the other Facets)**: the app's camera joins the house's cameras, so a
   persona on another Facet can look through it. The tool server asks for a picture over the
   app's waiting request (`GET /facets/wait` answers `{look}`; the app posts one JPEG to
-  `/facets/picture`).
+  `/facets/picture`). Only a face with a real webcam offers one: a piFacet's ribbon camera is
+  `pieye`'s, listed by itself.
 
 The other sections:
 

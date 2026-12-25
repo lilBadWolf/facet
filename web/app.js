@@ -15,7 +15,7 @@ import { authHeaders } from "./auth.js";
 import { toolEntry, originOf } from "./toolservers.js";
 import { endsWithQuestion } from "./text.js";
 import { IdleTimer, idleConfig, pickLine, inQuietHours } from "./idle.js";
-import { Camera, Tracker, cleanCameras, DEFAULT_CAMERAS } from "./camera.js";
+import { Camera, Tracker, cleanCameras, DEFAULT_CAMERAS, webcamHere } from "./camera.js";
 import { Presence, arrivalText } from "./presence.js";
 import { faceCrop, webPictureOk, findPicture } from "./picture.js";
 
@@ -305,7 +305,7 @@ async function pollReminders() {
   const client = encodeURIComponent(facetName());
   try {
     const q = new URLSearchParams({ client: facetName(), persona: brain.persona.id, pname: brain.persona.name || brain.persona.id,
-      room: settings.facetRoom || "", asleep: String(!powered), camera: String(!!(camCfg.share && followCam())) });
+      room: settings.facetRoom || "", asleep: String(!powered), camera: String(!!(camCfg.share && hasWebcam && followCam())) });
     const r = await fetch(`${base}/facets/claim?${q}`, { method: "POST", headers });
     if (r.ok) {
       const got = await r.json();
@@ -958,6 +958,11 @@ const camSupported = !!navigator.mediaDevices?.getUserMedia;
 const savedCam = JSON.parse(localStorage.getItem("facet.camera") || "{}");
 const camCfg = { look: false, follow: false, presence: false, share: true, followId: "", ...savedCam,
   cameras: savedCam.cameras ? cleanCameras(savedCam.cameras) : DEFAULT_CAMERAS.map((c) => ({ ...c })) };
+// Offered to the other Facets only when there is one (a webcam plugged in later counts from then on).
+let hasWebcam = false;
+const checkWebcam = () => webcamHere().then((on) => { hasWebcam = on; });
+checkWebcam();
+navigator.mediaDevices?.addEventListener?.("devicechange", checkWebcam);
 const camObjs = new Map();   // id -> Camera, made when first used
 function camObj(c) {
   const key = `${c.id}|${c.deviceId ?? c.url}`;

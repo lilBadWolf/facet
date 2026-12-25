@@ -286,3 +286,15 @@ test("the speaker known by voice comes first among who's here", async () => {
   b.speaker = null;
   assert.deepEqual(b.whoIsHere(), ["Ana", "sam"]);
 });
+
+test("a camera is offered only when there's a real webcam", async () => {
+  const { webcamHere } = await import("../web/camera.js");
+  const media = (...list) => ({ enumerateDevices: async () => list });
+  const video = (label) => ({ kind: "videoinput", label });
+  assert.equal(await webcamHere(media(video(""))), true, "no label until the page may use it");
+  assert.equal(await webcamHere(media({ kind: "audioinput", label: "Mic" })), false);
+  assert.equal(await webcamHere(media(video("rp1-cfe-csi2_ch0"), video("pispbe-input"))), false, "a Pi's ribbon camera");
+  assert.equal(await webcamHere({ enumerateDevices: () => new Promise(() => {}) }, 20), false, "never answers");
+  assert.equal(await webcamHere({ enumerateDevices: async () => { throw new Error("no"); } }), false);
+  assert.equal(await webcamHere(null), false);
+});
