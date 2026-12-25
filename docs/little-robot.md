@@ -36,11 +36,11 @@ In [`printables/little-robot/`](../printables/little-robot/):
 | Waveshare ESP32-S3-Touch-AMOLED-2.16, in its case | 1 | face, ears and voice |
 | USB-C cable, 1.5 to 2 m, thin and flexible, straight plug | 1 | the plug's body must be under 14 × 12 mm |
 | USB power supply, 5 V, 2 A or more | 1 | |
-| Steel flat bar, 40 × 10 mm, cut to 90 mm, edges filed | 2 | keeps it from tipping |
-| Self-tapping screw for plastic, pan head, 3 × 10 mm | 14 | all the joints |
-| Self-adhesive rubber foot, 10 mm across, 2.5 mm high | 4 | |
+| Steel flat bar, 40 × 10 mm, cut to 90 mm, edges filed | 2 | keeps it from tipping. 3/8 × 1-1/2 inch bar cut to 3-1/2 inches also fits, about 10% lighter |
+| Self-tapping screw for plastic, pan head, 3 × 10 mm | 14 | all the joints. Heads must be 6 mm across or less, so not truss or washer heads |
+| Self-adhesive rubber foot, 10 mm across, 2.5 to 4 mm high | 4 | |
 | Cable tie, 2.5 × 100 mm | 2 | holds the cable in the base |
-| Thin double-sided foam tape | | holds the steel bars |
+| Double-sided foam tape, 1 mm thick or less | | holds the steel bars |
 | Two-part epoxy for plastics | | arms and hands; pick one that lists what you printed in |
 
 ### Printed parts
@@ -173,7 +173,8 @@ Then print or order the head alone, and try the unit in it before the rest.
    lights, slide it in and screw on the frame.
 5. Coil about 80 mm of spare cable in the base, tie it to the rib, and lead it out of the notch at
    the back.
-6. Tape both steel bars into the front of the cover. **Don't leave them out.**
+6. Tape both steel bars into the front of the cover, one on the other, with a single layer of tape
+   under each. **Don't leave them out.**
 7. Hook the cover in at the back, screw it shut and add the feet.
 
 ## Tipping
