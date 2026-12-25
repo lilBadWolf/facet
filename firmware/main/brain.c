@@ -189,7 +189,7 @@ static void who_is_here(char *out, size_t n)
 static void room_names(char *out, size_t n)
 {
     taskENTER_CRITICAL(&s_others_mux);
-    bool fresh = s_room_names[0] && esp_timer_get_time() - s_room_here_at < 30LL * 60 * 1000000;
+    bool fresh = s_room_names[0] && esp_timer_get_time() - s_room_here_at < 10LL * 60 * 1000000;
     strlcpy(out, fresh ? s_room_names : "", n);
     taskEXIT_CRITICAL(&s_others_mux);
 }
@@ -1301,7 +1301,7 @@ static char *chat(const char *user_text, uint32_t gen)
     if (others[0]) { if (nl) append(&note, &nl, "\n\n"); append(&note, &nl, "Other Facets on now: "); append(&note, &nl, others); append(&note, &nl, "."); }
     char here[sizeof(s_room_here)];
     taskENTER_CRITICAL(&s_others_mux);
-    bool fresh = s_room_here[0] && esp_timer_get_time() - s_room_here_at < 30LL * 60 * 1000000;
+    bool fresh = s_room_here[0] && esp_timer_get_time() - s_room_here_at < 10LL * 60 * 1000000;
     strlcpy(here, fresh ? s_room_here : "", sizeof(here));
     taskEXIT_CRITICAL(&s_others_mux);
     if (here[0]) { if (nl) append(&note, &nl, "\n\n"); append(&note, &nl, here); }
@@ -2026,7 +2026,7 @@ void brain_presence(const char *event, const char *names, int strangers, bool al
 {
     if (!strcmp(event, "arrived")) {
         taskENTER_CRITICAL(&s_others_mux);
-        if (names[0]) snprintf(s_room_here, sizeof(s_room_here), "In the room with you: %s (they just came in).", names);
+        if (names[0]) snprintf(s_room_here, sizeof(s_room_here), "%s came into the room in the last few minutes.", names);
         else strlcpy(s_room_here, "Someone came into the room a little while ago.", sizeof(s_room_here));
         strlcpy(s_room_names, names, sizeof(s_room_names));
         s_room_here_at = esp_timer_get_time();

@@ -218,7 +218,10 @@ room by room, so only the Facets in that room respond:
 - **Empty:** only once no source in the room still sees anyone (a source that stops reporting
   counts as gone after 15 minutes); the room's idle Facets go to sleep.
 - The board hears it at `POST /api/presence`, the app through its waiting request
-  (`{presence}`). On the board, the people who came in go into each turn's note for half an hour.
+  (`{presence}`). On the board, the people who came in go into each turn's note for 10 minutes.
+- **Who's still here** is whoever the latest picture shows: someone seen before who isn't in it has left, and an
+  empty picture means nobody. Someone another camera in the room saw over 2 minutes ago has left too, once a
+  picture shows somebody else there. A face that can't be placed changes nothing: it's probably one of them.
 
 ## People: faces, voices and what the Facets remember
 

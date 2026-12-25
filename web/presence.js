@@ -4,7 +4,7 @@
 //   arrive: the room was empty, and there's steady movement (most of the last couple of
 //           seconds) or a face. The app then looks once to see who it is.
 //   here:   a face, or movement, within the last LEAVE_MS. Someone sitting still at a desk keeps
-//           showing a face; someone reading keeps moving a little.
+//           showing a face; someone reading keeps moving a little. Who it is goes by the last picture.
 //   leave:  nothing for LEAVE_MS (looking down, or out of the picture for a moment, isn't leaving).
 //
 // A pet, a TV or the sun moving can count as movement, so arriving needs it to keep up for a
@@ -29,7 +29,8 @@ export class Presence {
     this.since = 0;               // when this stay began
     this.lastSign = 0;            // the last movement or face
     this.lastLook = 0;
-    this.people = new Map();      // name -> last seen (this stay)
+    this.people = new Map();      // name -> last seen (this stay: whom it has greeted)
+    this.inView = [];             // the names in the last picture: who's here now
     this.strangers = 0;           // faces not known, in the last look
     this.left = new Map();        // name -> when they left (for "welcome back")
   }
@@ -55,14 +56,17 @@ export class Presence {
 
   // A look came back: the names of the people the tool server knows, and how many it didn't.
   // Returns { type: "arrive", people, strangers, alone, back } for people new to this stay (to greet),
-  // or null. alone: one person, by themselves (only then is a stranger asked who they are). A face is a sign someone's here, even sitting still; none says nothing on its own.
-  faces(names = [], strangers = 0, now = Date.now()) {
-    if (!names.length && !strangers) return null;
+  // or null. unsure: the only faces are ones nobody can place, so probably whoever was there. alone: one person, by themselves (only then is a stranger asked who they are). A face is a sign someone's here, even sitting still; none says nothing on its own.
+  faces(names = [], strangers = 0, now = Date.now(), unsure = false) {
+    if (!names.length && !strangers) {
+      if (!unsure) { this.inView = []; this.strangers = 0; }
+      return null;
+    }
     this.lastSign = now;
     if (!this.here) this.arrive(now);
     const fresh = names.filter((n) => !this.people.has(n) || now - this.people.get(n) > this.o.awayMs);
-    const others = [...this.people].filter(([n, at]) => !names.includes(n) && now - at <= this.o.awayMs).length;
-    const alone = names.length + strangers + others === 1;
+    const alone = names.length + strangers === 1;
+    this.inView = [...names];
     const back = {};
     for (const n of fresh) {
       const last = this.people.get(n) ?? this.left.get(n);
@@ -81,6 +85,7 @@ export class Presence {
     this.lastSign = now;
     this.lastLook = now;
     this.people.clear();
+    this.inView = [];
     this.strangers = 0;
   }
 
@@ -91,6 +96,7 @@ export class Presence {
     this.here = false;
     this.recent = [];
     this.people.clear();
+    this.inView = [];
     this.strangers = 0;
     return { type: "leave", people, for: stayed };
   }
@@ -98,11 +104,11 @@ export class Presence {
   // For each turn's note: "In the room with you: Sam (for 40 minutes)."
   note(now = Date.now()) {
     if (!this.here) return "";
-    const who = [...this.people.keys()];
+    const who = [...this.inView];
     if (this.strangers) who.push(this.strangers === 1 ? "someone you don't know" : `${this.strangers} people you don't know`);
-    if (!who.length) return "";
-    const ask = this.strangers && this.people.size + this.strangers > 1 ? " Don't ask who anyone is: new faces are kept on the People page, to be named later." : "";
-    return `In the room with you: ${who.join(", ")} (for ${span(now - this.since)}).${ask}`;
+    if (!who.length) return "Nobody is in view right now, even if you saw someone earlier.";
+    const ask = this.strangers && this.inView.length + this.strangers > 1 ? " Don't ask who anyone is: new faces are kept on the People page, to be named later." : "";
+    return `In the room with you: ${who.join(", ")} (for ${span(now - this.since)}). Nobody else is in view now, even if you saw them earlier.${ask}`;
   }
 }
 

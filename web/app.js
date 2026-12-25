@@ -1006,7 +1006,7 @@ function toolHeaders() { return shared ? {} : authHeaders(brain.toolServers.key)
 brain.facetName = () => facetName();
 brain.identify = async (url, around) => {
   const got = (around && await identifyPicture(url, true).catch(() => null)) || await identifyPicture(url);
-  if (got && camCfg.presence) presence.faces(got.names, got.strangers);   // they're here (already talking: no greeting)
+  if (got && camCfg.presence) seePeople(got);   // they're here (already talking: no greeting)
   return got;
 };
 // Network cameras this app kept before they moved to the tool server: hand them over once.
@@ -1229,6 +1229,7 @@ function presenceEvent(e) {
       headers: { ...toolHeaders(), "Content-Type": "application/json" }, body: JSON.stringify({ people: e.people }) }).catch(() => {});
   }
 }
+const seePeople = (got) => presence.faces(got.names, got.strangers, Date.now(), got.faces > 0);
 // One picture to the face catalog: who's here (and anyone new is greeted).
 async function lookForPeople() {
   const cam = followCam();
@@ -1236,7 +1237,7 @@ async function lookForPeople() {
   looking = true;
   try {
     const got = await identifyPicture(await camObj(cam).snapshot({ maxSide: 1024 }));
-    const e = got && presence.faces(got.names, got.strangers);
+    const e = got && seePeople(got);
     if (e) presenceGreet({ ...e, alone: e.alone && got.faces === 1 });
   } catch { /* the camera or tool server: next time */ } finally { looking = false; }
 }
@@ -1317,13 +1318,13 @@ function climateLine() {
 }
 // Who's in the room, by name (this camera's looks, or another camera here): their memories come first.
 brain.present = () => {
-  const names = presence.here ? [...presence.people.keys()] : [];
-  if (!names.length && roomHeard && Date.now() - roomHeard.at < 30 * 60000) names.push(...roomHeard.names);
+  const names = presence.here ? [...presence.inView] : [];
+  if (!names.length && roomHeard && Date.now() - roomHeard.at < 10 * 60000) names.push(...roomHeard.names);
   return names;
 };
 // Someone another camera in this room saw come in (in the last half hour).
 function roomLine() {
-  if (!roomHeard || Date.now() - roomHeard.at > 30 * 60000) return "";
+  if (!roomHeard || Date.now() - roomHeard.at > 10 * 60000) return "";
   return roomHeard.names.length ? `In the room with you: ${roomHeard.names.join(", ")} (came in at ${new Date(roomHeard.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}).`
     : "Someone came into the room a little while ago.";
 }
