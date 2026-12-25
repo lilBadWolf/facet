@@ -6,14 +6,14 @@ ESP32-S3-Touch-AMOLED-2.16 is its face, ears and voice. It doesn't move: the whe
 the USB-C cable runs down through it and out at the back of the base.
 
 **Status: designed, not built.** The figures are calculated or simulated, and nothing has been
-test-fitted. [Measure your unit](#measure-before-ordering) first.
+test-fitted. [Measure your unit](#measure-before-printing) first.
 
 ![The little robot from the front, at an angle: a screen for a face, a sound scoop on each side of the head, ribbed arms, one fat wheel on a wide base](img/little-robot-front.png)
 
 | | |
 |---|---|
 | Size | 128 mm wide, 112 mm deep, 168 mm tall |
-| Weight | about 960 g: 320 g of printed parts, 565 g of steel in the base, and a guessed 60 g for the unit |
+| Weight | about 925 g: 290 g of printed PETG, 565 g of steel in the base, and a guessed 60 g for the unit |
 | Power | the unit's own USB-C, always plugged in |
 | Spare room | a 75 × 40 × 22 mm bay in the base, for a battery later |
 
@@ -21,12 +21,13 @@ test-fitted. [Measure your unit](#measure-before-ordering) first.
 
 ## Files
 
-In [`printables/little-robot/`](../printables/little-robot/), all STEP, in mm:
+In [`printables/little-robot/`](../printables/little-robot/):
 
 | File | For |
 |---|---|
+| `little-robot-plate-1` to `-5` (`.3mf`) | Printing at home in PETG, one color to a plate, already laid out with walls and infill set. See [Print it at home](#print-it-at-home) |
 | [`little-facet-robot.step`](../printables/little-robot/little-facet-robot.step) | The whole assembly, bought parts included. Use this one to change or measure the design |
-| [`print/`](../printables/little-robot/print/) | One file per printed part, to send to a print service. Order two of the arm and two of the hand, one of everything else |
+| [`print/`](../printables/little-robot/print/) | One STEP file per printed part, in mm, to send to a print service or lay out yourself. Order two of the arm and two of the hand, one of everything else |
 
 ## Hardware list
 
@@ -40,15 +41,11 @@ In [`printables/little-robot/`](../printables/little-robot/), all STEP, in mm:
 | Self-adhesive rubber foot, 10 mm across, 2.5 mm high | 4 | |
 | Cable tie, 2.5 × 100 mm | 2 | holds the cable in the base |
 | Thin double-sided foam tape | | holds the steel bars |
-| Two-part epoxy that lists nylon | | arms and hands; ordinary super glue grips nylon poorly |
+| Two-part epoxy for plastics | | arms and hands; pick one that lists what you printed in |
 
 ### Printed parts
 
-To ask for a quote before sharing the design, send [Print requirements](print-requirements.md).
-
-Made for a print service, not a home printer: SLS or MJF in PA12 nylon, dyed or painted. Upload the
-STEP files in millimeters, and ask them to clear loose powder from the wheel, the shoulders and the
-small holes. If they smooth the parts, ask whether sizes change: the screw holes must stay 2.7 mm.
+Print them at home in PETG, or have a print service make them in nylon. The files are the same shapes.
 
 | Part | Qty | Size (mm) | Color |
 |---|---|---|---|
@@ -64,6 +61,64 @@ small holes. If they smooth the parts, ask whether sizes change: the screw holes
 
 The colors are named after Bambu PETG Basic, and match the [big robot](robot.md): Misty Blue `#688197`,
 Gray `#7F7E82`, Dark Beige `#DBC8B7`, and black.
+
+## Print it at home
+
+Any filament printer with a 0.4 mm nozzle and a bed of about 220 × 220 mm or larger should do. **No
+part needs supports.** Nobody has printed this yet, so start with the head.
+
+| Plate | Parts | Color | PETG |
+|---|---|---|---|
+| [1](../printables/little-robot/little-robot-plate-1-misty-blue-base-cover-fork.3mf) | Base, cover, fork | Misty Blue | about 135 g |
+| [2](../printables/little-robot/little-robot-plate-2-misty-blue-head.3mf) | Head and shoulders | Misty Blue | about 74 g |
+| [3](../printables/little-robot/little-robot-plate-3-black-wheel.3mf) | Wheel | Black | about 33 g |
+| [4](../printables/little-robot/little-robot-plate-4-gray-waist-arms.3mf) | Waist, two arms | Gray | about 32 g |
+| [5](../printables/little-robot/little-robot-plate-5-dark-beige-frame-hands.3mf) | Screen frame, two hands | Dark Beige | about 18 g |
+
+That's about 290 g in all. The plates are arranged for a 256 mm bed. On a 220 mm
+bed, plate 1 is too big: print the base and the cover separately. Keep each part the same way up.
+
+### Settings
+
+The files carry the walls and infill. Some slicers drop them, so check.
+
+| | |
+|---|---|
+| Material | PETG, dried first. PLA softens in heat, and the unit gets warm |
+| Layers | 0.2 mm |
+| Walls | 4 on every part, because screws cut their threads into them |
+| Infill | 15% base, head and wheel; 25% cover and waist; 30% fork and arms; 40% screen frame and hands |
+| Supports | off |
+| Bed | textured, or a smooth one with glue stick, since PETG can stick too hard |
+
+If you lay out the STEP files yourself, put these on the bed:
+
+| Part | On the bed |
+|---|---|
+| Head | its back |
+| Screen frame | its back, keypad up |
+| Waist, fork, base | their top, so upside down |
+| Wheel | the flat it stands on |
+| Cover | its underside, fences up |
+| Arm | the wide cuff end, peg up |
+| Hand | its flat side, the one without the raised pad |
+
+### Print the head first
+
+1. Slide the unit in. It should go without force. If it's tight, sand the pocket or widen the gap in
+   the design; the head leaves 0.3 mm on each side.
+2. Drive one screw into a front hole. It should cut its thread without splitting the plastic. The
+   holes are 2.7 mm; if the screw is very stiff, run a 2.7 mm drill through by hand.
+3. Then print the rest.
+
+Roughen the arm and hand pegs, and their sockets, with sandpaper before gluing.
+
+## Or use a print service
+
+Ask for SLS or MJF in PA12 nylon, dyed or painted, and upload the STEP files in millimeters. To get a
+quote before sharing the design, send [Print requirements](print-requirements.md). Ask them to clear
+loose powder from the wheel, the shoulders and the small holes. If they smooth the parts, ask whether
+sizes change: the screw holes must stay 2.7 mm. The parts weigh a little more in solid nylon.
 
 ## How the unit fits
 
@@ -99,13 +154,13 @@ glass face; left and right are as you look at the screen.
 
 ## Building it
 
-### Measure before ordering
+### Measure before printing
 
 - **Unit**: the case, and the starred positions above. The head leaves about 0.3 mm on each side.
 - **USB-C plug**: its body must be under 14 × 12 mm to pass through the wheel.
 - **Weight of the unit**: 60 g is a guess, and it's up high.
 
-Then order the head alone and try the unit in it before ordering the rest.
+Then print or order the head alone, and try the unit in it before the rest.
 
 ### Order of assembly
 
@@ -131,7 +186,7 @@ small children, because of the small screws and feet.
 ## Still to do
 
 - [ ] Measure a real unit and a USB-C plug, and correct the model
-- [ ] Order the head as a test piece
+- [ ] Print or order the head as a test piece
 - [ ] Have someone qualified look over the design
 - [ ] Compare how well it hears with and without the scoops
 - [ ] Battery (optional): none is designed yet. It needs a protected cell, and the unit's battery
