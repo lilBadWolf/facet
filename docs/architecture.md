@@ -488,6 +488,10 @@ and the EyeBot dashboard, then runs `install.sh` there.
   streams while it's asked (`firmware-sensebot/main/usb.c`): one line a reading,
   `@<what> <uptime ms> <json> *<crc16>`, radar and distance 10 times a second. It stays on Wi-Fi
   as well, and the Pi announces the readings over mDNS only when the SenseBot isn't.
+  Its GPS pulse can set the Pi's clock (`pulseclock.py`): the SenseBot says when each pulse came by its own
+  counter, and the two counters are compared both ways over the cable. `bash ~/pifacet/gpsclock.sh`
+  on the Pi (once, asks for sudo) has chrony take it, check it against the internet's servers, and use
+  those when there's no pulse; `gpsclock.sh off` undoes it.
 - **An LD2450 on the Pi's own pins** (`tracker.py`, inside `pieye`): where up to three people are. With a
   SenseBot's LD2410C on USB too, `/api/radar` is both: either can say someone's there, `tracker` says where.
 - **Its pack**: `~/pifacet/pack.json` on the Pi, when there, goes over `web/pack.json` at each deploy.

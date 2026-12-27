@@ -54,6 +54,8 @@ static int s_nsum;
 static volatile int64_t s_pps_at, s_pps_prev;
 static volatile uint32_t s_pps_count;
 static bool s_clock_set;
+// the last pulse whose second is known: the RMC that follows a pulse says which second it was
+static int64_t s_sec_at, s_sec_utc;
 
 static void IRAM_ATTR on_pps(void *arg)
 {
@@ -185,9 +187,10 @@ static void load_place(void)
     check_town();
 }
 
-static void set_clock(const char *hms, const char *dmy)
+// Returns the second it says (Unix time), 0 when it isn't a time.
+static int64_t set_clock(const char *hms, const char *dmy)
 {
-    if (strlen(hms) < 6 || strlen(dmy) != 6) return;
+    if (strlen(hms) < 6 || strlen(dmy) != 6) return 0;
     struct tm t = {0};
     t.tm_hour = (hms[0] - '0') * 10 + hms[1] - '0';
     t.tm_min = (hms[2] - '0') * 10 + hms[3] - '0';
@@ -195,18 +198,21 @@ static void set_clock(const char *hms, const char *dmy)
     t.tm_mday = (dmy[0] - '0') * 10 + dmy[1] - '0';
     t.tm_mon = (dmy[2] - '0') * 10 + dmy[3] - '0' - 1;
     t.tm_year = 100 + (dmy[4] - '0') * 10 + dmy[5] - '0';
-    if (t.tm_year < 124) return;       // the module's made-up date before it has the almanac
+    if (t.tm_year < 124) return 0;     // the module's made-up date before it has the almanac
     snprintf(s_utc, sizeof(s_utc), "%04d-%02d-%02dT%02d:%02d:%02dZ", t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec);
     static int64_t last;
     int64_t now = esp_timer_get_time();
+    if (!s_clock_set) { setenv("TZ", "UTC0", 1); tzset(); }
+    time_t sec = mktime(&t);
     if (!s_clock_set || now - last > 3600000000LL) {
-        setenv("TZ", "UTC0", 1); tzset();
-        struct timeval tv = { .tv_sec = mktime(&t) };
+        struct timeval tv = { .tv_sec = sec };
         settimeofday(&tv, NULL);
         if (!s_clock_set) ESP_LOGI(TAG, "clock set from GPS: %s", s_utc);
         s_clock_set = true;
         last = now;
     }
+    // a fraction that isn't zero: not the second the pulse marked
+    return strspn(hms + 6, ".0") == strlen(hms + 6) ? sec : 0;
 }
 
 static void sentence(char *s)
@@ -237,7 +243,10 @@ static void sentence(char *s)
         s_nused_prn = s_nused_next;
         s_nused_next = 0;
         portEXIT_CRITICAL(&s_mux);
-        set_clock(f[1], f[9]);
+        int64_t sec = set_clock(f[1], f[9]), now = esp_timer_get_time();
+        portENTER_CRITICAL(&s_mux);
+        if (sec && s_valid && s_pps_at && now - s_pps_at < 950000) { s_sec_at = s_pps_at; s_sec_utc = sec; }
+        portEXIT_CRITICAL(&s_mux);
         if (s_valid && s_quality > 0 && s_used >= 5 && s_hdop < 2.5f) {
             s_sum_lat += s_lat; s_sum_lon += s_lon;
             if (++s_nsum >= AVERAGE_N) {
@@ -344,6 +353,18 @@ void gps_start(void)
     if (e == ESP_OK || e == ESP_ERR_INVALID_STATE) gpio_isr_handler_add(PIN_PPS, on_pps, NULL);
     xTaskCreate(gps_task, "gps", 3584, NULL, 6, NULL);
     xTaskCreate(town_task, "town", 6144, NULL, 3, NULL);
+}
+
+// The last pulse whose second is known: false when there's none, or it's this one again.
+bool gps_second(int64_t *at_us, int64_t *utc)
+{
+    portENTER_CRITICAL(&s_mux);
+    int64_t at = s_sec_at, sec = s_sec_utc;
+    portEXIT_CRITICAL(&s_mux);
+    if (!at || at == *at_us) return false;
+    *at_us = at;
+    *utc = sec;
+    return true;
 }
 
 bool gps_ok(void) { return s_nmea_at && esp_timer_get_time() - s_nmea_at < 5000000; }

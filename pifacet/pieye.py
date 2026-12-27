@@ -882,7 +882,8 @@ class Location:
         return f"{sys_}{x.get('svid', x['PRN'])}"
 
     def clock(self):
-        """The Pi's clock lock from chrony: {source, stratum, offset_us, leap}, cached 5 s; None without it."""
+        """The Pi's clock lock from chrony: {source, stratum, offset_us, leap}, cached 5 s; None without it.
+        source is GPS (a SenseBot's pulse, pulseclock.py), PPS (one on the header) or an internet server."""
         now = time.monotonic()
         if now - self._time_at < 5:
             return self._time
@@ -943,7 +944,8 @@ class Location:
         """The SenseBot's GPS, in this one's words."""
         sats = g.get("sats") or []
         out = {"gpsd": True, "fix": bool(g.get("fix")), "sats_used": g.get("used", 0), "sats_seen": len(sats), "averaging": 0,
-               "sats": sats, "place": g.get("place") or (self.saved or {}).get("place", ""), "time": self.clock()}
+               "sats": sats, "place": g.get("place") or (self.saved or {}).get("place", ""), "time": self.clock(),
+               "gps_from": (USB.get("info") or {}).get("name", "a SenseBot")}
         for k in ("here", "alt_m", "hdop", "pps", "antenna"):
             if g.get(k) is not None:
                 out[k] = round(g[k], 1) if k in ("alt_m", "hdop") else g[k]

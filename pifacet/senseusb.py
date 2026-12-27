@@ -1,5 +1,6 @@
 """A SenseBot plugged into this computer by USB: its readings as they come (firmware-sensebot/main/
-usb.c). It streams only while asked, so this asks every 5 seconds.
+usb.c). It streams only while asked, so this asks every 5 seconds: every second while its GPS
+pulse is there to set the clock by (pulseclock.py).
 
     @<what> <uptime ms> <json> *<crc>        crc: CRC-16/CCITT-FALSE from @ to the }
 
@@ -18,10 +19,12 @@ import threading
 import time
 import tty
 
+from pulseclock import PulseClock
+
 log = logging.getLogger("senseusb")
 PORTS = "/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_*"
 LINE = re.compile(rb"^(@(\w+) (\d+) (\{.*\})) \*([0-9a-f]{4})\s*$")
-FRESH = {"radar": 3, "distance": 3, "climate": 30, "gps": 10, "info": 20}      # seconds a reading counts
+FRESH = {"radar": 3, "distance": 3, "climate": 30, "gps": 10, "info": 20, "pps": 30}      # seconds a reading counts
 
 
 def parse(line):
@@ -41,6 +44,7 @@ class SenseUsb:
         self.last = {}                       # what -> (when it came, uptime ms, reading)
         self.port, self.damaged = "", 0
         self.on_change = lambda: None
+        self.clock = PulseClock()
         self.left = {}                       # port -> when it may be asked again
         threading.Thread(target=self._run, daemon=True, name="senseusb").start()
 
@@ -74,9 +78,11 @@ class SenseUsb:
             a[2] = (a[2] | termios.CLOCAL) & ~termios.HUPCL      # leave its control lines alone: they can reset it
             termios.tcsetattr(fd, termios.TCSANOW, a)
             buf, asked, heard = b"", 0.0, time.monotonic()
+            self.clock.reset()
             while time.monotonic() - heard < 12:
-                if time.monotonic() - asked > 5:
+                if time.monotonic() - asked > (1 if self.get("pps") else 5):
                     asked = time.monotonic()
+                    self.clock.ask(asked)
                     try:
                         os.write(fd, b"SENSE\n")
                     except BlockingIOError:
@@ -86,6 +92,7 @@ class SenseUsb:
                 chunk = os.read(fd, 8192)
                 if not chunk:
                     break
+                came = time.monotonic()
                 buf += chunk
                 *lines, buf = buf.split(b"\n")
                 buf = buf[-16384:]
@@ -94,6 +101,10 @@ class SenseUsb:
                     if got:
                         heard = time.monotonic()
                         self.last[got[0]] = (heard, got[1], got[2])
+                        if got[0] == "tick":
+                            self.clock.tick(came, got[2])
+                        elif got[0] == "pps":
+                            self.clock.pulse(got[2])
                         if got[0] == "info" and self.port != port:
                             self.port = port
                             log.info("%s on USB", got[2].get("name", "a SenseBot"))

@@ -71,6 +71,7 @@ cJSON *radar_json(void);
 void gps_start(void);
 bool gps_ok(void);                  // NMEA arriving
 bool gps_fix(void);
+bool gps_second(int64_t *at_us, int64_t *utc);   // a new pulse, by esp_timer, and the second it marked
 cJSON *gps_json(void);
 
 // ---- report.c: settings, and presence reported to the tool server -----------------------------

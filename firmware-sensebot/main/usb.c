@@ -8,6 +8,9 @@
 //   info      every 5 s: name, room, firmware, ip ("" while off Wi-Fi), caps
 //   radar     10 a second   distance  10 a second   (as GET /api/radar and /api/distance)
 //   climate   every 2 s     gps       every second  (as in GET /api/live)
+//   tick      5 a second: {"us" its counter as this left, "asked_us" when the last SENSE came}
+//   pps       each GPS pulse whose second is known: {"at_us" by the same counter, "utc" Unix time}.
+//             With the ticks, pieye sets the computer's clock by it (pifacet/pulseclock.py)
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -22,6 +25,8 @@
 #define TICK_MS 100
 
 static volatile int64_t s_until;
+static int64_t s_asked;
+static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static TaskHandle_t s_task;
 
 static uint16_t crc16(const char *p, size_t n)
@@ -52,6 +57,19 @@ static void send(const char *what, cJSON *o)
     cJSON_free(j);
 }
 
+// Stamped as late as it can be, and sent ahead of the readings: how long it took is what matters.
+static void send_tick(void)
+{
+    char line[96];
+    portENTER_CRITICAL(&s_mux);
+    int64_t asked = s_asked;
+    portEXIT_CRITICAL(&s_mux);
+    int64_t now = esp_timer_get_time();
+    int n = snprintf(line, sizeof(line), "\n@tick %lld {\"us\":%lld,\"asked_us\":%lld}", (long long)(now / 1000), (long long)now, (long long)asked);
+    n += snprintf(line + n, sizeof(line) - n, " *%04x\n", crc16(line + 1, n - 1));
+    usb_serial_jtag_write_bytes(line, n, pdMS_TO_TICKS(20));
+}
+
 static cJSON *info(void)
 {
     char caps[64], ip[16];
@@ -69,10 +87,18 @@ static cJSON *info(void)
 
 static void usb_task(void *arg)
 {
+    int64_t pulse = 0, utc = 0;
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         TickType_t at = xTaskGetTickCount();
         for (int t = 0; esp_timer_get_time() < s_until; t++) {
+            if (t % 2 == 0) send_tick();
+            if (gps_second(&pulse, &utc)) {
+                cJSON *o = cJSON_CreateObject();
+                cJSON_AddNumberToObject(o, "at_us", (double)pulse);
+                cJSON_AddNumberToObject(o, "utc", (double)utc);
+                send("pps", o);
+            }
             if (t % (5000 / TICK_MS) == 0) send("info", info());
             if (radar_ok()) send("radar", radar_json());
             if (tof_ok()) send("distance", tof_json());
@@ -90,7 +116,11 @@ void usb_byte(uint8_t c)
     n = c == ask[n] ? n + 1 : c == ask[0];
     if (n < (int)sizeof(ask) - 1) return;
     n = 0;
-    s_until = esp_timer_get_time() + ASKED_US;
+    int64_t now = esp_timer_get_time();
+    portENTER_CRITICAL(&s_mux);
+    s_asked = now;
+    s_until = now + ASKED_US;
+    portEXIT_CRITICAL(&s_mux);
     if (s_task) xTaskNotifyGive(s_task);
 }
 
