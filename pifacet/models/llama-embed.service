@@ -1,0 +1,16 @@
+[Unit]
+Description=llama.cpp: Qwen3-Embedding 0.6B on 127.0.0.1:8091, behind modelhub
+
+[Service]
+# At boot, wait (up to 75 s) until the screen's boot box is up: Chromium starting on an SD card
+# full of models loading is what kept the screen blank. webserve.py marks it at the box's first look.
+ExecStartPre=/bin/sh -c 'for i in $(seq 75); do [ -e %t/pifacet-face-up ] && exit 0; sleep 1; done; exit 0'
+TimeoutStartSec=180
+ExecStart=%h/llama.cpp/build/bin/llama-server --host 127.0.0.1 --port 8091 \
+  -m %h/models/gguf/Qwen3-Embedding-0.6B-Q8_0.gguf --alias qwen3-embed \
+  --embeddings --pooling last -c 2048 -b 512 -ub 512 -np 1 -t 2 --no-webui --load-mode none
+Restart=on-failure
+RestartSec=5
+Nice=5
+
+# Not enabled at boot: modelgate starts and stops it (so no [Install]).

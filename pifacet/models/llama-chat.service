@@ -1,0 +1,19 @@
+[Unit]
+Description=llama.cpp: Gemma 4 E2B (chat and tools, text only) on 127.0.0.1:8090, behind modelhub
+
+[Service]
+# At boot, wait (up to 75 s) until the screen's boot box is up: Chromium starting on an SD card
+# full of models loading is what kept the screen blank. webserve.py marks it at the box's first look.
+ExecStartPre=/bin/sh -c 'for i in $(seq 75); do [ -e %t/pifacet-face-up ] && exit 0; sleep 1; done; exit 0'
+ExecStartPre=/bin/mkdir -p %h/models/slots
+TimeoutStartSec=180
+# Two slots: modelhub's routing prompt (with the tools) and the persona's prompt (without them)
+# each keep their own cache. -t 3 until the Pi has a 5 A supply (4 cores at full load browned it out).
+ExecStart=%h/llama.cpp/build/bin/llama-server --host 127.0.0.1 --port 8090 \
+  -m %h/models/gguf/gemma-4-E2B-it-Q4_0.gguf \
+  --alias gemma-4-e2b --jinja -c 24576 -np 2 -fa on -ctk q8_0 -ctv q8_0 -t 3 --cache-ram 1024 --no-webui --load-mode none \
+  --slot-save-path %h/models/slots
+Restart=on-failure
+RestartSec=5
+
+# Not enabled at boot: modelgate starts and stops it (so no [Install]).

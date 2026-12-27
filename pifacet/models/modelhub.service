@@ -1,0 +1,14 @@
+[Unit]
+Description=modelhub: Parakeet STT, Pocket TTS and the chat model on 127.0.0.1:1235, behind modelgate
+
+[Service]
+# At boot, wait (up to 75 s) until the screen's boot box is up: Chromium starting on an SD card
+# full of models loading is what kept the screen blank. webserve.py marks it at the box's first look.
+ExecStartPre=/bin/sh -c 'for i in $(seq 75); do [ -e %t/pifacet-face-up ] && exit 0; sleep 1; done; exit 0'
+TimeoutStartSec=180
+WorkingDirectory=%h/models
+ExecStart=%h/models/.venv/bin/python %h/models/modelhub.py --host 127.0.0.1 --port 1235
+Restart=on-failure
+RestartSec=5
+
+# Not enabled at boot: modelgate starts and stops it (so no [Install]).

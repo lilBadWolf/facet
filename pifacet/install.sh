@@ -24,8 +24,8 @@ fi
 [ -f /etc/avahi/services/pieye.service ] || sudo install -m 644 /dev/null /etc/avahi/services/pieye.service
 sudo chown "$U" /etc/avahi/services/pieye.service
 
-# RTSP on 554 without root.
-if (( $(cat /proc/sys/net/ipv4/ip_unprivileged_port_start) > 554 )); then
+# RTSP on 554 and the dashboard on 80 without root.
+if (( $(cat /proc/sys/net/ipv4/ip_unprivileged_port_start) > 80 )); then
   echo "net.ipv4.ip_unprivileged_port_start=80" | sudo tee /etc/sysctl.d/60-pifacet-ports.conf >/dev/null
   sudo /usr/sbin/sysctl -q -p /etc/sysctl.d/60-pifacet-ports.conf
 fi
@@ -40,13 +40,13 @@ if ! cmp -s 51-pifacet-speakers.conf ~/.config/wireplumber/wireplumber.conf.d/51
 fi
 systemctl --user enable --now pipewire pipewire-pulse wireplumber
 
-# The camera and the face's page server: user services, running without a login.
+# The camera, the face's page server and the dashboard (http://<this Pi>/): user services, running without a login.
 mkdir -p ~/.config/systemd/user
-cp pieye.service oled.service pifacet-web.service ~/.config/systemd/user/
+cp pieye.service oled.service pifacet-web.service ~/models/pistats.service ~/.config/systemd/user/
 sudo loginctl enable-linger "$U"
 systemctl --user daemon-reload
-systemctl --user enable pieye pifacet-web oled
-systemctl --user restart pieye pifacet-web oled
+systemctl --user enable pieye pifacet-web oled pistats
+systemctl --user restart pieye pifacet-web oled pistats
 
 # No cursor on the screen.
 python3 invisible_cursor.py ~/.local/share/pifacet-cursor >/dev/null
@@ -67,5 +67,5 @@ sudo systemctl daemon-reload
 sudo systemctl enable pifacet-watchdog
 sudo systemctl restart pifacet-watchdog
 
-systemctl --user is-active pieye pifacet-web
+systemctl --user is-active pieye pifacet-web pistats
 systemctl is-active pifacet-kiosk pifacet-watchdog

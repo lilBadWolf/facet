@@ -1,0 +1,4 @@
+# Files that run on Linux keep their line endings, whatever git does on Windows.
+*.sh       text eol=lf
+*.service  text eol=lf
+pifacet/** text=auto eol=lf

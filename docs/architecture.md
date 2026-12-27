@@ -450,8 +450,16 @@ Build like the EyeBot (`idf.py set-target esp32c3 && idf.py build`); flash with 
 
 `pifacet/` turns a Raspberry Pi with a screen and a camera (Pi OS Lite) into a Facet face plus an
 EyeBot. `pifacet/deploy.sh user@host` copies `web/` (without the firmware images), the files here
-and the EyeBot dashboard, then runs `install.sh` there.
+and the EyeBot dashboard, then runs `install.sh` there. `models/` goes to `~/models`: the Pi's
+dashboard, and its offline models and wake word, which a script of their own sets up once
+([setup](setup.md#pifacet)).
 
+- **The dashboard** (`models/pistats.py`, user service `pistats`, `http://<the Pi>/`): the Pi's health and
+  services; the Face tab (settings for the face on the screen, through that browser's DevTools port);
+  Sensors; People (the web app's own page, its calls passed on to the tool server); and Models (what's
+  on the card, downloads, when they load).
+- **Its offline models** (`models/modelhub.py`): one OpenAI-style `/v1` for chat (Gemma 4 E2B on llama.cpp),
+  listening (Parakeet), voice (Pocket TTS) and memory search (Qwen3 Embedding).
 - **The face**: `pifacet-kiosk` (a system service on tty1) runs `cage` with Chromium in kiosk mode
   on `http://127.0.0.1:8080/index.html?kiosk=1`. `webserve.py` (user service `pifacet-web`) serves
   `web/` with `Cache-Control: no-cache`, so a deploy shows at the next reload. The face keeps its
@@ -473,11 +481,12 @@ and the EyeBot dashboard, then runs `install.sh` there.
   is written and spoken ahead in the song's last minute, outside the conversation.
 - **Wake word**: "Hey Viktor" (`web/wakeword.js`), off until `facet.wake` in the page's storage turns
   it on. The page sends its microphone to a listener on the same computer
-  (`ws://127.0.0.1:8292/listen`, 16 kHz int16; not in this repo) and gets back which persona was
+  (`ws://127.0.0.1:8292/listen`, 16 kHz int16; `models/wakeword.py`) and gets back which persona was
   called. A question said with the name is answered; the name alone gets the greeting, then the
   face listens. Nothing leaves the Pi until a name is heard.
-- **Its own models sleep** while the main ones answer (the Pi's `modelgate`, not in this
-  repo, on :1234 in place of the model server). They load when the main one has been away for 15
+- **Its own models sleep** while the main ones answer (`models/modelgate.py`, on :1234 in
+  place of the model server; `~/.config/pifacet/servers.json` names the main ones, and with none named
+  the Pi's own stay loaded). They load when the main one has been away for 15
   seconds, or when somebody asks for them, and unload 5 minutes after it's back. Its tool
   server stays on and syncs with the main one every minute, so it can take over with memories,
   people and reminders up to date. `GET :1234/health` says which tool server to use now (`tools.url`): `pieye.py` sends presence and asks for town
@@ -685,3 +694,4 @@ in [face-engine.md](face-engine.md).
 | `firmware-eyebot/` | EyeBot camera (ESP32-CAM) |
 | `firmware-sensebot/` | SenseBot sensor station (ESP32-C3 Super Mini) |
 | `pifacet/` | piFacet: the kiosk face, `pieye.py` (camera, climate, GPS), `oled.py`, the services |
+| `pifacet/models/` | piFacet's dashboard (`pistats.py`), its offline models (`modelgate.py`, `modelhub.py`, `setup.sh`) and wake word |

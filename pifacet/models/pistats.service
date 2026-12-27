@@ -1,0 +1,14 @@
+[Unit]
+Description=piFacet dashboard (stats page on :80 and :8000)
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/models
+# The models' Python when they're set up (it can fetch models), else the system's.
+ExecStart=/bin/sh -c 'p=%h/models/.venv/bin/python; [ -x "$p" ] || p=/usr/bin/python3; exec "$p" %h/models/pistats.py --port 80 --port 8000'
+Restart=on-failure
+RestartSec=5
+Nice=10
+
+[Install]
+WantedBy=default.target

@@ -94,6 +94,42 @@ python -m venv .venv
 - URL parameters: `?persona=facet`, `?server=<url>` (just that model server, for this visit;
   `?omlx=` also works), `?mcp=<url>`, `?kiosk=1`.
 
+## piFacet
+
+A Raspberry Pi 5 with a screen as a Facet, its camera as an EyeBot ([how it works](architecture.md#pifacet-a-raspberry-pi-as-a-facet-and-an-eyebot),
+[wiring](wiring.md#pifacet-raspberry-pi-5)). Start from Raspberry Pi OS Lite, 64-bit, with SSH on.
+
+1. From this repo, on another computer (on Windows, in Git Bash):
+
+   ```sh
+   python tools/build_pack.py
+   pifacet/deploy.sh admin@pifacet.local
+   ```
+
+   The face comes up on the screen, and the Pi's dashboard is at `http://pifacet.local/`: its **Face** tab has
+   the face's settings, its servers included. Run it again to update.
+2. Optional, on a Pi with 8 GB: its own models, so it goes on working with no other server, the wake
+   word ("Hey" and the persona's name), and the [tool server](#tool-server-optional). On the Pi:
+
+   ```sh
+   bash ~/models/setup.sh
+   ```
+
+   It downloads about 4.5 GB and builds llama.cpp, so the first time takes an hour or more. The voice
+   (Pocket TTS) needs its makers' terms accepted first, with a free Hugging Face account: accept them on
+   [its page](https://huggingface.co/kyutai/pocket-tts), make a read token under Settings → Access Tokens, run
+   `~/models/.venv/bin/hf auth login` on the Pi, then the script again. Then add
+   `http://pifacet.local:1234/v1` as a server on the Face tab.
+3. Optional, with a bigger model server or tool server in the house: name them in
+   `~/.config/pifacet/servers.json` on the Pi, then `systemctl --user restart modelgate`. The Pi's own models
+   then sleep, and take over when those go away.
+
+   ```json
+   {"models": ["http://models.local:1234"], "tools": ["http://tools.local:8282"]}
+   ```
+
+The small models that fit on a Pi are slower and simpler than a bigger server's: good for when that's away.
+
 ## Desktop app
 
 `desktop/` wraps `web/` in a [Tauri 2](https://tauri.app) window: no browser, no

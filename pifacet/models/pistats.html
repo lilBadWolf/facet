@@ -1,0 +1,1057 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>piFacet</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27%3E%3Crect width=%2716%27 height=%2716%27 rx=%274%27 fill=%27%23257de0%27/%3E%3Cpath d=%27M3 11l3-4 3 2 4-5%27 stroke=%27white%27 stroke-width=%271.6%27 fill=%27none%27/%3E%3C/svg%3E">
+<style>
+  :root {
+    --plane: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink-2: #666666;
+    --grid: #e7e7e7; --axis: #c2c2c2; --series: #257de0; --track: #e9eef5;
+    --good: #0aac23; --warn: #fbb315; --bad: #dc3c3d; --good-ink: #006c10;
+    --accent: var(--series); --muted: var(--ink-2);      /* what cards.css calls them */
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --plane: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
+      --grid: #303030; --axis: #474747; --series: #338ced; --track: #262c34;
+      --good-ink: #53c556;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--plane); color: var(--ink);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap;
+           padding: 20px 24px 8px; max-width: 1800px; margin: 0 auto; }
+  h1 { margin: 0; font-size: 22px; letter-spacing: -0.01em; }
+  header .sub { color: var(--ink-2); }
+  header .live { margin-left: auto; margin-right: 8px; color: var(--ink-2); font-size: 13px;
+                 display: flex; align-items: center; gap: 6px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--good); }
+  .dot.stale { background: var(--bad); }
+  main { max-width: 1800px; margin: 0 auto; padding: 8px 24px 40px; }
+  .card { background: var(--surface); border-radius: 10px; padding: 16px 18px;
+          border: 1px solid var(--grid); min-width: 0; }
+  .card h2 { margin: 0 0 10px; font-size: 13px; font-weight: 600; color: var(--ink-2);
+             text-transform: uppercase; letter-spacing: 0.04em; }
+  .span-2 { grid-column: span 2; } .span-3 { grid-column: span 3; } .span-4 { grid-column: span 4; }
+  .span-5 { grid-column: span 5; } .span-6 { grid-column: span 6; } .span-7 { grid-column: span 7; }
+  .span-8 { grid-column: span 8; } .span-12 { grid-column: span 12; }
+  @media (max-width: 1000px) { .span-2, .span-3 { grid-column: span 4; } .span-4, .span-5, .span-6, .span-7, .span-8 { grid-column: span 12; } }
+  @media (max-width: 640px) { .span-2, .span-3 { grid-column: span 6; } }
+  .tile .big { font-size: 30px; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+  .tile .big small { font-size: 15px; font-weight: 500; color: var(--ink-2); margin-left: 4px; }
+  .tile .note { color: var(--ink-2); font-size: 13px; margin-top: 2px; }
+  .meter { height: 6px; border-radius: 3px; background: var(--track); margin-top: 10px; overflow: hidden; }
+  .meter > i { display: block; height: 100%; background: var(--series); border-radius: 3px; }
+  .chart { position: relative; }
+  .chart svg { display: block; width: 100%; height: 100%; overflow: visible; }
+  .chart .tip { position: absolute; pointer-events: none; background: var(--ink); color: var(--surface);
+                padding: 4px 8px; border-radius: 6px; font-size: 12px; white-space: nowrap;
+                transform: translate(-50%, -100%); top: 0; display: none; font-variant-numeric: tabular-nums; }
+  .card h2 .now { color: var(--ink); font-size: 20px; line-height: 1; letter-spacing: 0; text-transform: none; font-variant-numeric: tabular-nums; }
+  svg text { fill: var(--ink-2); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .cores { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  .core .lbl { display: flex; justify-content: space-between; font-size: 12px; color: var(--ink-2); }
+  .core .lbl b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th { text-align: left; font-weight: 500; color: var(--ink-2); font-size: 12px; padding: 4px 8px 6px 0;
+       border-bottom: 1px solid var(--grid); }
+  td { padding: 7px 8px 7px 0; border-bottom: 1px solid var(--grid); vertical-align: top; }
+  tr:last-child td { border-bottom: 0; }
+  td.num, th.num { text-align: right; }
+  .muted { color: var(--ink-2); }
+  .pill { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 500;
+          padding: 1px 8px 1px 6px; border-radius: 10px; border: 1px solid var(--grid); white-space: nowrap; }
+  .pill::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--ink-2); }
+  .pill.good::before { background: var(--good); } .pill.warn::before { background: var(--warn); }
+  .pill.bad::before { background: var(--bad); } .pill.busy::before { background: var(--series); }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; font-variant-numeric: tabular-nums; }
+  .kv dt { color: var(--ink-2); } .kv dd { margin: 0; text-align: right; }
+  details { margin-top: 8px; font-size: 12px; color: var(--ink-2); }
+  details table { margin-top: 6px; font-size: 12px; }
+  summary { cursor: pointer; }
+  .empty { color: var(--ink-2); font-size: 13px; padding: 6px 0; }
+/* cards.css (facet/dashboards, by sync.py) */
+/* Cards on a dashboard: placed by cardLayout() (cards.js), packed upwards, each stretched to fill
+   the space beside it. An element with .fill takes the room its card has: --nat high by itself,
+   --min when the card was made small. The page gives --accent, --muted, --ink and the card's look. */
+.grid { position:relative; }
+.grid > .card { position:absolute; display:flex; flex-direction:column; min-width:0; overflow:hidden; }
+.grid.moving > .card { transition:left .18s, top .18s; }
+.grid > .card > * { flex:none; }
+.grid > .card > .fill { flex:1 0 var(--nat); height:0; min-height:0; }
+.grid > .card.sized > .fill { flex-basis:var(--min); }
+.grid > .card > h2 { display:flex; gap:8px; align-items:center; cursor:pointer; user-select:none; }
+.grid > .card > h2 .note { margin-left:auto; }
+.grip { cursor:grab; touch-action:none; color:var(--muted); letter-spacing:-2px; font-size:13px; padding-right:2px; opacity:.55; }
+.grip:hover { opacity:1; color:var(--accent); }
+.chev { color:var(--muted); font-size:11px; transition:transform .15s; margin-left:6px; }
+.card > h2:not(:has(.note)) .chev, .card.folded > h2 .chev { margin-left:auto; }
+.card > h2 .sum { display:none; }
+.card.folded > h2 { margin-bottom:0; }
+.card.folded > h2 ~ :not(h2) { display:none !important; }
+.card.folded > h2 ~ h2 { margin:6px 0 0 !important; }   /* sub-headings stay, each with its own line */
+.card.folded::after { display:none; }
+.card.folded > h2 .chev { transform:rotate(-90deg); }
+.card.folded > h2 .note { display:none; }
+.card.folded > h2 .sum { display:block; flex:1; min-width:0; margin-left:4px; color:var(--ink); font:500 12px ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing:.02em; text-transform:none; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.grid > .card > .corner { position:absolute; right:0; bottom:0; width:26px; height:26px; cursor:nwse-resize; touch-action:none; z-index:2; opacity:.35; }
+.corner::after { content:""; position:absolute; right:6px; bottom:6px; width:9px; height:9px; border:solid var(--muted); border-width:0 2px 2px 0; border-radius:0 0 4px 0; }
+.card:hover > .corner, .card.sizing > .corner { opacity:1; }
+.corner:hover::after, .card.sizing > .corner::after { border-color:var(--accent); }
+.grid > .card.sizing { border-color:var(--accent); }
+.grid > .card.dragging { z-index:5; opacity:.85; border-color:var(--accent); box-shadow:0 12px 40px #0009; transition:none; }
+.slot { position:absolute; border:2px dashed var(--accent); border-radius:14px; opacity:.5; }
+/* end cards.css */
+  .tools { display: flex; gap: 8px; align-items: center; }
+  .btn { font: inherit; font-size: 12px; font-weight: 600; letter-spacing: .04em; padding: 5px 12px; border-radius: 6px;
+         border: 1px solid var(--grid); background: var(--surface); color: var(--ink); cursor: pointer; }
+  .btn:hover { border-color: var(--axis); }
+  .btn.quiet { font-weight: 500; letter-spacing: 0; color: var(--ink-2); }
+  /* tabs: Pi (stats), Face (the screen's Facet), Camera (the EyeBot dashboard) */
+  nav.tabs { display: flex; gap: 4px; }
+  nav.tabs a { padding: 4px 12px; border-radius: 6px; color: var(--ink-2); text-decoration: none; font-weight: 600; font-size: 13px; }
+  nav.tabs a:hover { color: var(--ink); }
+  nav.tabs a[aria-current="page"] { background: var(--surface); color: var(--ink); border: 1px solid var(--grid); }
+  body:is(.tab-people, .tab-sensors) .tools, body:not(.tab-pi) #clear, body.tab-camera #layoutReset, body:not(.tab-camera) #camera-reset, body:not(.tab-pi) .live { display: none; }
+  /* the Sensors tab's chips (pisensors.html fills them) and its own Reset layout */
+  body:not(.tab-pi) .tools { margin-left: auto; }
+  body:not(.tab-sensors) .sensor-tools { display: none; }
+  .sensor-tools { display: flex; flex: 1; align-items: center; gap: 12px; flex-wrap: wrap; align-self: center; }
+  .sensor-tools .btn { margin-left: auto; }
+  #sensor-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  #sensor-chips .chip { font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; padding: 2px 9px; border-radius: 999px;
+    border: 1px solid var(--grid); color: var(--ink-2); }
+  #sensor-chips .chip.on { color: var(--good-ink); border-color: var(--good); font-weight: 600; }
+  body:not(.tab-pi) > main, body:not(.tab-face) #tab-face, body:not(.tab-camera) #tab-camera, body:not(.tab-people) #tab-people, body:not(.tab-models) #tab-models, body:not(.tab-sensors) #tab-sensors { display: none; }
+  .page { max-width: 1800px; margin: 0 auto; padding: 8px 24px 40px; }
+  .form label { display: block; margin: 0 0 12px; color: var(--ink-2); font-size: 13px; }
+  .form input[type=text], .form input[type=url], .form select, .form textarea {
+    display: block; width: 100%; margin-top: 4px; font: inherit; color: var(--ink); background: var(--plane);
+    border: 1px solid var(--grid); border-radius: 6px; padding: 7px 9px; }
+  .form textarea { min-height: 64px; resize: vertical; font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+  .form label.check { display: flex; gap: 8px; align-items: center; color: var(--ink); }
+  .form .hint { color: var(--ink-2); font-size: 12px; margin: -6px 0 12px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .btn.main { background: var(--series); border-color: var(--series); color: #fff; }
+  .hint.err { color: var(--bad) !important; }
+  #face-msg { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); z-index: 6; max-width: 90vw; padding: 8px 16px; border-radius: 10px;
+              background: var(--surface); border: 1px solid var(--axis); font-size: 13px; } #face-msg:empty { display: none; } #face-msg.err { color: var(--bad); }
+  .pgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 2px 14px; }
+  .pgrid label.check { margin: 0; padding: 4px 0; }
+  #tab-people .keybar { max-width: 1280px; margin: 0 auto; padding: 4px 24px 8px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 13px; color: var(--ink-2); }
+  #tab-people .keybar input { font: inherit; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--grid); background: var(--surface); color: var(--ink); width: 18em; }
+  #tab-people iframe { display: block; width: 100%; height: calc(100vh - 110px); border: 0; }
+  #tab-sensors iframe { display: block; width: 100%; height: calc(100vh - 70px); border: 0; background: #000; }
+  #tab-camera iframe { display: block; width: 100%; height: calc(100vh - 70px); border: 0; }
+  .toplist table { font-size: 12px; }
+  .toplist td { padding: 3px 4px; }
+  [hidden] { display: none !important; }
+  .form .out { float: right; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .form input[type=range] { width: 100%; }
+  .form input.num { width: 5em; }
+  #d-idle-more, #d-quiet-times { margin: 4px 0 14px 26px; }
+  #tab-models td { vertical-align: top; padding-top: 8px; padding-bottom: 8px; }
+  #tab-models td .note { font-size: 12px; color: var(--ink-2); margin-top: 2px; }
+  #tab-models .bar { height: 6px; border-radius: 3px; background: var(--grid); margin-top: 6px; overflow: hidden; min-width: 120px; }
+  #tab-models .bar i { display: block; height: 100%; background: var(--series); }
+  #tab-models .btn { padding: 3px 10px; font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>piFacet</h1>
+  <nav class="tabs"><a href="#pi">Pi</a><a href="#face">Face</a><a href="#people">People</a><a href="#models">Models</a><a href="#sensors">Sensors</a><a href="#camera">Camera</a></nav>
+  <span class="live"><span class="dot stale" id="dot"></span><span id="updated">no data yet</span></span>
+  <span class="sensor-tools"><span id="sensor-chips"></span>
+    <button class="btn quiet" id="sensors-reset" type="button" title="Put every sensor card back where it was, unfolded">Reset layout</button></span>
+  <span class="tools">
+    <button class="btn quiet" id="layoutReset" type="button" title="Put every card back where it was, unfolded">Reset layout</button>
+    <button class="btn quiet" id="camera-reset" type="button" title="Put every camera card back where it was, unfolded">Reset layout</button>
+    <button class="btn" id="clear" type="button" title="Tool calls, model requests and the charts start again from now">CLEAR</button>
+  </span>
+</header>
+<main><div class="grid">
+  <section class="card tile" data-id="cpu" data-w="3" data-min="3"><h2>CPU</h2>
+    <div class="big" id="t-cpu">–</div><div class="note" id="t-cpu-n"></div>
+    <div class="meter"><i id="m-cpu" style="width:0"></i></div></section>
+  <section class="card tile" data-id="memory" data-w="3" data-min="3"><h2>Memory</h2>
+    <div class="big" id="t-mem">–</div><div class="note" id="t-mem-n"></div>
+    <div class="meter"><i id="m-mem" style="width:0"></i></div></section>
+  <section class="card tile" data-id="temperature" data-w="3" data-min="3"><h2>Temperature</h2>
+    <div class="big" id="t-temp">–</div><div class="note" id="t-temp-n"></div></section>
+  <section class="card tile" data-id="uptime" data-w="3" data-min="3"><h2>Uptime</h2>
+    <div class="big" id="t-up">–</div><div class="note" id="t-up-n"></div></section>
+
+  <section class="card" data-id="cpu-last-30-min" data-w="4" data-min="3"><h2>CPU, last 30 min <span class="note now" id="c-cpu-now"></span></h2>
+    <div class="chart fill" style="--nat:150px;--min:90px" id="c-cpu"></div>
+    <h2 style="margin-top:14px" title="Share of the whole Pi (all four cores), over the last few seconds">Busiest now</h2>
+    <div id="top" class="toplist"></div></section>
+  <section class="card" data-id="memory-used-last-30-min" data-w="4" data-min="3"><h2>Memory used, last 30 min <span class="note now" id="c-mem-now"></span></h2>
+    <div class="chart fill" style="--nat:150px;--min:90px" id="c-mem"></div></section>
+  <section class="card" data-id="temperature-last-30-min" data-w="4" data-min="3"><h2>Temperature, last 30 min <span class="note now" id="c-temp-now"></span></h2>
+    <div class="chart fill" style="--nat:150px;--min:90px" id="c-temp"></div></section>
+  <section class="card" data-id="chart-numbers" data-w="12" data-min="10"><h2>Chart numbers</h2>
+    <details><summary>As a table (one row a minute)</summary><div id="hist-table"></div></details></section>
+
+  <section class="card" data-id="models" data-w="7" data-min="5"><h2>Models</h2><div id="models"></div></section>
+  <section class="card" data-id="cores" data-w="5" data-min="3"><h2>Cores</h2><div class="cores" id="cores"></div>
+    <h2 style="margin-top:18px">Memory, swap and disk</h2><dl class="kv" id="mem-kv"></dl></section>
+
+  <section class="card" data-id="services" data-w="7" data-min="5"><h2>Services</h2><div id="services"></div></section>
+  <section class="card" data-id="power-and-network" data-w="5" data-min="3"><h2>Power and network</h2><dl class="kv" id="power-kv"></dl></section>
+
+  <section class="card" data-id="mcp-tools-most-used" data-w="6" data-min="4"><h2>MCP tools: most used</h2><div id="mcp-tools"></div></section>
+  <section class="card" data-id="mcp-tools-latest-calls" data-w="6" data-min="4"><h2>MCP tools: latest calls</h2><div id="mcp-recent"></div></section>
+</div></main>
+
+<div class="page form" id="tab-face">
+  <div class="grid">
+  <section class="card" data-id="facet" data-w="4" data-min="3"><h2>This Facet</h2>
+    <label>Name <input type="text" id="f-name" maxlength="40" placeholder="Browser"></label>
+    <p class="hint">How the other Facets and the tool server know this screen.</p>
+    <label>Room <input type="text" id="f-room" maxlength="40" placeholder="Office"></label>
+    <label class="check"><input type="checkbox" id="f-camroom" checked> The camera is in the same room</label>
+    <p class="hint" id="f-camnote"></p>
+    <label>Town or area <input type="text" id="f-home" maxlength="80" placeholder="for weather and places nearby"></label>
+    <label>Persona <select id="f-persona"></select></label>
+    <div class="row"><button class="btn main f-save" type="button">Save and reload the face</button></div>
+  </section>
+  <section class="card" data-id="servers" data-w="4" data-min="3"><h2>Servers</h2>
+    <label>Model servers, one a line, first one first <textarea id="f-servers" spellcheck="false"></textarea></label>
+    <p class="hint" id="f-servers-hint"></p>
+    <label class="check"><input type="checkbox" id="f-fallback"> Fall back to the next when one doesn't answer</label>
+    <label>Tool servers <textarea id="f-tools" spellcheck="false"></textarea></label>
+    <p class="hint" id="f-tools-hint"></p>
+    <div class="row"><button class="btn main f-save" type="button">Save and reload the face</button></div>
+  </section>
+  <section class="card" data-id="personas" data-w="8" data-min="4"><h2>Personas on the screen</h2>
+    <p class="hint" style="margin:0 0 10px">Untick the ones the screen shouldn't offer. They stay in the pack.</p>
+    <div class="pgrid" id="f-shown"></div>
+    <div class="row" style="margin-top:12px"><button class="btn" id="f-shown-save" type="button">Save and reload the face</button></div>
+  </section>
+  <section class="card" data-id="wake" data-w="8" data-min="5"><h2>Wake word</h2>
+    <p class="hint" style="margin:0 0 10px">Say "Hey" and a persona's name: that persona comes on and listens. It only answers to the ones ticked here. The listening happens on this Pi.</p>
+    <p id="w-missing" hidden>The wake word model isn't on this Pi yet (18 MB). <a class="btn" href="#models">Get it on the Models tab</a></p>
+    <label class="check"><input type="checkbox" id="w-on"> Listen for names</label>
+    <div id="w-more">
+      <label class="check"><input type="checkbox" id="w-asleep"> Also while it's asleep (the microphone stays on)</label>
+      <label>Sensitivity <select id="w-level"><option value="1">Low: fewer false starts</option><option value="2">Medium</option><option value="3">High: hears you from farther away</option></select></label>
+      <div class="pgrid" id="w-names" style="grid-template-columns:repeat(auto-fill,minmax(240px,1fr))"></div>
+      <p class="hint" style="margin-top:4px">Not hearing a name? Type it the way it sounds, or a nickname. Several ways: put commas between them.</p>
+    </div>
+    <p class="hint" id="w-state" style="margin:0"></p>
+  </section>
+  <section class="card" data-id="sound" data-w="4" data-min="3"><h2>Sound</h2>
+    <label>Volume <span class="out" id="d-vol-out"></span><input type="range" id="d-vol" min="0" max="100"></label>
+    <label>Idle lines volume <span class="out" id="d-ivol-out"></span><input type="range" id="d-ivol" min="0" max="100"></label>
+    <p class="hint">Idle lines play at this share of the volume; answers at the full volume.</p>
+    <label class="check"><input type="checkbox" id="d-captions"> Show captions</label>
+    <label class="check"><input type="checkbox" id="d-followup"> Keep listening for an answer after a question</label>
+    <label class="check"><input type="checkbox" id="d-smalltalk"> Small talk with other Facets in the same room</label>
+  </section>
+  <section class="card" data-id="music" data-w="4" data-min="3"><h2>Music</h2>
+    <p id="mu-now" style="margin:0"></p>
+    <p class="muted" id="mu-next" style="margin:2px 0 10px"></p>
+    <form class="row" id="mu-form"><input type="text" id="mu-q" placeholder="Song, artist or folder" aria-label="Song, artist or folder" style="flex:1;min-width:0">
+      <button class="btn" type="submit">Play</button></form>
+    <div class="row" id="mu-btns" style="margin:8px 0 12px"><button class="btn" id="mu-prev" type="button">Previous</button>
+      <button class="btn" id="mu-pause" type="button">Pause</button>
+      <button class="btn" id="mu-skip" type="button">Skip</button>
+      <button class="btn quiet" id="mu-stop" type="button">Stop</button></div>
+    <label>Music volume <span class="out" id="mu-vol-out"></span><input type="range" id="mu-vol" min="0" max="100"></label>
+    <label>Radio host <select id="mu-host"><option value="every">Talks between all songs</option><option value="some">Talks every third song</option><option value="off">Just the music</option></select></label>
+    <p class="hint" id="mu-msg"></p>
+    <div id="mu-copy" hidden>
+      <label class="check"><input type="checkbox" id="mc-on"> Keep a copy of the music on this Pi</label>
+      <p class="hint">Then it plays when the main server is away.</p>
+      <label id="mc-limit">Use at most <select id="mc-gb"><option value="1">1 GB</option><option value="5">5 GB</option><option value="10">10 GB</option><option value="20">20 GB</option><option value="50">50 GB</option></select></label>
+      <p class="hint" id="mc-said" style="margin-bottom:0" role="status"></p>
+    </div>
+  </section>
+  <section class="card" data-id="display" data-w="4" data-min="3"><h2>Display</h2>
+    <label>Brightness <span class="out" id="d-bright-out"></span><input type="range" id="d-bright" min="5" max="100"></label>
+    <label>Persona change <select id="d-switch"><option value="swipe">Swipe</option><option value="fade">Fade to dark and back</option></select></label>
+    <label>GIFs <select id="d-gifs"><option value="g">G</option><option value="pg">PG</option><option value="pg-13">PG-13</option><option value="r">R</option><option value="off">None</option></select></label>
+    <label>Tools <select id="d-tools"><option value="all">All of them</option><option value="few">A short list (quicker on the Pi)</option><option value="none">None</option></select></label>
+  </section>
+  <section class="card" data-id="idle" data-w="8" data-min="4"><h2>Idle lines</h2>
+    <label class="check"><input type="checkbox" id="d-idle"> Say an idle line now and then</label>
+    <div class="row" id="d-idle-more">Every <input type="number" id="d-idle-min" min="1" max="240" class="num"> to
+      <input type="number" id="d-idle-max" min="1" max="240" class="num"> minutes</div>
+    <label class="check"><input type="checkbox" id="d-quiet"> Quiet hours: it dozes off and says nothing</label>
+    <div class="row" id="d-quiet-times">From <input type="time" id="d-quiet-start"> to <input type="time" id="d-quiet-end"></div>
+    <p class="hint" id="d-msg">Changes apply on the screen at once.</p>
+  </section>
+  <section class="card" data-id="screen" data-w="4" data-min="3"><h2>Screen</h2>
+    <p class="muted" id="f-state">…</p>
+    <div class="row"><button class="btn" id="f-wake" type="button">Wake</button>
+      <button class="btn" id="f-sleep" type="button">Sleep</button>
+      <button class="btn quiet" id="f-reload" type="button">Reload</button></div>
+  </section>
+  <section class="card" data-id="pack" data-w="4" data-min="3"><h2>Persona pack</h2>
+    <p class="muted" id="f-pack"></p>
+    <div class="row"><input type="file" id="f-packfile" accept=".json,application/json" hidden>
+      <button class="btn" id="f-packbtn" type="button">Load a pack…</button></div>
+    <p class="hint" style="margin-top:8px">A pack exported from the Facet app (Studio). It replaces the personas on this screen and stays through deploys.</p>
+  </section>
+  </div>
+</div>
+<div id="face-msg" role="status"></div>
+<div id="tab-people">
+  <div class="keybar" id="p-keyask">
+    <span id="p-keystate"></span>
+    <input type="password" id="p-key" placeholder="the tool server's admin key" autocomplete="off">
+    <button class="btn" id="p-key-save" type="button">Save key</button>
+    <span>Kept in this browser only. It's the file <code>admin-key</code> in the main tool server's settings folder: <code>~/.config/facet-mcp</code>, or <code>mcp-server</code> on an older one.</span>
+  </div>
+  <div class="keybar" id="p-keyok" hidden>
+    <span>Admin key saved in this browser.</span>
+    <a href="#" id="p-key-change">Change</a> · <a href="#" id="p-key-forget">Forget</a>
+  </div>
+  <iframe id="people-frame" title="People"></iframe>
+</div>
+<div class="page" id="tab-models">
+  <div class="grid">
+  <section class="card" data-id="needs" data-w="12" data-min="10"><h2>What piFacet needs</h2>
+    <div id="m-expected"><p class="muted">…</p></div>
+    <p class="hint" id="m-msg" style="margin-top:8px"></p></section>
+  <section class="card" data-id="when" data-w="5" data-min="4"><h2>When they load</h2>
+    <label>The Pi's own models and tool server <select id="m-load"><option value="needed">Only when the main server is away</option><option value="always">Always loaded</option></select></label>
+    <p class="hint" id="m-gate" style="margin:6px 0 0"></p></section>
+  <section class="card" data-id="list" data-w="7" data-min="5"><h2>Model list</h2><div id="m-served"></div></section>
+  <section class="card" data-id="services" data-w="5" data-min="4"><h2>Services</h2><div id="m-services"></div></section>
+  <section class="card" data-id="files" data-w="12" data-min="10"><h2>Other model files</h2>
+    <p class="hint" style="margin:0 0 8px">In <code>~/models/gguf</code>, not needed by anything above. Ones a running service has open can't be removed.</p>
+    <div id="m-others"></div></section>
+  </div>
+</div>
+<div id="tab-sensors"><iframe id="sensors-frame" title="Sensors" loading="lazy"></iframe></div>
+<div id="tab-camera"><iframe id="cam-frame" title="Camera" loading="lazy"></iframe></div>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const tabs = ["pi", "face", "people", "models", "sensors", "camera"];
+  let loaded = false;
+  function show() {
+    const t = tabs.includes(location.hash.slice(1)) ? location.hash.slice(1) : "pi";
+    for (const x of tabs) document.body.classList.toggle("tab-" + x, x === t);
+    for (const a of document.querySelectorAll("nav.tabs a"))
+      if (a.hash === "#" + t) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    if (t === "camera" && !$("cam-frame").src) camera();
+    if (t === "sensors" && !$("sensors-frame").src) $("sensors-frame").src = "sensors";
+    if (t === "face") { load(!loaded); wake(); music(); }
+    if (t === "people" && !$("people-frame").src) people();
+  }
+  addEventListener("hashchange", show);
+  $("camera-reset").onclick = () => $("cam-frame").contentWindow?.postMessage("reset-layout", "*");
+  $("sensors-reset").onclick = () => $("sensors-frame").contentDocument?.getElementById("layoutReset")?.click();
+
+  // The camera's own page, by its address: a second .local lookup fails on some computers.
+  async function camera() {
+    let ip = "";
+    try { ip = (await call("/api/face")).camera?.ip || ""; } catch {}
+    $("cam-frame").src = `http://${ip || location.hostname}:8081/?embed`;
+  }
+  // People: the web app's own People page (/app/people.html), on the Pi's tool server through this
+  // dashboard (/faces, /voices pass through), pictures from the Pi camera. It reads the face app's
+  // settings from this origin's localStorage: the tool server (here) and the admin key typed below.
+  const SETTINGS = "facet.settings";
+  function peopleSettings(key) {
+    const s = JSON.parse(localStorage.getItem(SETTINGS) || "{}");
+    s.toolServers = [{ url: `${location.origin}/voice/sse`, key: "" }];
+    if (key !== undefined) s.adminKey = key;
+    localStorage.setItem(SETTINGS, JSON.stringify(s));
+    return s;
+  }
+  // The key bar: just "saved" once a key works; the field again when there's none or it's refused.
+  function keybar(ask, note) {
+    $("p-keyask").hidden = !ask;
+    $("p-keyok").hidden = ask;
+    $("p-keystate").textContent = note || "Enter the admin key to see and change people:";
+  }
+  async function people() {
+    const s = peopleSettings();
+    if (!s.adminKey) keybar(true);
+    else {
+      keybar(false);
+      try {
+        const r = await fetch("/faces", { headers: { Authorization: "Bearer " + s.adminKey } });
+        if (r.status === 401) keybar(true, "The saved key wasn't accepted. Enter it again:");
+      } catch { /* the tool server isn't answering: the page below says so */ }
+    }
+    $("people-frame").src = `/app/people.html?embed=1&snap=${encodeURIComponent(location.origin + "/eye/capture")}&r=${Date.now()}`;
+  }
+  $("p-key-save").onclick = () => { peopleSettings($("p-key").value.trim()); $("p-key").value = ""; people(); };
+  $("p-key").onkeydown = e => { if (e.key === "Enter") $("p-key-save").click(); };
+  $("p-key-change").onclick = e => { e.preventDefault(); keybar(true, "Enter the new admin key:"); $("p-key").focus(); };
+  $("p-key-forget").onclick = e => { e.preventDefault(); peopleSettings(""); people(); };
+  let msgTimer;
+  const msg = (text, err) => { clearTimeout(msgTimer); msgTimer = setTimeout(() => { $("face-msg").textContent = ""; }, err ? 20000 : 8000); $("face-msg").textContent = text; $("face-msg").classList.toggle("err", !!err); };
+  async function call(path, body, raw) {
+    const r = await fetch(path, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: raw ? body : JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || "answered " + r.status);
+    return j;
+  }
+  const urls = list => (list || []).map(x => x.url || x).join("\n");
+  async function load(fill) {
+    let d;
+    try { d = await call("/api/face"); } catch (e) { msg(e.message, true); return; }
+    const p = d.pack, f = d.face;
+    $("f-pack").textContent = `${p.personas.length} personas${p.custom ? ", from a loaded pack" : ", the built-in pack"}.`;
+    $("f-servers-hint").textContent = "Empty: the pack's " + (p.servers.join(", ") || "(none)");
+    $("f-tools-hint").textContent = "Empty: the pack's " + (p.tools || "(none)");
+    $("f-state").textContent = f ? (f.awake ? "Awake. " : "Asleep. ") + "Showing on the screen now." : d.face_error;
+    $("f-camnote").textContent = d.camera ? `The camera ("${d.camera.name}") is in ${d.camera.room ? "the " + d.camera.room : "no room yet"}.` : (d.camera_error || "");
+    if (!fill || !f) return;
+    loaded = true;
+    const s = f.settings || {};
+    $("f-name").value = s.facetName || ""; $("f-room").value = s.facetRoom || ""; $("f-home").value = s.home || "";
+    $("f-servers").value = urls(s.servers); $("f-fallback").checked = !!s.fallback; $("f-tools").value = urls(s.toolServers);
+    const sel = $("f-persona"); sel.replaceChildren(...p.personas.filter(x => x.available).map(x => new Option(x.name, x.id)));
+    $("f-shown").replaceChildren(...p.personas.map(x => {
+      const l = document.createElement("label"); l.className = "check";
+      const c = document.createElement("input"); c.type = "checkbox"; c.value = x.id; c.checked = x.available;
+      l.append(c, " " + x.name); return l;
+    }));
+    sel.value = f.persona || p.default;
+    fillDevice(f.local || {}, p, d.brightness);
+    msg("");
+  }
+  // Sound, display and idle lines: this device's own settings (the face app's "This computer").
+  function fillDevice(l, p, bright) {
+    const pct = (v, d) => Math.round(Number(v ?? d) * 100);
+    $("d-vol").value = pct(l["facet.volume"], 1); $("d-ivol").value = pct(l["facet.idleVolume"], 1);
+    $("d-captions").checked = l["facet.captions"] !== "0";
+    $("d-followup").checked = l["facet.followup"] !== "0";
+    $("d-smalltalk").checked = l["facet.smalltalk"] !== "0";
+    $("d-switch").value = l["facet.switch"] === "fade" ? "fade" : "swipe";
+    $("d-gifs").value = ["g", "pg", "pg-13", "r", "off"].includes(l["facet.gifs"]) ? l["facet.gifs"] : "g";
+    $("d-tools").value = ["all", "few", "none"].includes(l["facet.toolsMode"]) ? l["facet.toolsMode"] : (p.toolsMode || "all");
+    $("d-bright").disabled = bright == null; $("d-bright").value = bright ?? 100;
+    let idle = {}; try { idle = JSON.parse(l["facet.idle"] || "null") || {}; } catch { }
+    const def = p.idle || {}, q = idle.quiet_hours || def.quiet_hours || {};
+    $("d-idle").checked = idle.enabled ?? def.enabled ?? true;
+    $("d-idle-min").value = idle.min_minutes ?? def.min_minutes ?? 5; $("d-idle-max").value = idle.max_minutes ?? def.max_minutes ?? 15;
+    $("d-quiet").checked = !!q.enabled; $("d-quiet-start").value = q.start || "22:00"; $("d-quiet-end").value = q.end || "08:00";
+    outs();
+  }
+  function outs() {
+    $("d-vol-out").textContent = $("d-vol").value + "%"; $("d-ivol-out").textContent = $("d-ivol").value + "%";
+    $("d-bright-out").textContent = $("d-bright").disabled ? "no backlight" : $("d-bright").value + "%";
+    $("d-idle-more").hidden = !$("d-idle").checked; $("d-quiet-times").hidden = !$("d-quiet").checked;
+  }
+  const dmsg = (t, err) => { $("d-msg").textContent = t; $("d-msg").classList.toggle("err", !!err); };
+  async function device(body, said) {
+    try { await call("/api/face/device", body); dmsg(said); } catch (e) { dmsg(e.message, true); }
+  }
+  for (const id of ["d-vol", "d-ivol", "d-bright"]) $(id).oninput = outs;
+  $("d-vol").onchange = () => device({ volume: +$("d-vol").value }, `Volume ${$("d-vol").value}%.`);
+  $("d-ivol").onchange = () => device({ idleVolume: +$("d-ivol").value }, `Idle lines at ${$("d-ivol").value}% of the volume.`);
+  $("d-bright").onchange = () => device({ brightness: +$("d-bright").value }, `Brightness ${$("d-bright").value}%.`);
+  $("d-captions").onchange = () => device({ captions: $("d-captions").checked }, $("d-captions").checked ? "Captions on." : "Captions off.");
+  $("d-smalltalk").onchange = () => device({ smalltalk: $("d-smalltalk").checked }, $("d-smalltalk").checked ? "It makes small talk now and then." : "No more small talk.");
+  $("d-followup").onchange = () => device({ followup: $("d-followup").checked }, $("d-followup").checked ? "It keeps listening after a question." : "It stops listening after each answer.");
+  $("d-switch").onchange = () => device({ switch: $("d-switch").value }, "Persona change: " + $("d-switch").selectedOptions[0].text + ".");
+  $("d-gifs").onchange = () => device({ gifs: $("d-gifs").value }, "GIFs: " + $("d-gifs").selectedOptions[0].text + ".");
+  $("d-tools").onchange = () => device({ toolsMode: $("d-tools").value }, "Tools: " + $("d-tools").selectedOptions[0].text + ".");
+  function saveIdle() {
+    outs();
+    const lo = Math.max(1, +$("d-idle-min").value || 5), hi = Math.max(lo, +$("d-idle-max").value || lo);
+    device({ idle: { enabled: $("d-idle").checked, min_minutes: lo, max_minutes: hi,
+      quiet_hours: { enabled: $("d-quiet").checked, start: $("d-quiet-start").value, end: $("d-quiet-end").value } } },
+      !$("d-idle").checked ? "No idle lines." : `An idle line every ${lo === hi ? lo : lo + " to " + hi} minutes` +
+      ($("d-quiet").checked ? `, quiet from ${$("d-quiet-start").value} to ${$("d-quiet-end").value}.` : "."));
+  }
+  for (const id of ["d-idle", "d-idle-min", "d-idle-max", "d-quiet", "d-quiet-start", "d-quiet-end"]) $(id).onchange = saveIdle;
+  for (const b of document.querySelectorAll(".f-save")) b.onclick = async () => {
+    msg("Saving…");
+    try {
+      const r = await call("/api/face", { facetName: $("f-name").value, facetRoom: $("f-room").value, home: $("f-home").value,
+        servers: $("f-servers").value, fallback: $("f-fallback").checked, toolServers: $("f-tools").value,
+        persona: $("f-persona").value, cameraRoom: $("f-camroom").checked });
+      msg("Saved: the face is reloading." + (r.note || ""));
+      setTimeout(() => load(true), 4000);
+    } catch (e) { msg(e.message, true); }
+  };
+  // Music: what's on is asked every 3 s while the tab shows; the sliders keep still while they're held.
+  let musicTimer = null, musicOn = null, volHeld = 0, volTimer = null;
+  const song = (s) => s ? (s.artist ? `${s.title}, ${s.artist}` : s.title) : "";
+  const mmss = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  function showMusic(m) {
+    musicOn = m;
+    const off = m.available === undefined;
+    $("mu-now").textContent = m.now ? `${song(m.now)}${m.paused ? " (paused)" : ""}` : m.on ? "Starting…" : off ? "The face isn't showing music yet: reload it." : "Nothing playing.";
+    $("mu-next").textContent = m.hosting ? `On the air. Next: ${song(m.next)}` : [m.length ? `${mmss(m.at)} of ${mmss(m.length)}` : "", m.now && m.next ? `Next: ${song(m.next)}` : ""].filter(Boolean).join(". ");
+    $("mu-btns").hidden = !m.on;
+    $("mu-pause").textContent = m.paused ? "Resume" : "Pause";
+    if (m.message !== undefined) $("mu-msg").textContent = m.message || (m.available ? `${m.songs} songs. Empty: plays anything.` : "The face finds the music when it's awake.");
+    if (Date.now() > volHeld && m.volume !== undefined) $("mu-vol").value = Math.round(m.volume * 100);
+    if (document.activeElement !== $("mu-host") && m.host) $("mu-host").value = m.host;
+    $("mu-vol-out").textContent = $("mu-vol").value + "%";
+  }
+  async function music(body) {
+    clearTimeout(musicTimer);
+    if (!body && !document.body.classList.contains("tab-face")) return;
+    if (!body) copy();
+    try { showMusic(await call("/api/face/music", body)); } catch (e) { $("mu-msg").textContent = e.message; }
+    clearTimeout(musicTimer); musicTimer = setTimeout(music, 3000);
+  }
+  // The copies of the main server's songs, kept by this Pi's tool server.
+  let copyNow = null;
+  const songsN = (n) => `${n} song${n === 1 ? "" : "s"}`;
+  const mb = (b) => b < 1e9 ? `${Math.max(1, Math.round(b / 1e6))} MB` : `${(b / 1e9).toFixed(1)} GB`;
+  function showCopy(c) {
+    copyNow = c;
+    $("mu-copy").hidden = !c.available;
+    $("mc-on").checked = c.on;
+    $("mc-limit").hidden = !c.on;
+    if (![...$("mc-gb").options].some((o) => +o.value === c.gb)) $("mc-gb").add(new Option(`${c.gb} GB`, c.gb));
+    if (document.activeElement !== $("mc-gb")) $("mc-gb").value = c.gb;
+    $("mc-said").textContent = !c.on ? (c.songs ? "Removing the copies." : "") : [c.songs || !c.busy ? `${songsN(c.songs)} here${c.songs ? ", " + mb(c.bytes) : ""}.` : "Looking for songs.",
+      c.busy && c.toGo ? `${songsN(c.toGo)} to go.` : "", c.tooMuch ? `${songsN(c.tooMuch)} left out: over the limit.` : "", c.problem || ""].filter(Boolean).join(" ");
+  }
+  async function copy(body) {
+    try { showCopy(await call("/api/music/copy", body)); }
+    catch (e) { if (copyNow) showCopy(copyNow); $("mc-said").textContent = e.message; }
+  }
+  $("mc-on").onchange = () => {
+    if (!$("mc-on").checked && copyNow?.songs && !confirm("Stop keeping copies? The copies on this Pi are removed. The main server's songs stay.")) { $("mc-on").checked = true; return; }
+    copy({ on: $("mc-on").checked });
+  };
+  $("mc-gb").onchange = () => { $("mc-gb").blur(); copy({ gb: +$("mc-gb").value }); };
+  $("mu-form").onsubmit = (e) => { e.preventDefault(); music({ action: "play", query: $("mu-q").value.trim() }); };
+  $("mu-prev").onclick = () => music({ action: "previous" });
+  $("mu-pause").onclick = () => music({ action: musicOn?.paused ? "resume" : "pause" });
+  $("mu-skip").onclick = () => music({ action: "next" });
+  $("mu-stop").onclick = () => music({ action: "stop" });
+  async function saveMusic() {
+    clearTimeout(volTimer); volTimer = null;
+    try { await call("/api/face/device", { music: { volume: +$("mu-vol").value, host: $("mu-host").value } }); } catch (e) { $("mu-msg").textContent = e.message; }
+  }
+  // Heard while it's dragged; a touch screen doesn't focus a slider, so the time says it's in use.
+  $("mu-vol").oninput = () => { volHeld = Date.now() + 4000; $("mu-vol-out").textContent = $("mu-vol").value + "%"; volTimer ||= setTimeout(saveMusic, 150); };
+  $("mu-vol").onchange = saveMusic;
+  $("mu-host").onchange = () => { $("mu-host").blur(); saveMusic(); };
+  // Wake word: saved as each thing changes; how it's doing is asked again every 2 s while the tab shows.
+  let wakeTimer = null, wakeShown = "", wakeSaid = null;
+  async function wake() {
+    clearTimeout(wakeTimer);
+    if (!document.body.classList.contains("tab-face")) return;
+    let w = null;
+    try { w = await call("/api/face/wake"); } catch { }
+    wakeTimer = setTimeout(wake, 2000);
+    if (!w) return;
+    $("w-missing").hidden = w.model;
+    $("w-on").disabled = !w.model && !w.enabled;
+    $("w-more").hidden = !w.enabled;
+    const key = JSON.stringify([w.enabled, w.asleep, w.sensitivity, w.personas]);
+    if (key !== wakeShown && !$("w-names").contains(document.activeElement)) {
+      wakeShown = key;
+      $("w-on").checked = w.enabled; $("w-asleep").checked = w.asleep; $("w-level").value = w.sensitivity;
+      $("w-names").replaceChildren(...w.personas.map(p => {
+        const box = document.createElement("div"), l = document.createElement("label"), c = document.createElement("input"), i = document.createElement("input");
+        l.className = "check"; c.type = "checkbox"; c.checked = p.on; i.disabled = !p.on;
+        c.onchange = () => saveWake({ listen: { [p.id]: c.checked } }, c.checked ? `It answers to ${p.name}.` : `It won't answer to ${p.name}.`);
+        i.setAttribute("aria-label", `How ${p.name} is said`); i.style.margin = "0 0 10px";
+        i.type = "text"; i.maxLength = 80; i.value = p.own; i.placeholder = p.usual;
+        i.onchange = () => saveWake({ names: { [p.id]: i.value } }, i.value.trim() ? `Listening for "Hey ${i.value.trim()}".` : `Back to the usual way to say ${p.name}.`);
+        l.append(c, " Hey " + p.name); box.append(l, i); return box;
+      }));
+    }
+    const heard = w.last ? ` Last heard: ${w.last.name}, ${w.last.ago < 60 ? w.last.ago + " s" : w.last.ago < 3600 ? Math.round(w.last.ago / 60) + " min" : Math.round(w.last.ago / 3600) + " h"} ago.` : "";
+    const how = !w.model ? "" : !w.service ? "The wake word service isn't running: restart it on the Models tab." : w.error ? "It couldn't start: " + w.error
+      : !w.enabled ? "Off." : !w.personas.some(p => p.on) ? "Nobody is ticked, so it isn't listening for anyone." : w.listening ? "Listening now." + heard : !w.asleep ? "Not listening: the face is asleep, or has no microphone." + heard : "No sound from the face yet: is the microphone plugged in?" + heard;
+    $("w-state").textContent = wakeSaid && Date.now() < wakeSaid.until ? wakeSaid.text : how;
+    $("w-state").classList.toggle("err", !!(wakeSaid && Date.now() < wakeSaid.until && wakeSaid.err));
+  }
+  async function saveWake(body, said) {
+    try { await call("/api/face/wake", body); wakeSaid = { text: said, until: Date.now() + 4000 }; }
+    catch (e) { wakeSaid = { text: e.message, err: true, until: Date.now() + 8000 }; wakeShown = ""; }
+    wake();
+  }
+  $("w-on").onchange = () => saveWake({ enabled: $("w-on").checked }, $("w-on").checked ? "On: starting to listen." : "Off: it isn't listening for names.");
+  $("w-asleep").onchange = () => saveWake({ asleep: $("w-asleep").checked }, $("w-asleep").checked ? "A name wakes it." : "While it's asleep, only a touch wakes it.");
+  $("w-level").onchange = () => saveWake({ sensitivity: +$("w-level").value }, "Sensitivity: " + $("w-level").selectedOptions[0].text.split(":")[0].toLowerCase() + ".");
+  const act = (path, body, done) => async () => {
+    try { await call(path, body); msg(done); setTimeout(() => load(false), 2500); } catch (e) { msg(e.message, true); }
+  };
+  $("f-wake").onclick = act("/api/face/power", { on: true }, "Waking.");
+  $("f-sleep").onclick = act("/api/face/power", { on: false }, "Going to sleep.");
+  $("f-reload").onclick = act("/api/face/reload", {}, "Reloading the face.");
+  $("f-shown-save").onclick = async () => {
+    const hidden = [...document.querySelectorAll("#f-shown input")].filter(c => !c.checked).map(c => c.value);
+    try { const r = await call("/api/face/personas", { hidden }); msg(`${r.showing} personas on the screen: the face is reloading.` + (r.note || "")); setTimeout(() => load(true), 4000); }
+    catch (e) { msg(e.message, true); }
+  };
+  $("f-packbtn").onclick = () => $("f-packfile").click();
+  $("f-packfile").onchange = async () => {
+    const file = $("f-packfile").files[0]; if (!file) return;
+    msg(`Loading ${file.name}…`);
+    try { const r = await call("/api/face/pack", await file.text(), true); msg(`Loaded ${r.personas} personas.` + (r.note || "")); setTimeout(() => load(true), 4000); }
+    catch (e) { msg(e.message, true); }
+    $("f-packfile").value = "";
+  };
+  setInterval(() => document.body.classList.contains("tab-face") && load(false), 10000);
+  show();
+})();
+</script>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+const GB = b => (b / 2 ** 30).toFixed(b < 10 * 2 ** 30 ? 2 : 1);
+const size = b => b >= 2 ** 30 ? GB(b) + " GB" : b >= 2 ** 20 ? (b / 2 ** 20).toFixed(0) + " MB" : (b / 1024).toFixed(0) + " KB";
+const rate = b => b >= 2 ** 20 ? (b / 2 ** 20).toFixed(1) + " MB/s" : (b / 1024).toFixed(1) + " KB/s";
+const pct = (a, b) => b ? Math.round(100 * a / b) : 0;
+function span(s) {
+  s = Math.floor(s); const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+  return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : m ? `${m}m` : `${s}s`;
+}
+function ago(t) {
+  if (!t) return "never";
+  const s = (Date.now() - (typeof t === "number" ? t * 1000 : Date.parse(t))) / 1000;
+  return s < 5 ? "just now" : span(s) + " ago";
+}
+const clock = t => new Date(t * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+const pill = (cls, text) => `<span class="pill ${cls}">${esc(text)}</span>`;
+
+// One single-series line chart: 2px line, hairline grid, crosshair + tooltip on hover.
+function lineChart(el, points, {min, max, unit, digits = 0}) {
+  const w = el.clientWidth || 300, h = el.clientHeight || 150, L = 34, R = 8, T = 8, B = 20;
+  if (!points.length) { el.innerHTML = `<div class="empty">Collecting…</div>`; return; }
+  const t0 = points[0][0], t1 = Math.max(points[points.length - 1][0], t0 + 1);
+  const x = t => L + (t - t0) / (t1 - t0) * (w - L - R);
+  const y = v => T + (1 - (Math.min(max, Math.max(min, v)) - min) / (max - min)) * (h - T - B);
+  const ticks = [0, 0.25, 0.5, 0.75, 1].map(f => min + f * (max - min));
+  const grid = ticks.map(v => `<line x1="${L}" x2="${w - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--${v === min ? "axis" : "grid"})" stroke-width="1"/>
+    <text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${Math.round(v)}${unit}</text>`).join("");
+  const times = [t0, (t0 + t1) / 2, t1].map((t, i) =>
+    `<text x="${x(t)}" y="${h - 4}" text-anchor="${["start", "middle", "end"][i]}">${clock(t)}</text>`).join("");
+  const d = points.map((p, i) => `${i ? "L" : "M"}${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join("");
+  el.innerHTML = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="line chart">${grid}${times}
+    <path d="${d}" fill="none" stroke="var(--series)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+    <g class="hover" style="display:none"><line y1="${T}" y2="${h - B}" stroke="var(--axis)" stroke-width="1"/>
+      <circle r="4.5" fill="var(--series)" stroke="var(--surface)" stroke-width="2"/></g>
+    <rect x="${L}" y="0" width="${w - L - R}" height="${h}" fill="transparent"/></svg><div class="tip"></div>`;
+  const svg = el.querySelector("svg"), g = svg.querySelector(".hover"), tip = el.querySelector(".tip");
+  svg.querySelector("rect").addEventListener("mousemove", e => {
+    const r = svg.getBoundingClientRect(), mx = (e.clientX - r.left) * w / r.width;
+    const t = t0 + (mx - L) / (w - L - R) * (t1 - t0);
+    let best = points[0];
+    for (const p of points) if (Math.abs(p[0] - t) < Math.abs(best[0] - t)) best = p;
+    const px = x(best[0]), py = y(best[1]);
+    g.style.display = ""; g.querySelector("line").setAttribute("x1", px); g.querySelector("line").setAttribute("x2", px);
+    g.querySelector("circle").setAttribute("cx", px); g.querySelector("circle").setAttribute("cy", py);
+    tip.style.display = "block"; tip.style.left = px / w * r.width + "px"; tip.style.top = (py / h * r.height - 8) + "px";
+    tip.textContent = `${clock(best[0])}  ${best[1].toFixed(digits)}${unit}`;
+  });
+  svg.querySelector("rect").addEventListener("mouseleave", () => { g.style.display = "none"; tip.style.display = "none"; });
+}
+
+const KIND = {vlm: "Chat + vision", embedding: "Embeddings", audio_stt: "Speech to text", audio_tts: "Text to speech"};
+
+function render(s) {
+  const mem = s.memory, z = s.zram;
+  $("t-cpu").innerHTML = `${Math.round(s.cpu)}<small>%</small>`;
+  $("t-cpu-n").textContent = `load ${s.load.map(v => v.toFixed(2)).join(" · ")}${s.clock_mhz ? ` · ${s.clock_mhz} MHz` : ""}`;
+  $("m-cpu").style.width = Math.min(100, s.cpu) + "%";
+  $("t-mem").innerHTML = `${GB(mem.used)}<small>of ${GB(mem.total)} GB</small>`;
+  $("t-mem-n").textContent = `${pct(mem.used, mem.total)}% used · ${GB(mem.available)} GB available`;
+  $("m-mem").style.width = pct(mem.used, mem.total) + "%";
+  $("t-temp").innerHTML = `${s.temp.toFixed(1)}<small>°C</small>`;
+  const power = s.power || {now: [], since_boot: []};
+  $("t-temp-n").innerHTML = power.now.length ? pill("bad", power.now.join(", "))
+    : `${s.fan != null ? `fan ${s.fan} rpm · ` : ""}no throttling`;
+  $("t-up").textContent = span(s.uptime);
+  $("t-up-n").textContent = `since ${new Date((s.time - s.uptime) * 1000).toLocaleString([], {dateStyle: "medium", timeStyle: "short"})}`;
+
+  const H = s.history;
+  const temps = H.map(p => p[3]);
+  const tmin = Math.min(30, Math.floor((Math.min(...temps) - 5) / 10) * 10);
+  const tmax = tmin + Math.max(60, Math.ceil((Math.max(...temps) + 5 - tmin) / 20) * 20);   // ticks land on whole 5s
+  lineChart($("c-cpu"), H.map(p => [p[0], p[1]]), {min: 0, max: 100, unit: "%"});
+  lineChart($("c-mem"), H.map(p => [p[0], p[2]]), {min: 0, max: 100, unit: "%", digits: 1});
+  lineChart($("c-temp"), H.map(p => [p[0], p[3]]), {min: tmin, max: tmax, unit: "°", digits: 1});
+  $("c-cpu-now").textContent = Math.round(s.cpu) + "%";
+  $("c-mem-now").textContent = pct(mem.used, mem.total) + "%";
+  $("c-temp-now").textContent = s.temp.toFixed(1) + "°C";
+  if ($("hist-table").closest("details").open) {
+    const rows = H.filter((p, i) => i === H.length - 1 || Math.floor(p[0] / 60) !== Math.floor(H[i + 1][0] / 60));
+    $("hist-table").innerHTML = `<table><tr><th>Time</th><th class="num">CPU %</th><th class="num">Memory %</th><th class="num">Temp °C</th></tr>` +
+      rows.reverse().map(p => `<tr><td>${clock(p[0])}</td><td class="num">${p[1]}</td><td class="num">${p[2]}</td><td class="num">${p[3]}</td></tr>`).join("") + "</table>";
+  }
+
+  $("cores").innerHTML = s.cores.map((c, i) => `<div class="core"><div class="lbl">core ${i}<b>${Math.round(c)}%</b></div>
+    <div class="meter"><i style="width:${Math.min(100, c)}%"></i></div></div>`).join("");
+  $("mem-kv").innerHTML = [
+    ["Page cache", size(mem.cached)],
+    ["Swap (zram) used", `${size(s.swap.used)} of ${size(s.swap.total)}`],
+    z && z.compressed ? ["zram compression", `${size(z.stored)} → ${size(z.compressed)} (${(z.stored / z.compressed).toFixed(1)}×)`] : null,
+    ["Disk free", `${GB(s.disk.free)} of ${GB(s.disk.total)} GB`],
+  ].filter(Boolean).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
+
+  const M = s.models || {list: [], jobs: {}};
+  if (!M.list.length) $("models").innerHTML = `<div class="empty">${pill("bad", "Model hub not answering")}</div>`;
+  else $("models").innerHTML = `<table><tr><th>Model</th><th>Does</th><th>State</th><th class="num">Requests</th><th class="num">Avg time</th><th class="num">Last used</th></tr>` +
+    M.list.map(m => {
+      const j = M.jobs[m.job] || {};
+      const state = m.busy ? pill("busy", "Working") : m.loaded ? pill("good", "Loaded") : pill("", "Loads on first use");
+      return `<tr><td>${esc(m.id)}</td><td class="muted">${KIND[m.kind] || esc(m.kind)}</td><td>${state}</td>
+        <td class="num">${j.requests ?? "–"}${j.errors ? ` <span class="muted">(${j.errors} failed)</span>` : ""}</td>
+        <td class="num">${j.requests ? (j.seconds / j.requests).toFixed(2) + " s" : "–"}</td>
+        <td class="num muted">${j.last ? ago(j.last) : "–"}</td></tr>`;
+    }).join("") + `</table><div class="note muted" style="font-size:12px;margin-top:6px">Request counts are per job, ${s.cleared ? `since CLEAR (${ago(s.cleared)})` : `since the hub started ${M.since ? ago(M.since) : ""}`}.</div>`;
+
+  $("top").innerHTML = (s.top || []).length
+    ? `<table>` +
+      s.top.slice(0, 6).map((p) => `<tr><td>${esc(p.name)} <span class="muted">${p.pid}</span></td><td class="num">${p.cpu.toFixed(1)}%</td><td class="num">${size(p.rss)}</td></tr>`).join("") + "</table>"
+    : `<div class="empty">Nothing busy.</div>`;
+  $("services").innerHTML = `<table><tr><th>Service</th><th>State</th><th class="num">Memory</th><th class="num">Up for</th><th class="num">Restarts</th></tr>` +
+    (s.services || []).map(v => {
+      const st = v.asleep ? pill("", "Asleep") : v.state !== "active" ? pill("bad", v.state === "activating" ? "Starting" : "Stopped")
+        : v.healthy ? pill("good", "Running") : pill("warn", "Running, not answering");
+      return `<tr><td>${esc(v.label)} <span class="muted">${esc(v.unit)} · ${esc(v.serves)}</span></td><td>${st}</td>
+        <td class="num">${v.memory ? size(v.memory) : "–"}</td><td class="num">${v.state !== "active" ? "–" : span(v.up_for)}</td>
+        <td class="num">${v.restarts}</td></tr>`;
+    }).join("") + "</table>";
+
+  const nets = Object.entries(s.net || {}).filter(([k, v]) => v.rx || v.tx || k.startsWith("wlan") || k.startsWith("eth"));
+  $("power-kv").innerHTML = [
+    ["Power now", power.now.length ? pill("bad", power.now.join(", ")) : pill("good", "OK")],
+    ["Since boot", power.since_boot.length ? pill("warn", power.since_boot.join(", ")) : pill("good", "never throttled")],
+    ["CPU clock", s.clock_mhz ? s.clock_mhz + " MHz" : "–"],
+    s.fan != null ? ["Fan", s.fan + " rpm"] : null,
+    ...nets.map(([k, v]) => [k, `↓ ${rate(v.rx)} · ↑ ${rate(v.tx)}`]),
+  ].filter(Boolean).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join("");
+
+  const mcp = s.mcp;
+  const mcpRests = (s.services || []).some(v => v.unit === "mcp-server" && v.asleep);
+  if (!mcp) { $("mcp-tools").innerHTML = $("mcp-recent").innerHTML = `<div class="empty">${mcpRests ? pill("", "Asleep: the main tool server is answering") : pill("bad", "MCP server not answering")}</div>`; }
+  else {
+    $("mcp-tools").innerHTML = mcp.tools.length ? `<div class="muted" style="font-size:12px;margin-bottom:6px">${mcp.calls} calls, ${mcp.errors} failed, since ${s.cleared ? "CLEAR, " : ""}${ago(mcp.since)}</div>
+      <table><tr><th>Tool</th><th class="num">Calls</th><th class="num">Failed</th><th class="num">Avg</th><th class="num">Last</th></tr>` +
+      mcp.tools.map(t => `<tr><td>${esc(t.tool)}</td><td class="num">${t.calls}</td><td class="num">${t.errors}</td><td class="num">${t.avgMs} ms</td><td class="num muted">${ago(t.last)}</td></tr>`).join("") + "</table>"
+      : `<div class="empty">No tool calls since ${s.cleared ? "CLEAR" : "the server started"} ${ago(mcp.since)}.</div>`;
+    $("mcp-recent").innerHTML = mcp.recent.length ? `<table><tr><th>When</th><th>Tool</th><th>Profile</th><th class="num">Time</th><th>Result</th></tr>` +
+      mcp.recent.map(r => `<tr><td class="muted">${ago(r.at)}</td><td>${esc(r.tool)}</td><td class="muted">${esc(r.profile)}</td><td class="num">${r.ms} ms</td>
+        <td>${r.error ? pill("bad", "Failed") : pill("good", "OK")}</td></tr>`).join("") + "</table>"
+      : `<div class="empty">Nothing yet.</div>`;
+  }
+}
+
+let data = null;
+/* cards.js (facet/dashboards, by sync.py) */
+// ---- cards: fold by the heading, drag by the grip, size by the corner; remembered in this browser --
+const sumText = (id) => (document.getElementById(id)?.textContent || "").replace(/\s+/g, " ").trim();
+const sumKv = (id, k) => { const b = [...(document.getElementById(id)?.querySelectorAll("b") || [])].find((x) => x.textContent === k); return b?.nextElementSibling?.textContent || ""; };
+// sums: card id → a function giving what that card says in a few words, shown on its folded heading
+// Cards go in order, each as high up as it fits, on 12 columns. A card nobody sized takes data-w
+// columns (up to 2 fewer when that lets it sit much higher) and then stretches over any space left
+// around it; one sized by its corner keeps that size (double-click the corner: automatic again).
+// A page with more than one set of cards names each one's grid, and gets reset() back for its button.
+function cardLayout(key, onChange, sums = {}, grid = null) {
+  const GAP = 14, COLS = 12;
+  const alone = !grid;
+  grid ||= document.querySelector(".grid");
+  const own = [...grid.querySelectorAll(":scope > .card[data-id]")];          // the page's own order
+  const layout = (() => { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; } })();
+  const save = () => localStorage.setItem(key, JSON.stringify(layout));
+  const byId = new Map(own.map((c) => [c.dataset.id, c]));
+  let cards = [], placed = new Map(), dragged = null, sizing = false;
+  const slot = Object.assign(document.createElement("div"), { className: "slot", hidden: true });
+  grid.append(slot);
+  const arrange = () => {
+    cards = (layout.order || []).map((id) => byId.get(id)).filter(Boolean);
+    for (const c of own) if (!cards.includes(c)) cards.splice(own.indexOf(c), 0, c);      // cards added since
+  };
+  const put = (c, k, v) => { if (c.style[k] !== v) c.style[k] = v; };
+
+  function pack() {
+    const W = grid.clientWidth;
+    if (!W) return;                                          // in a hidden tab
+    const col = (W + GAP) / COLS, px = (n) => n * col - GAP;
+    const span = (n) => W < 560 ? (n <= 3 ? 6 : COLS) : W < 900 ? (n <= 6 ? 6 : COLS) : n;
+    const seen = cards.filter((c) => !c.hidden), folded = (c) => c.classList.contains("folded");
+    const heights = (list) => {                              // [card, columns] → its own height at that width
+      for (const [c, w] of list) { c.style.width = px(w) + "px"; c.style.height = "auto"; }
+      return list.map(([c]) => c.offsetHeight);
+    };
+    grid.classList.add("measuring");
+    const size = (c) => (layout.size || {})[c.dataset.id];
+    for (const c of seen) c.classList.toggle("sized", !!size(c));
+    const want = seen.map((c) => span(size(c)?.w || +c.dataset.w)), tall = heights(seen.map((c, i) => [c, want[i]]));
+    const bottom = Array(COLS).fill(0), at = new Map();
+    seen.forEach((c, i) => {
+      const spot = (w) => {
+        let best = null;
+        for (let x = 0; x + w <= COLS; x++) { const y = Math.max(...bottom.slice(x, x + w)); if (!best || y < best.y - 24) best = { x, y, w }; }
+        for (const b of [...bottom, ...[...at.values()].map((q) => q.y)]) if (b > best.y && b - best.y <= 24) best.y = b;      // in line with a neighbour that starts or ends about there
+        return best;
+      };
+      let p = spot(want[i]), h = tall[i];
+      if (!size(c) && W >= 900) for (let w = want[i] - 1; w >= Math.max(+c.dataset.min, want[i] - 2); w--) { const q = spot(w); if (q.y < p.y - 120) p = q; }
+      if (p.w !== want[i]) h = heights([[c, p.w]])[0];
+      if (size(c) && !folded(c)) h = Math.max(h, size(c).h);
+      p.h = h; p.fixed = !!size(c) || folded(c);
+      at.set(c, p);
+      for (let x = p.x; x < p.x + p.w; x++) bottom[x] = p.y + h + GAP;
+    });
+    grid.classList.remove("measuring");
+    const all = [...at.values()], end = Math.max(0, ...bottom);
+    const free = (p, x, y, w, h) => !all.some((q) => q !== p && q.x < x + w && x < q.x + q.w && q.y < y + h + GAP && y < q.y + q.h + GAP);
+    for (const [c, p] of at) {                               // over the space left: down, then to the sides
+      if (p.fixed) continue;
+      const below = all.filter((q) => q !== p && q.x < p.x + p.w && p.x < q.x + q.w && q.y >= p.y + p.h);
+      const to = (below.length ? Math.min(...below.map((q) => q.y)) : end) - GAP;
+      if (below.length || to - p.y - p.h < 200 || "grow" in c.dataset || c.querySelector(":scope > .fill")) p.h = Math.max(p.h, to - p.y);
+      while (p.x + p.w < COLS && free(p, p.x + p.w, p.y, 1, p.h)) p.w++;
+      while (p.x > 0 && free(p, p.x - 1, p.y, 1, p.h)) { p.x--; p.w++; }
+    }
+    for (const [c, p] of at) {
+      put(c, "width", px(p.w) + "px"); put(c, "height", p.h + "px");
+      if (c !== dragged) { put(c, "left", p.x * col + "px"); put(c, "top", p.y + "px"); }
+    }
+    placed = at;
+    const d = dragged && at.get(dragged);
+    slot.hidden = !d;
+    if (d) Object.assign(slot.style, { left: d.x * col + "px", top: d.y + "px", width: px(d.w) + "px", height: d.h + "px" });
+    put(grid, "height", Math.max(0, end - GAP) + "px");
+  }
+  const changed = () => { pack(); if (onChange) onChange(); };
+
+  // follow one pointer from a press until it lets go
+  const follow = (e, move, done) => {
+    e.preventDefault();
+    const el = e.currentTarget; el.setPointerCapture(e.pointerId);
+    const stop = () => { el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", stop); el.removeEventListener("pointercancel", stop); done(); };
+    el.addEventListener("pointermove", move); el.addEventListener("pointerup", stop); el.addEventListener("pointercancel", stop);
+  };
+  for (const card of own) {
+    const h = card.querySelector(":scope > h2");
+    const grip = Object.assign(document.createElement("span"), { className: "grip", textContent: "⋮⋮", title: "Drag to move" });
+    h.prepend(grip);
+    const chev = Object.assign(document.createElement("span"), { className: "chev", textContent: "▾" });
+    h.append(chev);
+    for (const hh of card.querySelectorAll(":scope > h2"))
+      hh.insertBefore(Object.assign(document.createElement("span"), { className: "sum" }), hh.querySelector(":scope > .note") || (hh === h ? chev : null));
+    h.title = "Fold or unfold";
+    h.addEventListener("click", (e) => {
+      if (e.target === grip || e.target.closest("a, button, input")) return;
+      card.classList.toggle("folded");
+      sumUp();
+      layout.folded = own.filter((c) => c.classList.contains("folded")).map((c) => c.dataset.id);
+      save(); changed();
+    });
+    grip.addEventListener("pointerdown", (e) => {
+      if (e.button) return;
+      const r = card.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+      let last = null;
+      dragged = card; card.classList.add("dragging"); grid.classList.add("moving"); pack();
+      follow(e, (m) => {
+        if (m.clientY < 60) scrollBy(0, -14); else if (m.clientY > innerHeight - 60) scrollBy(0, 14);
+        const g = grid.getBoundingClientRect(), x = m.clientX - g.left, y = m.clientY - g.top, col = (g.width + GAP) / COLS;
+        card.style.left = x - dx + "px"; card.style.top = y - dy + "px";
+        const over = [...placed].find(([, p]) => x >= p.x * col && x < (p.x + p.w) * col && y >= p.y && y < p.y + p.h + GAP)?.[0] || null;
+        if (over === last) return;
+        last = over;
+        if (!over || over === card) return;
+        const to = cards.indexOf(over);                      // takes that card's place; the ones between move along
+        cards.splice(cards.indexOf(card), 1); cards.splice(to, 0, card);
+        pack();
+      }, () => {
+        dragged = null; card.classList.remove("dragging"); setTimeout(() => grid.classList.remove("moving"), 250);
+        layout.order = cards.map((c) => c.dataset.id);
+        save(); for (const c of cards) grid.append(c);       // reading order follows
+        changed();
+      });
+    });
+    const corner = Object.assign(document.createElement("span"), { className: "corner", title: "Drag to size; double-click for automatic" });
+    card.append(corner);
+    corner.addEventListener("pointerdown", (e) => {
+      if (e.button) return;
+      const p = placed.get(card), r = card.getBoundingClientRect(), ex = r.right - e.clientX, ey = r.bottom - e.clientY, x0 = e.clientX, y0 = e.clientY;
+      sizing = false;
+      follow(e, (m) => {
+        if (!sizing && Math.hypot(m.clientX - x0, m.clientY - y0) < 5) return;
+        sizing = true; card.classList.add("sizing");
+        const col = (grid.clientWidth + GAP) / COLS, w = Math.round((m.clientX + ex - r.left + GAP) / col);
+        const was = layout.size?.[card.dataset.id], least = Math.min(3, COLS - p.x);
+        (layout.size ||= {})[card.dataset.id] = {
+          w: grid.clientWidth < 900 ? was?.w || +card.dataset.w : Math.max(least, Math.min(COLS - p.x, w)),
+          h: Math.max(60, Math.round((m.clientY + ey - r.top) / 10) * 10) };
+        changed();
+      }, () => { card.classList.remove("sizing"); if (sizing) { save(); changed(); } sizing = false; });
+    });
+    corner.addEventListener("dblclick", () => { if (layout.size) delete layout.size[card.dataset.id]; save(); changed(); });
+  }
+  function sumUp() {
+    for (const c of own) {
+      if (!c.classList.contains("folded") || !sums[c.dataset.id]) continue;
+      // a card's function gives its heading's line, or {main, subs: [a line per sub-heading]}
+      let r = [];
+      try { r = sums[c.dataset.id](); } catch {}
+      const lines = r && !Array.isArray(r) && typeof r === "object" ? [r.main, ...(r.subs || [])] : [r];
+      const line = (parts) => [].concat(parts ?? []).map((p) => (p ?? "").toString().trim()).filter((p) => p && p !== "false").join("  ·  ");
+      c.querySelectorAll(":scope > h2 > .sum").forEach((el, i) => { el.textContent = line(lines[i]); });
+    }
+  }
+  arrange();
+  for (const c of cards) grid.append(c);
+  for (const c of own) c.classList.toggle("folded", (layout.folded || []).includes(c.dataset.id));
+  sumUp(); setInterval(sumUp, 1000);
+  const quiet = () => { if (!dragged && !sizing) pack(); };
+  setInterval(quiet, 1000);                                  // what's in a card grows and shrinks
+  grid.addEventListener("toggle", quiet, true);
+  new MutationObserver((ms) => { if (ms.some((m) => own.includes(m.target))) quiet(); }).observe(grid, { subtree: true, attributeFilter: ["hidden"] });
+  let width = 0;
+  new ResizeObserver(() => { if (grid.clientWidth !== width) { width = grid.clientWidth; changed(); } }).observe(grid);
+  const reset = () => {
+    localStorage.removeItem(key);
+    for (const k of Object.keys(layout)) delete layout[k];
+    arrange();
+    for (const c of cards) { c.classList.remove("folded"); grid.append(c); }
+    changed();
+  };
+  const button = alone && document.getElementById("layoutReset");
+  if (button) button.onclick = reset;
+  return { pack: quiet, reset };
+}
+/* end cards.js */
+const layouts = {};      // tab → its cards
+layouts.pi = cardLayout("pistats.layout2", () => { if (data && data.history) render(data); }, {
+  cpu: () => [sumText("t-cpu")], memory: () => [sumText("t-mem"), sumText("t-mem-n")], temperature: () => [sumText("t-temp"), sumText("t-temp-n")], uptime: () => [sumText("t-up")],
+  "cpu-last-30-min": () => ({ main: [sumText("c-cpu-now")], subs: [[document.querySelector("#top td")?.textContent.trim()]] }),
+  "memory-used-last-30-min": () => [sumText("c-mem-now")], "temperature-last-30-min": () => [sumText("c-temp-now")],
+  "power-and-network": () => [document.querySelector("#power-kv dd")?.textContent],
+}, document.querySelector("main .grid"));
+const chosen = (id) => $(id).selectedOptions[0]?.textContent, ticked = (id) => `${$(id).querySelectorAll("input[type=checkbox]:checked").length} of ${$(id).querySelectorAll("input[type=checkbox]").length}`;
+layouts.face = cardLayout("piface.layout", null, {
+  facet: () => [$("f-name").value, $("f-room").value, chosen("f-persona")], servers: () => [$("f-servers").value.split("\n")[0]],
+  personas: () => [ticked("f-shown")], wake: () => [$("w-on").checked ? "on" : "off"], sound: () => [`volume ${$("d-vol").value}%`], music: () => [sumText("mu-now")],
+  display: () => [`brightness ${$("d-bright").value}%`], idle: () => [$("d-idle").checked ? "on" : "off"], screen: () => [sumText("f-state")], pack: () => [sumText("f-pack")],
+}, document.querySelector("#tab-face .grid"));
+layouts.models = cardLayout("pimodels.layout", null, { needs: () => [sumText("m-msg")], when: () => [chosen("m-load")] }, document.querySelector("#tab-models .grid"));
+$("layoutReset").onclick = () => layouts[["face", "models"].find((x) => document.body.classList.contains("tab-" + x)) || "pi"].reset();
+
+// ---- CLEAR: counts and charts start again from now (kept on the Pi) ----
+$("clear").onclick = async () => {
+  const b = $("clear");
+  b.disabled = true; b.textContent = "Clearing…";
+  try { await fetch("api/clear", { method: "POST" }); await poll(); }
+  finally { b.disabled = false; b.textContent = "CLEAR"; }
+};
+
+let last = 0;
+async function poll() {
+  try {
+    const r = await fetch("api/stats", {cache: "no-store"});
+    data = await r.json(); last = Date.now();
+    if (data.history) render(data);
+  } catch (e) { /* the dot turns red below */ }
+  const stale = Date.now() - last > 10000;
+  $("dot").classList.toggle("stale", stale);
+  $("updated").textContent = last ? (stale ? `lost contact ${ago(last / 1000)}` : `live · updated ${new Date(last).toLocaleTimeString()}`) : "no data yet";
+}
+poll(); setInterval(poll, 2000);
+window.addEventListener("resize", () => data && render(data));
+$("hist-table").closest("details").addEventListener("toggle", () => data && render(data));
+</script>
+<script>
+// Models: what piFacet expects, a download for what's missing, what's serving, other files.
+(() => {
+  const SVC = { "llama-chat": "Chat (llama.cpp :8090)", "llama-embed": "Embeddings (llama.cpp :8091)",
+                modelgate: "Model server (:1234)", modelhub: "Speech models (:1235)", voiceprint: "Voiceprint (:8291)", "mcp-server": "Tool server (:8282)", wakeword: "Wake word (:8292)" };
+  const KIND = { vlm: "Chat, pictures via another server", llm: "Chat", embedding: "Embeddings",
+                 audio_stt: "Speech to text", audio_tts: "Text to speech" };
+  let timer = null, fresh = new Set();
+  $("m-load").onchange = async () => {
+    const v = $("m-load").value; $("m-load").blur();
+    try { await post("/api/models/load", { load: v }); $("m-gate").textContent = v === "always" ? "Loading them now." : "They'll be unloaded once they've been unused for 5 minutes."; }
+    catch (e) { $("m-gate").textContent = e.message; }
+  };
+  const note = (t, bad) => { $("m-msg").textContent = t || ""; $("m-msg").style.color = bad ? "var(--bad, #c33)" : ""; };
+  async function post(url, body) {
+    const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (!r.ok) throw new Error(await r.text() || r.statusText);
+    return r.json();
+  }
+  function state(m, job, svc) {
+    if (job && job.id === m.id && !job.finished) {
+      const p = job.total ? Math.min(100, 100 * job.done / job.total) : 0;
+      return `${job.unpacking ? "Unpacking…" : `Downloading ${size(job.done)}${job.total ? " of " + size(job.total) : ""}`}
+        <div class="bar"><i style="width:${job.unpacking ? 100 : p.toFixed(1)}%"></i></div>`;
+    }
+    if (job && job.id === m.id && job.error) return pill("bad", "Download failed") + `<div class="note">${esc(job.error)}</div>`;
+    if (!m.present) return pill("warn", "Missing");
+    if (fresh.has(m.id) && svc[m.service] !== "inactive") return pill("good", "Downloaded") + `<div class="note">Restart ${esc(m.service)} to use it.</div>`;
+    return pill("good", "Here") + (m.disk ? ` <span class="muted">${size(m.disk)}</span>` : "");
+  }
+  function action(m, job) {
+    const busy = job && !job.finished;
+    if (!m.present) return `<button class="btn" data-get="${m.id}" ${busy ? "disabled" : ""}>Download${m.size ? " " + size(m.size) : ""}</button>`;
+    if (fresh.has(m.id)) return `<button class="btn quiet" data-restart="${m.service}">Restart ${esc(m.service)}</button>`;
+    return "";
+  }
+  async function load() {
+    let d;
+    try { d = await (await fetch("/api/models")).json(); } catch { note("The dashboard didn't answer.", true); return; }
+    const job = d.job;
+    if (job && job.finished && !job.error && job.id !== "wake") fresh.add(job.id);   // the wake word picks its model up by itself
+    $("m-expected").innerHTML = `<table><tr><th>Does</th><th>Model</th><th>State</th><th></th></tr>` +
+      d.expected.map(m => `<tr><td>${esc(m.role)}</td><td>${esc(m.name)}<div class="note">${esc(m.note)}</div></td>
+        <td>${state(m, job, d.services)}</td><td class="num">${action(m, job)}</td></tr>`).join("") + "</table>";
+    const missing = d.expected.filter(m => !m.present).length;
+    if (!$("m-msg").dataset.hold) note((missing ? `${missing} missing. ` : "Everything's here. ") + `${size(d.free)} free on the SD card.`);
+    $("m-served").innerHTML = d.served == null ? `<p class="muted">The model hub isn't answering.</p>`
+      : `<table><tr><th>Model id</th><th>Type</th></tr>` + d.served.map(m =>
+          `<tr><td>${esc(m.id)}</td><td>${esc(KIND[m.type] || m.type)}</td></tr>`).join("") + "</table>" +
+        `<div class="note muted" style="font-size:12px;margin-top:6px">As other Facets see it at :1234/v1/models.</div>`;
+    const g = d.gate, el = $("m-load");
+    if (document.activeElement !== el) el.value = d.load;
+    $("m-gate").textContent = !g ? "The model server isn't answering." : g.models === "awake" ? "Loaded now."
+      : g.models === "loading" ? "Loading now." : "Asleep, so their memory is free.";
+    if (g) $("m-gate").textContent += !g.primary.url ? " No main server is set, so they stay loaded." : g.primary.ok ? " The main server is answering." : " The main server isn't answering.";
+    if (g?.primary.url) $("m-gate").textContent += g.tools.ok ? " The main tool server is answering." : " The main tool server isn't answering.";
+    const rests = (k) => g && ["modelhub", "llama-chat", "llama-embed", "mcp-server", "voiceprint"].includes(k)
+      && (k === "llama-embed" ? g.embed : k === "mcp-server" || k === "voiceprint" ? g.tools.state : g.models) === "asleep";
+    $("m-services").innerHTML = `<table>` + Object.entries(d.services).map(([k, v]) =>
+      `<tr><td>${esc(SVC[k] || k)}</td><td>${v === "inactive" && rests(k) ? pill("", "Asleep") : v === "active" ? pill("good", "Running") : pill(v === "activating" ? "warn" : "bad", v)}</td>
+       <td class="num"><button class="btn quiet" data-restart="${k}">Restart</button></td></tr>`).join("") + "</table>";
+    $("m-others").innerHTML = d.others.length ? `<table><tr><th>File</th><th class="num">Size</th><th></th></tr>` +
+      d.others.map(o => `<tr><td>${esc(o.file)}${o.dir ? "/" : ""}${o.partial ? ' <span class="muted">(unfinished download)</span>' : ""}</td>
+        <td class="num">${size(o.size)}</td><td class="num">${o.used ? '<span class="muted">in use</span>'
+        : `<button class="btn quiet" data-del="${esc(o.file)}" data-size="${o.size}">Remove</button>`}</td></tr>`).join("") +
+      `</table><div class="note muted" style="font-size:12px;margin-top:6px">${size(d.others.filter(o => !o.used).reduce((a, o) => a + o.size, 0))} could be freed.</div>`
+      : `<p class="muted">None.</p>`;
+    clearTimeout(timer);
+    if (document.body.classList.contains("tab-models")) timer = setTimeout(load, job && !job.finished ? 1500 : 10000);
+  }
+  $("tab-models").addEventListener("click", async e => {
+    const b = e.target.closest("button"); if (!b) return;
+    b.disabled = true;
+    try {
+      if (b.dataset.get) { await post("/api/models/download", { id: b.dataset.get }); note(""); }
+      else if (b.dataset.restart) {
+        note(`Restarting ${b.dataset.restart}…`); $("m-msg").dataset.hold = 1;
+        await post("/api/models/restart", { service: b.dataset.restart });
+        fresh.clear(); delete $("m-msg").dataset.hold; note(`Restarted ${b.dataset.restart}. It can take a minute to load its model.`);
+      } else if (b.dataset.del) {
+        if (!confirm(`Remove ${b.dataset.del} (${size(+b.dataset.size)})? It would have to be downloaded again.`)) { b.disabled = false; return; }
+        const r = await post("/api/models/delete", { file: b.dataset.del });
+        $("m-msg").dataset.hold = 1; note(`Removed ${b.dataset.del}, ${size(r.freed)} freed.`);
+        setTimeout(() => delete $("m-msg").dataset.hold, 8000);
+      }
+    } catch (err) { note(err.message, true); }
+    load();
+  });
+  const go = () => { if (location.hash === "#models") load(); };
+  addEventListener("hashchange", go); go();
+})();
+
+</script>
+</body>
+</html>

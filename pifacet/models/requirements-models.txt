@@ -1,0 +1,12 @@
+# ~/models/.venv on piFacet (Python 3.13); setup.sh installs it. torch first, from the CPU index:
+#   .venv/bin/pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+#   .venv/bin/pip install -r requirements-models.txt
+pocket-tts==4.0.1
+tokenizers<1          # 1.0 dropped get_vocab_size, which pocket-tts 4.0.1 calls
+sherpa-onnx==2.0.4
+sentencepiece         # wakeword: spells the names for the keyword model
+soundfile
+numpy
+scipy
+aiohttp
+huggingface_hub

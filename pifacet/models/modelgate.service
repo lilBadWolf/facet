@@ -1,0 +1,11 @@
+[Unit]
+Description=modelgate: the Pi's /v1 on :1234; loads its own models only when the main server is away
+
+[Service]
+WorkingDirectory=%h/models
+ExecStart=%h/models/.venv/bin/python %h/models/modelgate.py --port 1234
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

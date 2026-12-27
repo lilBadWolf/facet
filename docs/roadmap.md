@@ -80,6 +80,8 @@ Audio never leaves the device until the wake word is heard.
 - [x] The house's cameras on the tool server (`camera_list`, `camera_look`; Settings adds and removes them), for every Facet
 - [x] EyeBot camera nodes (ESP32-CAM, `firmware-eyebot/`): `/capture` for `look`, live view, RTSP, motion reported to the room watch
 - [x] piFacet (`pifacet/`): a Raspberry Pi as a Facet face on its screen (cage + Chromium kiosk) and an EyeBot camera (`pieye.py`)
+- [x] piFacet's dashboard, wake word and offline models in this repo, with a setup script (`pifacet/models/`)
+- [x] A SenseBot's GPS pulse sets piFacet's clock
 - [ ] Camera node for the board: an ESP32-S3 camera board, `GET /capture` JPEG for `look`,
       face position over ESP-NOW for the eyes
 - [x] Pictures in the C brain: `camera_look`'s picture goes to the vision model, like the web's

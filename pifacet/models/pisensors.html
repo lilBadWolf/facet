@@ -1,0 +1,836 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>piFacet sensors</title>
+<link rel="icon" href="data:,">
+<style>
+[hidden] { display:none !important; }
+/* The SenseBot's look (phosphor green on black), with a warm colour for movement and a cool one
+   for stillness. Only the sensors wired to this Pi, from pistats' /api/sensors (pieye). */
+:root { --accent:#7fe07a; --ink:#d9e6d6; --muted:#7d8b7a; --panel:#0d120d; --line:#1f2a1f; --warn:#f0b35a; --cool:#5ad1f0;
+  --hot:#ff6b6b; color-scheme:dark; }
+* { box-sizing:border-box; }
+html, body { margin:0; background:#000; color:var(--ink); font:15px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+body { background:radial-gradient(1200px 600px at 50% -200px, #0c1a0c 0%, #000 70%) fixed; min-height:100vh; }
+.page { max-width:1800px; margin:0 auto; padding:18px 16px 40px; }
+header { display:flex; align-items:center; gap:14px; flex-wrap:wrap; margin:4px 0 16px; }
+.muted { color:var(--muted); font-size:13px; }
+.chips { display:flex; gap:6px; flex-wrap:wrap; }
+.chip { font-size:11px; letter-spacing:.12em; text-transform:uppercase; padding:3px 9px; border-radius:999px;
+  border:1px solid var(--line); color:var(--muted); }
+.chip.on { color:#000; background:var(--accent); border-color:var(--accent); box-shadow:0 0 12px #7fe07a66; }
+.mono { font-family:ui-monospace, "Cascadia Mono", Consolas, monospace; font-variant-numeric:tabular-nums; }
+.card { border:1px solid var(--line); border-radius:14px; background:#050805d0; padding:14px 16px; }
+/* the sky takes the height its card has */
+.grid > .card > #skyRow { flex:1 0 300px; align-items:flex-start; min-height:0; }
+.grid > .card.sized > #skyRow { flex-basis:190px; }
+#sky { width:300px; height:auto; aspect-ratio:1; max-width:100%; }
+.measuring #sky { width:300px !important; } .measuring .sized #sky { width:190px !important; }
+.occ { font-size:34px; font-weight:700; letter-spacing:.08em; line-height:1.3; }
+.occ.yes { color:var(--warn); text-shadow:0 0 22px #f0b35a88; }
+.occ.no { color:var(--muted); }
+.timeline { position:relative; height:26px; border-radius:6px; background:#000; border:1px solid var(--line); margin:10px 0 4px; overflow:hidden; }
+.timeline.fill { flex:1 0 26px !important; max-height:70px; }
+.timeline span { position:absolute; top:0; bottom:0; background:linear-gradient(#f0b35a, #b07a2a); box-shadow:0 0 10px #f0b35a88; }
+.ticks { display:flex; justify-content:space-between; font-size:11px; color:var(--muted); }
+.kv a { color:var(--accent); }
+.card h2 { margin:0 0 8px; font-size:12px; text-transform:uppercase; letter-spacing:.14em; color:var(--accent); display:flex; gap:8px; align-items:center; }
+.card h2 .note { margin-left:auto; color:var(--muted); font-size:11px; letter-spacing:.06em; text-transform:none; }
+.card.off::after { content:attr(data-off); position:absolute; inset:0; display:grid; place-items:center; background:#000c;
+  color:var(--muted); font-size:13px; text-align:center; padding:20px; }
+canvas { display:block; width:100%; }
+.big { font-size:44px; font-weight:650; line-height:1; letter-spacing:-.02em; }
+.big small { font-size:16px; color:var(--muted); font-weight:400; margin-left:4px; }
+.row { display:flex; gap:16px; align-items:center; flex-wrap:wrap; }
+.kv { display:grid; grid-template-columns:auto 1fr; gap:3px 12px; font-size:13px; }
+.kv b { color:var(--muted); font-weight:normal; }
+#radarState, #peopleState { position:absolute; left:16px; bottom:14px; }
+#radarState .big, #peopleState .big { font-size:30px; }
+.legend { display:flex; gap:12px; font-size:12px; color:var(--muted); }
+.legend i { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:5px; vertical-align:-1px; }
+#pps { width:16px; height:16px; border-radius:50%; background:#222; display:inline-block; vertical-align:-2px; transition:background .6s, box-shadow .6s; }
+#pps.beat { background:var(--hot); box-shadow:0 0 18px var(--hot); transition:none; }
+#offline { position:fixed; top:0; left:0; right:0; text-align:center; padding:4px; background:var(--hot); color:#000; font-size:13px; z-index:5; }
+header #layoutReset { margin-left:auto; }
+.none { left:0; right:0; text-align:center; padding:40px; }
+/* cards.css (facet/dashboards, by sync.py) */
+/* Cards on a dashboard: placed by cardLayout() (cards.js), packed upwards, each stretched to fill
+   the space beside it. An element with .fill takes the room its card has: --nat high by itself,
+   --min when the card was made small. The page gives --accent, --muted, --ink and the card's look. */
+.grid { position:relative; }
+.grid > .card { position:absolute; display:flex; flex-direction:column; min-width:0; overflow:hidden; }
+.grid.moving > .card { transition:left .18s, top .18s; }
+.grid > .card > * { flex:none; }
+.grid > .card > .fill { flex:1 0 var(--nat); height:0; min-height:0; }
+.grid > .card.sized > .fill { flex-basis:var(--min); }
+.grid > .card > h2 { display:flex; gap:8px; align-items:center; cursor:pointer; user-select:none; }
+.grid > .card > h2 .note { margin-left:auto; }
+.grip { cursor:grab; touch-action:none; color:var(--muted); letter-spacing:-2px; font-size:13px; padding-right:2px; opacity:.55; }
+.grip:hover { opacity:1; color:var(--accent); }
+.chev { color:var(--muted); font-size:11px; transition:transform .15s; margin-left:6px; }
+.card > h2:not(:has(.note)) .chev, .card.folded > h2 .chev { margin-left:auto; }
+.card > h2 .sum { display:none; }
+.card.folded > h2 { margin-bottom:0; }
+.card.folded > h2 ~ :not(h2) { display:none !important; }
+.card.folded > h2 ~ h2 { margin:6px 0 0 !important; }   /* sub-headings stay, each with its own line */
+.card.folded::after { display:none; }
+.card.folded > h2 .chev { transform:rotate(-90deg); }
+.card.folded > h2 .note { display:none; }
+.card.folded > h2 .sum { display:block; flex:1; min-width:0; margin-left:4px; color:var(--ink); font:500 12px ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing:.02em; text-transform:none; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.grid > .card > .corner { position:absolute; right:0; bottom:0; width:26px; height:26px; cursor:nwse-resize; touch-action:none; z-index:2; opacity:.35; }
+.corner::after { content:""; position:absolute; right:6px; bottom:6px; width:9px; height:9px; border:solid var(--muted); border-width:0 2px 2px 0; border-radius:0 0 4px 0; }
+.card:hover > .corner, .card.sizing > .corner { opacity:1; }
+.corner:hover::after, .card.sizing > .corner::after { border-color:var(--accent); }
+.grid > .card.sizing { border-color:var(--accent); }
+.grid > .card.dragging { z-index:5; opacity:.85; border-color:var(--accent); box-shadow:0 12px 40px #0009; transition:none; }
+.slot { position:absolute; border:2px dashed var(--accent); border-radius:14px; opacity:.5; }
+/* end cards.css */
+#layoutReset { margin-left:8px; padding:3px 10px; font-size:12px; border-radius:999px; border:1px solid var(--line); background:transparent; color:var(--muted); cursor:pointer; }
+#layoutReset:hover { color:var(--accent); border-color:var(--accent); }
+</style>
+</head>
+<body>
+<div id="offline" hidden>Lost the Pi's sensors: trying again…</div>
+<div class="page">
+  <header id="top">
+    <div class="chips" id="chips"></div>
+    <button id="layoutReset" type="button" title="Every card back where it was, unfolded">Reset layout</button>
+  </header>
+
+  <div class="grid">
+    <section class="card" id="peopleCard" data-id="people" data-w="7" data-min="5" hidden data-off="The LD2450 radar has stopped reporting">
+      <h2>People <span class="note legend"><span><i style="background:var(--warn)"></i>moving</span><span><i style="background:var(--cool)"></i>still</span><span>from above</span></span></h2>
+      <canvas id="people" class="fill" style="--nat:330px;--min:190px"></canvas>
+      <div id="peopleState"><div class="big" id="peopleBig">—</div><div class="muted" id="peopleSub"></div></div>
+    </section>
+
+    <section class="card" id="radarCard" data-id="radar" data-w="7" data-min="5" hidden data-off="No reports from the radar">
+      <h2>Radar <span class="note legend"><span><i style="background:var(--warn)"></i>moving</span><span><i style="background:var(--cool)"></i>still</span><span id="laserKey"><i style="background:var(--hot)"></i>laser</span></span></h2>
+      <canvas id="radar" class="fill" style="--nat:330px;--min:190px"></canvas>
+      <div id="radarState"><div class="big" id="radarBig">—</div><div class="muted" id="radarSub"></div></div>
+    </section>
+
+    <section class="card" id="presCard" data-id="presence" data-w="5" data-min="3" hidden>
+      <h2>Presence <span class="note" id="presNote"></span></h2>
+      <div class="occ no" id="occ">—</div>
+      <div class="muted" id="occSince"></div>
+      <div class="timeline fill" id="timeline"></div>
+      <div class="ticks"><span>3 h ago</span><span>2 h</span><span>1 h</span><span>now</span></div>
+    </section>
+
+    <section class="card" id="gatesCard" data-id="gates" data-w="5" data-min="3" hidden>
+      <h2>Gate energy <span class="note">0.75 m each</span></h2>
+      <canvas id="gates" class="fill" style="--nat:120px;--min:70px"></canvas>
+    </section>
+
+    <section class="card" id="waterCard" data-id="waterfall" data-w="8" data-min="5" hidden>
+      <h2>Range over time <span class="note">newest at the top</span></h2>
+      <canvas id="water" class="fill" style="--nat:240px;--min:110px"></canvas>
+    </section>
+
+    <section class="card" id="tofCard" data-id="distance" data-w="4" data-min="3" hidden data-off="No reading from the distance sensor">
+      <h2>Distance <span class="note" id="tofStatus"></span></h2>
+      <div class="big mono" id="tofBig">—</div>
+      <canvas id="tof" class="fill" style="--nat:130px;--min:80px"></canvas>
+    </section>
+
+    <section class="card" id="botCard" data-id="sensebot" data-w="4" data-min="3" hidden>
+      <h2>SenseBot <span class="note">on the USB cable</span></h2>
+      <div class="kv" id="botKv"></div>
+    </section>
+
+    <section class="card" id="gpsCard" data-id="sky" data-grow data-w="8" data-min="6" hidden data-off="Nothing from the GPS">
+      <h2>Sky <span class="note"><span id="pps" title="PPS: the GPS's pulse each second"></span> <span id="ppsTxt" class="mono"></span></span></h2>
+      <div class="row" id="skyRow">
+        <canvas id="sky" width="300" height="300"></canvas>
+        <div style="flex:1;min-width:150px">
+          <div class="big mono" id="gpsBig">—</div>
+          <div class="muted" id="gpsSub"></div>
+          <div class="kv" id="gpsKv" style="margin-top:10px"></div>
+        </div>
+      </div>
+      <canvas id="snr" style="height:90px;margin-top:10px"></canvas>
+    </section>
+
+    <section class="card" id="climCard" data-id="climate" data-w="4" data-min="3" hidden data-off="No reading from the temperature sensor">
+      <h2>Climate <span class="note" id="climAge"></span></h2>
+      <div class="row">
+        <div><div class="big mono" id="tempF">—</div><div class="muted mono" id="tempC"></div></div>
+        <canvas id="hum" width="110" height="110" style="width:110px;margin-left:auto"></canvas>
+      </div>
+      <canvas id="climHist" class="fill" style="--nat:100px;--min:60px;margin-top:8px"></canvas>
+    </section>
+
+    <section class="card" id="clockCard" data-id="clock" data-w="4" data-min="3" hidden>
+      <h2>Clock <span class="note" id="clockNote"></span></h2>
+      <div class="big mono" id="clock" style="font-size:34px;white-space:nowrap">—</div>
+      <div class="muted mono" id="clockSub"></div>
+      <div class="kv" id="timeKv" style="margin-top:12px"></div>
+      <h2 style="margin-top:16px">Where</h2>
+      <div class="kv" id="whereKv"></div>
+    </section>
+
+    <section class="card none muted" id="noneCard" hidden>No sensors are wired to this Pi.</section>
+  </div>
+</div>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const C = { accent: css("--accent"), ink: css("--ink"), muted: css("--muted"), line: css("--line"), warm: css("--warn"), cool: css("--cool"), hot: css("--hot") };
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const kv = (el, rows) => { el.innerHTML = rows.filter(Boolean).map(([k, v]) => `<b>${esc(k)}</b><span class="mono">${esc(v)}</span>`).join(""); };
+const ago = (s) => s < 0 ? "never" : s < 60 ? `${s}s ago` : s < 3600 ? `${Math.floor(s / 60)} min ago` : `${(s / 3600).toFixed(1)} h ago`;
+const dur = (s) => s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.floor(s % 3600 / 60)} min`;
+const show = (id, on) => { $(id).hidden = !on; };
+
+function ctx2d(cv) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth, h = cv.clientHeight, W = Math.round(w * dpr), H = Math.round(h * dpr);
+  if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+  const c = cv.getContext("2d");
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return [c, w, h];
+}
+
+let live = null, liveAt = 0, serverAt = 0;
+const has = (k) => !!live && k in live;
+
+// ---- radar scope (when a radar is wired to the Pi) ----------------------------------------------
+// The radar scope and the waterfall are the SenseBot dashboard's (firmware-sensebot/main/dashboard.html).
+const MAXR = 600;   // cm drawn
+const trail = [];   // recent target ranges, for persistence
+const LASER_HALF = 13.5 * Math.PI / 180;
+// The radar always feels a little from walls and furniture: only what's above that glows, squared.
+const glow = (v, floor = 0.2) => { const x = Math.max(0, (v - floor) / (1 - floor)); return x * x; };
+function drawRadar(t) {
+  if (!has("radar")) return;
+  const [c, w, h] = ctx2d($("radar"));
+  c.clearRect(0, 0, w, h);
+  const ox = w / 2, oy = h - 12, R = Math.min(w / 2 - 10, h - 24);
+  const up = -Math.PI / 2, a0 = up - Math.PI / 3, a1 = up + Math.PI / 3;
+  const r = live?.radar || {}, d = live?.distance || {};
+  const g = r.move_gates || [], sg = r.still_gates || [];
+  const step = R * 75 / MAXR, px = (cm) => R * Math.min(cm, MAXR) / MAXR;
+  // the field of view, faintly
+  c.fillStyle = "rgba(127,224,122,0.03)"; band(c, ox, oy, 0, R, a0, a1);
+  // gate energy as glowing bands (the whole width: somewhere at that range)
+  for (let i = 0; i < 9; i++) {
+    const e = glow((g[i] || 0) / 100), st = glow((sg[i] || 0) / 100, 0.35);
+    if (e > 0.02) { c.fillStyle = `rgba(240,179,90,${e * 0.45})`; band(c, ox, oy, i * step, Math.min((i + 1) * step, R), a0, a1); }
+    if (st > 0.02) { c.fillStyle = `rgba(90,209,240,${st * 0.35})`; band(c, ox, oy, i * step, Math.min((i + 1) * step, R), a0, a1); }
+  }
+  // range rings and the edges of the view
+  c.strokeStyle = C.line; c.lineWidth = 1; c.fillStyle = C.muted; c.font = "11px ui-monospace, monospace"; c.textAlign = "center";
+  for (let m = 1; m <= 6; m++) {
+    const rr = R * m * 100 / MAXR;
+    c.beginPath(); c.arc(ox, oy, rr, a0, a1); c.stroke();
+    c.fillText(`${m} m`, ox + Math.cos(a1) * rr + 14, oy + Math.sin(a1) * rr + 4);
+  }
+  for (const a of [a0, a1]) { c.beginPath(); c.moveTo(ox, oy); c.lineTo(ox + Math.cos(a) * R, oy + Math.sin(a) * R); c.stroke(); }
+  // the radar's ping: a ring going out every 2 s
+  const ping = (t % 2000) / 2000;
+  c.strokeStyle = `rgba(127,224,122,${0.35 * (1 - ping)})`; c.lineWidth = 2;
+  c.beginPath(); c.arc(ox, oy, R * ping, a0, a1); c.stroke();
+  // the laser: its beam out to what it hits, and the hit
+  if (d.mm) {
+    const lr = px(d.mm / 10), la0 = up - LASER_HALF, la1 = up + LASER_HALF;
+    const lg = c.createRadialGradient(ox, oy, 0, ox, oy, lr);
+    lg.addColorStop(0, "rgba(255,107,107,0.02)"); lg.addColorStop(1, "rgba(255,107,107,0.22)");
+    c.fillStyle = lg; c.beginPath(); c.moveTo(ox, oy); c.arc(ox, oy, lr, la0, la1); c.closePath(); c.fill();
+    c.save(); c.strokeStyle = C.hot; c.lineWidth = 3; c.lineCap = "round"; c.shadowColor = C.hot; c.shadowBlur = 14;
+    c.globalAlpha = 0.75 + 0.25 * Math.sin(t / 90);
+    c.beginPath(); c.arc(ox, oy, lr, la0, la1); c.stroke(); c.restore();
+    c.fillStyle = C.hot; c.textAlign = "left"; c.textAlign = "right"; c.fillText(`laser ${(d.mm / 1000).toFixed(2)} m`, ox + Math.cos(la0) * lr - 6, oy + Math.sin(la0) * lr - 4);
+  }
+  // persistence: where things were over the last 6 s
+  const now = performance.now();
+  while (trail.length && now - trail[0].at > 6000) trail.shift();
+  for (const p of trail) {
+    const life = 1 - (now - p.at) / 6000;
+    c.strokeStyle = p.move ? `rgba(240,179,90,${life * life * 0.5})` : `rgba(90,209,240,${life * life * 0.4})`;
+    c.lineWidth = 1 + 3 * p.e; c.beginPath(); c.arc(ox, oy, px(p.cm), a0 + 0.06, a1 - 0.06); c.stroke();
+  }
+  // what the radar finds now
+  const pulse = 0.6 + 0.4 * Math.sin(t / 120);
+  if (r.still_cm != null) target(c, ox, oy, px(r.still_cm), a0, a1, C.cool, 0.85, 4);
+  if (r.move_cm != null) target(c, ox, oy, px(r.move_cm), a0, a1, C.warm, pulse, 6);
+  // the sensor
+  c.fillStyle = C.accent; c.shadowColor = C.accent; c.shadowBlur = 12; c.beginPath(); c.arc(ox, oy, 5, 0, Math.PI * 2); c.fill(); c.shadowBlur = 0;
+}
+function band(c, ox, oy, r0, r1, a0, a1) { c.beginPath(); c.arc(ox, oy, r1, a0, a1); c.arc(ox, oy, r0, a1, a0, true); c.closePath(); c.fill(); }
+function target(c, ox, oy, rr, a0, a1, col, alpha, width) {
+  c.save(); c.globalAlpha = alpha; c.strokeStyle = col; c.lineWidth = width; c.lineCap = "round"; c.shadowColor = col; c.shadowBlur = 18;
+  c.beginPath(); c.arc(ox, oy, rr, a0 + 0.06, a1 - 0.06); c.stroke();
+  c.restore();
+}
+
+/* people.js (facet/dashboards, by sync.py) */
+// ---- people: where an LD2450 sees them, from above (the sensor's at the bottom, looking up) -------
+const PEOPLE_M = 6, paths = new Map();        // id → where they were over the last 8 s
+const goes = (v) => v > 0 ? "going away" : v < 0 ? "coming closer" : "still";
+function renderPeople(tr) {
+  const card = $("peopleCard");
+  card.hidden = !tr;
+  if (!tr) return;
+  card.classList.toggle("off", !tr.ok);
+  const who = tr.people || [], now = performance.now();
+  for (const p of who) { if (!paths.has(p.id)) paths.set(p.id, []); paths.get(p.id).push({ x: p.x_cm, y: p.y_cm, at: now }); }
+  $("peopleBig").textContent = who.length ? `${who.length} ${who.length === 1 ? "person" : "people"}` : "Nobody";
+  $("peopleBig").style.color = !who.length ? C.muted : who.some((p) => p.speed_cms) ? C.warm : C.cool;
+  $("peopleSub").textContent = [...who].sort((a, b) => a.cm - b.cm).map((p) => `${(p.cm / 100).toFixed(1)} m ${goes(p.speed_cms)}`).join(" · ") || "no one moving in view";
+}
+function drawPeople(t) {
+  if ($("peopleCard").hidden) return;
+  const [c, w, h] = ctx2d($("people"));
+  c.clearRect(0, 0, w, h);
+  const ox = w / 2, oy = h - 12, R = Math.min((w / 2 - 10) / Math.sin(Math.PI / 3), h - 24), k = R / (PEOPLE_M * 100);
+  const up = -Math.PI / 2, a0 = up - Math.PI / 3, a1 = up + Math.PI / 3, now = performance.now();
+  c.fillStyle = "rgba(127,224,122,0.03)"; band(c, ox, oy, 0, R, a0, a1);
+  c.strokeStyle = C.line; c.lineWidth = 1; c.fillStyle = C.muted; c.font = "11px ui-monospace, monospace"; c.textAlign = "center";
+  for (let m = 1; m <= PEOPLE_M; m++) { c.beginPath(); c.arc(ox, oy, R * m / PEOPLE_M, a0, a1); c.stroke(); c.fillText(`${m} m`, ox, oy - R * m / PEOPLE_M + 12); }
+  for (const a of [a0, a1]) { c.beginPath(); c.moveTo(ox, oy); c.lineTo(ox + Math.cos(a) * R, oy + Math.sin(a) * R); c.stroke(); }
+  for (const p of paths.values()) {
+    while (p.length && now - p[0].at > 8000) p.shift();
+    for (let i = 1; i < p.length; i++) {
+      if (p[i].at - p[i - 1].at > 1500) continue;            // gone in between: maybe someone else
+      c.strokeStyle = `rgba(240,179,90,${0.5 * (1 - (now - p[i].at) / 8000)})`; c.lineWidth = 2;
+      c.beginPath(); c.moveTo(ox + p[i - 1].x * k, oy - p[i - 1].y * k); c.lineTo(ox + p[i].x * k, oy - p[i].y * k); c.stroke();
+    }
+  }
+  for (const p of live?.radar?.tracker?.people || []) {
+    const x = ox + p.x_cm * k, y = oy - p.y_cm * k, col = p.speed_cms ? C.warm : C.cool;
+    c.save(); c.fillStyle = col; c.shadowColor = col; c.shadowBlur = 16;
+    c.beginPath(); c.arc(x, y, 7, 0, Math.PI * 2); c.fill(); c.restore();
+    if (p.speed_cms) { c.strokeStyle = col; c.globalAlpha = 1 - (t % 1000) / 1000; c.beginPath(); c.arc(x, y, 7 + 12 * (t % 1000) / 1000, 0, Math.PI * 2); c.stroke(); c.globalAlpha = 1; }
+    c.fillStyle = C.ink; c.textAlign = x > w - 60 ? "right" : "left"; c.fillText(`${(p.cm / 100).toFixed(1)} m`, x + (x > w - 60 ? -12 : 12), y + 4);
+  }
+  c.fillStyle = C.accent; c.beginPath(); c.arc(ox, oy, 5, 0, Math.PI * 2); c.fill();
+}
+/* end people.js */
+
+// ---- range over time: a waterfall, one row each reading (4 a second, 2 minutes kept) ----------
+// Across: 0 to 6.75 m (the radar's 9 gates, blended). Each row glows warm where it felt movement and
+// cool where it felt something still; the laser's hit is a red dot and the radar's targets bright ones.
+const WATER_W = 540, WATER_ROWS = 480, WATER_M = 6.75;
+const water = Object.assign(document.createElement("canvas"), { width: WATER_W, height: WATER_ROWS });
+const wc = water.getContext("2d");
+wc.fillStyle = "#000"; wc.fillRect(0, 0, WATER_W, WATER_ROWS);
+const waterRow = wc.createImageData(WATER_W, 1);
+function addWaterRow() {
+  const r = live?.radar || {}, d = live?.distance || {};
+  const g = r.move_gates || [], sg = r.still_gates || [];
+  wc.drawImage(water, 0, 0, WATER_W, WATER_ROWS - 1, 0, 1, WATER_W, WATER_ROWS - 1);   // everything down a row
+  const px = waterRow.data, at = (arr, m) => {           // energy at m metres, between the gates' middles
+    const x = m / 0.75 - 0.5, i = Math.max(0, Math.min(7, Math.floor(x))), f = Math.max(0, Math.min(1, x - i));
+    return ((arr[i] || 0) * (1 - f) + (arr[i + 1] || 0) * f) / 100;
+  };
+  for (let x = 0; x < WATER_W; x++) {
+    const m = x / WATER_W * WATER_M, mv = glow(at(g, m)), st = glow(at(sg, m), 0.35), k = x * 4;
+    px[k] = Math.min(255, 240 * mv + 30 * st);
+    px[k + 1] = Math.min(255, 179 * mv + 160 * st);
+    px[k + 2] = Math.min(255, 90 * mv + 230 * st);
+    px[k + 3] = 255;
+  }
+  const dot = (cm, rgb, half) => {
+    const cx = Math.round(cm / 100 / WATER_M * WATER_W);
+    for (let x = cx - half; x <= cx + half; x++) if (x >= 0 && x < WATER_W) { const k = x * 4; px[k] = rgb[0]; px[k + 1] = rgb[1]; px[k + 2] = rgb[2]; }
+  };
+  if (r.still_cm != null) dot(r.still_cm, [150, 235, 255], 2);
+  if (r.move_cm != null) dot(r.move_cm, [255, 215, 140], 2);
+  for (const p of r.tracker?.people || []) dot(p.cm, p.speed_cms ? [255, 215, 140] : [150, 235, 255], 2);
+  if (d.mm) dot(d.mm / 10, [255, 107, 107], 1);
+  wc.putImageData(waterRow, 0, 0);
+}
+function drawWater() {
+  if (!has("radar")) return;
+  const cv = $("water");
+  if (!cv.offsetWidth) return;
+  const [c, w, h] = ctx2d(cv);
+  const left = 4, right = 44, bottom = 16, pw = w - left - right, ph = h - bottom;
+  c.clearRect(0, 0, w, h);
+  c.imageSmoothingEnabled = true;
+  c.drawImage(water, left, 0, pw, ph);
+  c.strokeStyle = "rgba(127,224,122,0.12)"; c.lineWidth = 1; c.fillStyle = C.muted; c.font = "10px ui-monospace, monospace";
+  c.textAlign = "center";
+  for (let m = 0; m <= 6; m++) {
+    const x = left + m / WATER_M * pw;
+    c.beginPath(); c.moveTo(x, 0); c.lineTo(x, ph); c.stroke();
+    c.fillText(`${m} m`, Math.max(12, x), h - 3);
+  }
+  c.textAlign = "left";
+  for (const [s, label] of [[0, "now"], [30, "30 s"], [60, "1 min"], [90, "90 s"], [120, "2 min"]]) {
+    const y = Math.min(ph - 2, s * 4 / WATER_ROWS * ph);
+    c.beginPath(); c.moveTo(left, y); c.lineTo(left + pw, y); c.stroke();
+    c.fillText(label, left + pw + 6, Math.max(9, y + 3));
+  }
+}
+
+function drawGates() {
+  if (!has("radar")) return;
+  const [c, w, h] = ctx2d($("gates"));
+  c.clearRect(0, 0, w, h);
+  const r = live.radar || {}, g = r.move_gates || [], s = r.still_gates || [], n = 9, bw = w / n;
+  c.font = "10px ui-monospace, monospace"; c.textAlign = "center";
+  for (let i = 0; i < n; i++) {
+    const x = i * bw, mv = (g[i] || 0) / 100, st = (s[i] || 0) / 100, base = h - 14;
+    c.fillStyle = "#0b100b"; c.fillRect(x + 3, 0, bw - 6, base);
+    c.fillStyle = C.warm; c.fillRect(x + 3, base - mv * base, bw / 2 - 4, mv * base);
+    c.fillStyle = C.cool; c.fillRect(x + bw / 2 + 1, base - st * base, bw / 2 - 4, st * base);
+    c.fillStyle = C.muted; if (bw > 34 || i % 2 === 0) c.fillText((i * 0.75).toFixed(i % 2 ? 2 : 1).replace(/\.?0+$/, "") + "m", x + bw / 2, h - 2);
+  }
+  if (!g.length) { c.fillStyle = C.muted; c.fillText("waiting for engineering mode…", w / 2, h / 2); }
+}
+
+// ---- distance (when a rangefinder is wired to the Pi) ---------------------------------------------
+const tofTrace = [];
+function drawTof(t) {
+  if (!has("distance")) return;
+  const [c, w, h] = ctx2d($("tof"));
+  c.clearRect(0, 0, w, h);
+  const d = live.distance || {}, mm = d.mm, top = 34, max = 4000;
+  c.strokeStyle = C.line; c.fillStyle = C.muted; c.font = "10px ui-monospace, monospace"; c.textAlign = "center";
+  for (let m = 0; m <= 4; m++) { const x = 8 + (w - 16) * m / 4; c.beginPath(); c.moveTo(x, top - 6); c.lineTo(x, top + 6); c.stroke(); c.fillText(`${m} m`, x, top - 10); }
+  c.beginPath(); c.moveTo(8, top); c.lineTo(w - 8, top); c.stroke();
+  if (mm) {
+    const x = 8 + (w - 16) * Math.min(mm, max) / max, flick = 0.7 + 0.3 * Math.sin(t / 40);
+    c.strokeStyle = `rgba(255,107,107,${flick})`; c.lineWidth = 2; c.shadowColor = C.hot; c.shadowBlur = 10;
+    c.beginPath(); c.moveTo(8, top); c.lineTo(x, top); c.stroke();
+    c.fillStyle = C.hot; c.beginPath(); c.arc(x, top, 5, 0, Math.PI * 2); c.fill(); c.shadowBlur = 0; c.lineWidth = 1;
+  }
+  const y0 = top + 20, th = h - y0 - 4;
+  c.strokeStyle = C.line; c.strokeRect(0.5, y0 + 0.5, w - 1, th - 1);
+  c.strokeStyle = C.hot; c.lineWidth = 1.5; c.beginPath();
+  let pen = false;
+  tofTrace.forEach((v, i) => {
+    const x = w * i / 239;
+    if (v == null) { pen = false; return; }
+    const y = y0 + th - th * Math.min(v, max) / max;
+    pen ? c.lineTo(x, y) : c.moveTo(x, y); pen = true;
+  });
+  c.stroke(); c.lineWidth = 1;
+}
+
+// ---- climate: humidity ring, and 3 hours of both ---------------------------------------------------
+function drawHum(rh) {
+  const cv = $("hum"), c = cv.getContext("2d"), s = cv.width, r = s / 2 - 8;
+  c.clearRect(0, 0, s, s);
+  c.lineWidth = 9; c.lineCap = "round";
+  c.strokeStyle = "#0e1a1e"; c.beginPath(); c.arc(s / 2, s / 2, r, 0.75 * Math.PI, 2.25 * Math.PI); c.stroke();
+  if (rh != null) {
+    c.strokeStyle = C.cool; c.shadowColor = C.cool; c.shadowBlur = 10;
+    c.beginPath(); c.arc(s / 2, s / 2, r, 0.75 * Math.PI, 0.75 * Math.PI + 1.5 * Math.PI * rh / 100); c.stroke(); c.shadowBlur = 0;
+  }
+  c.fillStyle = C.ink; c.font = "600 22px ui-monospace, monospace"; c.textAlign = "center";
+  c.fillText(rh == null ? "—" : `${Math.round(rh)}%`, s / 2, s / 2 + 6);
+  c.fillStyle = C.muted; c.font = "11px ui-sans-serif, system-ui"; c.fillText("humidity", s / 2, s / 2 + 24);
+}
+function drawClimHist() {
+  if (!has("climate")) return;
+  const [c, w, h] = ctx2d($("climHist"));
+  c.clearRect(0, 0, w, h);
+  const hist = live.history || {};
+  const t = (hist.temp_c || []).map((v) => v == null ? null : v * 9 / 5 + 32), rh = hist.humidity || [];
+  if (t.filter((v) => v != null).length < 2) { c.fillStyle = C.muted; c.font = "12px system-ui"; c.textAlign = "center"; c.fillText("history builds up, one point a minute", w / 2, h / 2); return; }
+  const line = (vals, lo, hi, col, fill) => {
+    c.beginPath(); let pen = false, first = null, last = null;
+    vals.forEach((v, i) => {
+      if (v == null) { pen = false; return; }
+      const x = w * i / 179 + (w - w * (vals.length - 1) / 179), y = h - 14 - (h - 24) * (v - lo) / Math.max(hi - lo, 0.1);
+      pen ? c.lineTo(x, y) : c.moveTo(x, y); pen = true; first ??= [x, y]; last = [x, y];
+    });
+    c.strokeStyle = col; c.lineWidth = 2; c.stroke();
+    if (fill && first) { c.lineTo(last[0], h - 14); c.lineTo(first[0], h - 14); c.closePath(); const g = c.createLinearGradient(0, 0, 0, h); g.addColorStop(0, fill); g.addColorStop(1, "transparent"); c.fillStyle = g; c.fill(); }
+  };
+  const tv = t.filter((v) => v != null), lo = Math.floor(Math.min(...tv) - 1), hi = Math.ceil(Math.max(...tv) + 1);
+  line(rh, 0, 100, "rgba(90,209,240,.55)");
+  line(t, lo, hi, C.warm, "rgba(240,179,90,.25)");
+  c.fillStyle = C.muted; c.font = "10px ui-monospace, monospace"; c.textAlign = "left";
+  c.fillText(`${hi}°F`, 2, 10); c.fillText(`${lo}°F`, 2, h - 16); c.textAlign = "right"; c.fillText("3 h", w - 2, h - 2);
+}
+
+// ---- GPS: the sky, by elevation and azimuth; SNR bars ---------------------------------------------
+const SYS = { G: ["GPS", "#7fe07a"], B: ["BeiDou", "#f0b35a"], R: ["GLONASS", "#ff6b6b"], E: ["Galileo", "#5ad1f0"], J: ["QZSS", "#c58bff"], S: ["SBAS", "#9aa69a"] };
+function drawSky(t) {
+  if (!has("location")) return;
+  const cv = $("sky"), dpr = window.devicePixelRatio || 1, row = $("skyRow");
+  const beside = row.clientWidth >= 380, S = Math.round(Math.max(150, beside ? Math.min(row.clientHeight, row.clientWidth - 170, 640) : Math.min(row.clientWidth, 300)));
+  if (cv.width !== Math.round(S * dpr)) { cv.width = cv.height = Math.round(S * dpr); cv.style.width = S + "px"; }
+  const c = cv.getContext("2d"); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, S, S);
+  const o = S / 2, R = S / 2 - 18;
+  const g = c.createRadialGradient(o, o, 0, o, o, R); g.addColorStop(0, "#071207"); g.addColorStop(1, "#020402");
+  c.fillStyle = g; c.beginPath(); c.arc(o, o, R, 0, Math.PI * 2); c.fill();
+  c.strokeStyle = C.line;
+  for (const el of [0, 30, 60]) { c.beginPath(); c.arc(o, o, R * (90 - el) / 90, 0, Math.PI * 2); c.stroke(); }
+  for (let a = 0; a < 360; a += 30) { const r = a * Math.PI / 180; c.beginPath(); c.moveTo(o, o); c.lineTo(o + Math.sin(r) * R, o - Math.cos(r) * R); c.stroke(); }
+  c.fillStyle = C.muted; c.font = "12px system-ui"; c.textAlign = "center";
+  c.fillText("N", o, 12); c.fillText("S", o, S - 3); c.fillText("E", S - 8, o + 4); c.fillText("W", 8, o + 4);
+  for (const s of live.location?.sats || []) {
+    if (s.el == null || s.az == null || (s.el === 0 && s.az === 0)) continue;
+    const rr = R * (90 - s.el) / 90, a = s.az * Math.PI / 180, x = o + Math.sin(a) * rr, y = o - Math.cos(a) * rr;
+    const col = (SYS[s.id[0]] || ["", C.muted])[1], snr = s.snr ?? 0, size = 3 + Math.min(snr, 45) / 8;
+    c.save();
+    if (s.used) { c.shadowColor = col; c.shadowBlur = 14 * (0.7 + 0.3 * Math.sin(t / 300 + s.az)); }
+    c.globalAlpha = snr ? 1 : 0.35;
+    c.fillStyle = s.used ? col : "transparent"; c.strokeStyle = col; c.lineWidth = 2;
+    c.beginPath(); c.arc(x, y, size, 0, Math.PI * 2); s.used ? c.fill() : c.stroke();
+    c.restore();
+    c.fillStyle = C.muted; c.font = "9px ui-monospace, monospace"; c.fillText(s.id, x, y - size - 3);
+  }
+}
+function drawSnr() {
+  if (!has("location")) return;
+  const [c, w, h] = ctx2d($("snr"));
+  c.clearRect(0, 0, w, h);
+  const sats = (live.location?.sats || []).slice().sort((a, b) => (b.snr ?? 0) - (a.snr ?? 0)).slice(0, 24);
+  if (!sats.length) { c.fillStyle = C.muted; c.font = "12px system-ui"; c.textAlign = "center"; c.fillText("no satellites heard yet: it needs open sky", w / 2, h / 2); return; }
+  const bw = Math.min(w / sats.length, 60);
+  c.font = "9px ui-monospace, monospace"; c.textAlign = "center";
+  sats.forEach((s, i) => {
+    const x = i * bw, v = Math.min(s.snr ?? 0, 50) / 50, base = h - 12, col = (SYS[s.id[0]] || ["", C.muted])[1];
+    c.fillStyle = "#0b100b"; c.fillRect(x + 2, 0, bw - 4, base);
+    c.globalAlpha = s.used ? 1 : 0.45; c.fillStyle = col; c.fillRect(x + 2, base - v * base, bw - 4, v * base); c.globalAlpha = 1;
+    c.fillStyle = C.ink; if (s.snr) c.fillText(s.snr, x + bw / 2, base - v * base - 2);
+    c.fillStyle = C.muted; c.fillText(s.id, x + bw / 2, h - 1);
+  });
+}
+
+// In the dashboard's Sensors tab the chips and Reset layout are in its header, not on this page.
+const outer = window.frameElement ? parent.document.getElementById("sensor-chips") : null;
+if (outer) $("top").hidden = true;
+const chips = outer || $("chips");
+
+// ---- radar and distance, 4 times a second -----------------------------------------------------------
+function renderFast() {
+  const L = live, r = L.radar, d = L.distance;
+  if ("radar" in L) {
+    const rr = r || {};
+    renderPeople(rr.tracker);
+    $("radarCard").classList.toggle("off", !rr.ok);
+    const near = Math.min(rr.move_cm ?? 1e9, rr.still_cm ?? 1e9);
+    $("radarBig").textContent = !rr.present ? "Nobody" : rr.state === "moving" ? "Moving" : rr.state === "still" ? "Still" : "Moving + still";
+    $("radarBig").style.color = !rr.present ? C.muted : rr.state?.includes("moving") ? C.warm : C.cool;
+    $("radarSub").textContent = rr.present ? `nearest ${(near / 100).toFixed(2)} m · energy ${rr.move_energy ?? rr.still_energy ?? 0}` : "the room is quiet";
+    if (rr.move_cm != null) trail.push({ cm: rr.move_cm, move: true, e: Math.min(1, (rr.move_energy ?? 50) / 100), at: performance.now() });
+    if (rr.still_cm != null) trail.push({ cm: rr.still_cm, move: false, e: Math.min(1, (rr.still_energy ?? 50) / 100), at: performance.now() });
+  }
+  if ("distance" in L) {
+    const dd = d || {};
+    $("tofCard").classList.toggle("off", !dd.ok);
+    $("tofBig").innerHTML = dd.mm ? `${(dd.mm / 1000).toFixed(3)}<small>m</small>` : "—";
+    $("tofStatus").textContent = dd.status || "";
+    tofTrace.push(dd.mm ?? null); while (tofTrace.length > 240) tofTrace.shift();
+  }
+}
+
+// ---- the numbers ----------------------------------------------------------------------------------
+function render() {
+  const L = live;
+  const r = L.radar, d = L.distance, cl = L.climate, gp = L.location;
+  const ranged = "radar" in L && (!r?.tracker || !!r.move_gates);       // an LD2410C (alone, an LD2450 has only its people)
+  show("radarCard", ranged); show("gatesCard", ranged); show("waterCard", "radar" in L); show("peopleCard", !!r?.tracker);
+  show("presCard", !!L.presence); show("botCard", !!L.usb); show("laserKey", "distance" in L); show("tofCard", "distance" in L);
+  show("climCard", "climate" in L); show("gpsCard", "location" in L); show("clockCard", "location" in L);
+  show("noneCard", !["radar", "distance", "climate", "location"].some((k) => k in L));
+  const t = gp?.time;
+  chips.innerHTML = [["climate", cl?.temperature_c != null], ["presence", r?.ok], ["distance", d?.ok], ["location", !!gp?.gpsd], ["fix", gp?.fix], ["pps", byGps(t)]]
+    .filter(([n]) => n !== "pps" || byGps(t) || !L.usb)
+    .filter(([n]) => n !== "presence" || "radar" in L).filter(([n]) => n !== "distance" || "distance" in L)
+    .map(([n, on]) => `<span class="chip ${on ? "on" : ""}">${n}</span>`).join("");
+  renderFast();
+  if (L.presence) {
+    const p = L.presence;
+    $("occ").textContent = p.occupied ? "OCCUPIED" : "EMPTY";
+    $("occ").className = "occ " + (p.occupied ? "yes" : "no");
+    $("occSince").textContent = p.since_s == null ? "nobody yet" : `for ${dur(p.since_s)}${!p.occupied && p.seen_s != null ? ` · last seen ${ago(p.seen_s)}` : ""}`;
+    $("presNote").textContent = `empty after ${p.quiet_min} min of quiet`;
+    $("timeline").innerHTML = p.spells.map(([from, to]) => {
+      const l = Math.max(0, 1 - from / 10800), e = 1 - to / 10800;
+      return e <= 0 ? "" : `<span style="left:${(l * 100).toFixed(2)}%;width:${Math.max((e - l) * 100, 0.4).toFixed(2)}%"></span>`;
+    }).join("");
+  }
+  if (L.usb) {
+    const u = L.usb;
+    kv($("botKv"), [["Name", u.name], u.room && ["Room", u.room], ["Firmware", u.firmware], !u.ip && ["Wi-Fi", "not connected"], u.damaged != null && ["Damaged lines", u.damaged]]);
+    if (/^[\d.]+$/.test(u.ip || "")) $("botKv").insertAdjacentHTML("beforeend", `<b>Its page</b><a class="mono" href="http://${u.ip}/" target="_blank" rel="noopener">${u.ip}</a>`);
+  }
+  if ("climate" in L) {
+    const ok = cl?.temperature_c != null;
+    $("climCard").classList.toggle("off", !ok);
+    if (ok) {
+      $("tempF").innerHTML = `${(cl.temperature_c * 9 / 5 + 32).toFixed(1)}<small>°F</small>`;
+      $("tempC").textContent = `${(+cl.temperature_c).toFixed(1)} °C`;
+      $("climAge").textContent = cl.age != null ? `read ${ago(cl.age)}` : "";
+    }
+    drawHum(ok ? cl.humidity : null);
+  }
+  if ("location" in L) {
+    const g = gp || {}, sats = g.sats || [], heard = sats.filter((s) => s.snr).length, used = g.sats_used ?? sats.filter((s) => s.used).length;
+    $("gpsCard").classList.toggle("off", !g.gpsd);
+    $("gpsBig").textContent = g.fix ? `${used} sats` : heard ? "Searching" : "No sky";
+    $("gpsBig").style.color = g.fix ? C.accent : heard ? C.warm : C.muted;
+    $("gpsSub").textContent = `${heard} heard of ${sats.length} in view${g.fix && g.mode ? ` · ${g.mode === 3 ? "3D" : "2D"} fix` : ""}${g.antenna ? ` · ${g.antenna.toLowerCase()}` : ""}`;
+    kv($("gpsKv"), [
+      g.hdop != null && ["HDOP", g.hdop.toFixed(1)],
+      g.alt_m != null && ["Altitude", `${g.alt_m} m`],
+      g.eph != null && ["Accuracy", `±${Math.round(g.eph)} m`],
+      ...Object.entries(SYS).map(([k, [n]]) => { const c = sats.filter((s) => s.id[0] === k).length; return c && [n, `${c} in view`]; }),
+      g.averaging > 0 && ["Averaging", `${g.averaging} fixes`],
+    ]);
+    const pps = g.pps;                      // a SenseBot's own count of its pulse
+    if (pps) { if (pps.pulsing && lastPps >= 0 && pps.count !== lastPps) beat(); lastPps = pps.count; }
+    $("ppsTxt").textContent = pps ? `${g.gps_from ? g.gps_from + ": " : ""}${pps.pulsing ? "PPS" : "PPS waiting for a fix"}` : t?.source === "PPS" ? "PPS locked" : "no PPS";
+    $("clockNote").textContent = byGps(t) ? "set by GPS" : t ? "from the internet" : "";
+    if (t) {
+      const us = Math.abs(t.offset_us), off = us < 1 ? `${Math.round(t.offset_us * 1000)} ns` : us < 1000 ? `${t.offset_us.toFixed(1)} µs` : `${(t.offset_us / 1000).toFixed(1)} ms`;
+      kv($("timeKv"), [["Source", t.source === "GPS" ? `${g.gps_from || "SenseBot"}'s GPS pulse` : t.source === "PPS" ? "GPS pulse (PPS)" : t.source], ["Stratum", t.stratum], ["Off true time", off], t.leap !== "Normal" && ["Leap", t.leap]]);
+    } else kv($("timeKv"), [["Source", "chrony isn't answering"]]);
+    kv($("whereKv"), [
+      ["Place", g.place || (g.saved ? "saved, no town found" : "not known yet: needs a fix")],
+      g.saved && ["Position", "saved (kept on the Pi)"],
+    ]);
+  }
+}
+
+// Whether GPS sets the Pi's clock: a SenseBot's pulse (GPS), or one on the Pi's own pins (PPS).
+const byGps = (t) => t?.source === "GPS" || t?.source === "PPS";
+// The Pi's clock, ticking from its last answer; the PPS dot beats on its second.
+let lastSec = -1, lastPps = -1;
+const beat = () => { const el = $("pps"); el.classList.add("beat"); setTimeout(() => el.classList.remove("beat"), 120); };
+function renderClock() {
+  if (!has("location") || !serverAt) return;
+  const now = new Date(serverAt + (performance.now() - liveAt));
+  $("clock").textContent = now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
+  $("clockSub").textContent = now.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" }) + " · " + now.toISOString().slice(11, 19) + "Z";
+  const sec = Math.floor(now.getTime() / 1000);
+  if (sec !== lastSec && live.location?.time?.source === "PPS") beat();
+  lastSec = sec;
+}
+
+async function poll() {
+  try {
+    const r = await fetch("api/sensors", { cache: "no-store" });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error);
+    live = j; liveAt = performance.now(); serverAt = (j.now || Date.now() / 1000) * 1000;
+    $("offline").hidden = true; render(); layout.pack();
+  } catch { $("offline").hidden = false; }
+  setTimeout(poll, 1000);
+}
+async function pollFast() {
+  if (innerWidth && !document.hidden && (has("radar") || has("distance"))) {      // not while another tab of the dashboard is up
+    try {
+      const r = await fetch("api/sensors?fast", { cache: "no-store" });
+      if (r.ok) { const j = await r.json(); for (const k of ["radar", "distance"]) if (k in live) live[k] = j[k]; renderFast(); }
+    } catch {}
+  }
+  setTimeout(pollFast, 200);
+}
+setInterval(() => { if (has("radar") && innerWidth && !document.hidden) addWaterRow(); }, 250);   // a row each quarter second, so the time marks hold
+let histDrawn = 0;
+function frame(t) {
+  if (live) {
+    // each on its own: one that throws (a folded card's canvas has no size) mustn't stop the rest
+    for (const draw of [drawPeople, drawRadar, drawWater, drawGates, drawTof, drawSky, drawSnr, renderClock]) try { draw(t); } catch {}
+    if (t - histDrawn > 5000) { try { drawClimHist(); } catch {} histDrawn = t; }
+  }
+  requestAnimationFrame(frame);
+}
+addEventListener("resize", () => { histDrawn = 0; });
+/* cards.js (facet/dashboards, by sync.py) */
+// ---- cards: fold by the heading, drag by the grip, size by the corner; remembered in this browser --
+const sumText = (id) => (document.getElementById(id)?.textContent || "").replace(/\s+/g, " ").trim();
+const sumKv = (id, k) => { const b = [...(document.getElementById(id)?.querySelectorAll("b") || [])].find((x) => x.textContent === k); return b?.nextElementSibling?.textContent || ""; };
+// sums: card id → a function giving what that card says in a few words, shown on its folded heading
+// Cards go in order, each as high up as it fits, on 12 columns. A card nobody sized takes data-w
+// columns (up to 2 fewer when that lets it sit much higher) and then stretches over any space left
+// around it; one sized by its corner keeps that size (double-click the corner: automatic again).
+// A page with more than one set of cards names each one's grid, and gets reset() back for its button.
+function cardLayout(key, onChange, sums = {}, grid = null) {
+  const GAP = 14, COLS = 12;
+  const alone = !grid;
+  grid ||= document.querySelector(".grid");
+  const own = [...grid.querySelectorAll(":scope > .card[data-id]")];          // the page's own order
+  const layout = (() => { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; } })();
+  const save = () => localStorage.setItem(key, JSON.stringify(layout));
+  const byId = new Map(own.map((c) => [c.dataset.id, c]));
+  let cards = [], placed = new Map(), dragged = null, sizing = false;
+  const slot = Object.assign(document.createElement("div"), { className: "slot", hidden: true });
+  grid.append(slot);
+  const arrange = () => {
+    cards = (layout.order || []).map((id) => byId.get(id)).filter(Boolean);
+    for (const c of own) if (!cards.includes(c)) cards.splice(own.indexOf(c), 0, c);      // cards added since
+  };
+  const put = (c, k, v) => { if (c.style[k] !== v) c.style[k] = v; };
+
+  function pack() {
+    const W = grid.clientWidth;
+    if (!W) return;                                          // in a hidden tab
+    const col = (W + GAP) / COLS, px = (n) => n * col - GAP;
+    const span = (n) => W < 560 ? (n <= 3 ? 6 : COLS) : W < 900 ? (n <= 6 ? 6 : COLS) : n;
+    const seen = cards.filter((c) => !c.hidden), folded = (c) => c.classList.contains("folded");
+    const heights = (list) => {                              // [card, columns] → its own height at that width
+      for (const [c, w] of list) { c.style.width = px(w) + "px"; c.style.height = "auto"; }
+      return list.map(([c]) => c.offsetHeight);
+    };
+    grid.classList.add("measuring");
+    const size = (c) => (layout.size || {})[c.dataset.id];
+    for (const c of seen) c.classList.toggle("sized", !!size(c));
+    const want = seen.map((c) => span(size(c)?.w || +c.dataset.w)), tall = heights(seen.map((c, i) => [c, want[i]]));
+    const bottom = Array(COLS).fill(0), at = new Map();
+    seen.forEach((c, i) => {
+      const spot = (w) => {
+        let best = null;
+        for (let x = 0; x + w <= COLS; x++) { const y = Math.max(...bottom.slice(x, x + w)); if (!best || y < best.y - 24) best = { x, y, w }; }
+        for (const b of [...bottom, ...[...at.values()].map((q) => q.y)]) if (b > best.y && b - best.y <= 24) best.y = b;      // in line with a neighbour that starts or ends about there
+        return best;
+      };
+      let p = spot(want[i]), h = tall[i];
+      if (!size(c) && W >= 900) for (let w = want[i] - 1; w >= Math.max(+c.dataset.min, want[i] - 2); w--) { const q = spot(w); if (q.y < p.y - 120) p = q; }
+      if (p.w !== want[i]) h = heights([[c, p.w]])[0];
+      if (size(c) && !folded(c)) h = Math.max(h, size(c).h);
+      p.h = h; p.fixed = !!size(c) || folded(c);
+      at.set(c, p);
+      for (let x = p.x; x < p.x + p.w; x++) bottom[x] = p.y + h + GAP;
+    });
+    grid.classList.remove("measuring");
+    const all = [...at.values()], end = Math.max(0, ...bottom);
+    const free = (p, x, y, w, h) => !all.some((q) => q !== p && q.x < x + w && x < q.x + q.w && q.y < y + h + GAP && y < q.y + q.h + GAP);
+    for (const [c, p] of at) {                               // over the space left: down, then to the sides
+      if (p.fixed) continue;
+      const below = all.filter((q) => q !== p && q.x < p.x + p.w && p.x < q.x + q.w && q.y >= p.y + p.h);
+      const to = (below.length ? Math.min(...below.map((q) => q.y)) : end) - GAP;
+      if (below.length || to - p.y - p.h < 200 || "grow" in c.dataset || c.querySelector(":scope > .fill")) p.h = Math.max(p.h, to - p.y);
+      while (p.x + p.w < COLS && free(p, p.x + p.w, p.y, 1, p.h)) p.w++;
+      while (p.x > 0 && free(p, p.x - 1, p.y, 1, p.h)) { p.x--; p.w++; }
+    }
+    for (const [c, p] of at) {
+      put(c, "width", px(p.w) + "px"); put(c, "height", p.h + "px");
+      if (c !== dragged) { put(c, "left", p.x * col + "px"); put(c, "top", p.y + "px"); }
+    }
+    placed = at;
+    const d = dragged && at.get(dragged);
+    slot.hidden = !d;
+    if (d) Object.assign(slot.style, { left: d.x * col + "px", top: d.y + "px", width: px(d.w) + "px", height: d.h + "px" });
+    put(grid, "height", Math.max(0, end - GAP) + "px");
+  }
+  const changed = () => { pack(); if (onChange) onChange(); };
+
+  // follow one pointer from a press until it lets go
+  const follow = (e, move, done) => {
+    e.preventDefault();
+    const el = e.currentTarget; el.setPointerCapture(e.pointerId);
+    const stop = () => { el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", stop); el.removeEventListener("pointercancel", stop); done(); };
+    el.addEventListener("pointermove", move); el.addEventListener("pointerup", stop); el.addEventListener("pointercancel", stop);
+  };
+  for (const card of own) {
+    const h = card.querySelector(":scope > h2");
+    const grip = Object.assign(document.createElement("span"), { className: "grip", textContent: "⋮⋮", title: "Drag to move" });
+    h.prepend(grip);
+    const chev = Object.assign(document.createElement("span"), { className: "chev", textContent: "▾" });
+    h.append(chev);
+    for (const hh of card.querySelectorAll(":scope > h2"))
+      hh.insertBefore(Object.assign(document.createElement("span"), { className: "sum" }), hh.querySelector(":scope > .note") || (hh === h ? chev : null));
+    h.title = "Fold or unfold";
+    h.addEventListener("click", (e) => {
+      if (e.target === grip || e.target.closest("a, button, input")) return;
+      card.classList.toggle("folded");
+      sumUp();
+      layout.folded = own.filter((c) => c.classList.contains("folded")).map((c) => c.dataset.id);
+      save(); changed();
+    });
+    grip.addEventListener("pointerdown", (e) => {
+      if (e.button) return;
+      const r = card.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+      let last = null;
+      dragged = card; card.classList.add("dragging"); grid.classList.add("moving"); pack();
+      follow(e, (m) => {
+        if (m.clientY < 60) scrollBy(0, -14); else if (m.clientY > innerHeight - 60) scrollBy(0, 14);
+        const g = grid.getBoundingClientRect(), x = m.clientX - g.left, y = m.clientY - g.top, col = (g.width + GAP) / COLS;
+        card.style.left = x - dx + "px"; card.style.top = y - dy + "px";
+        const over = [...placed].find(([, p]) => x >= p.x * col && x < (p.x + p.w) * col && y >= p.y && y < p.y + p.h + GAP)?.[0] || null;
+        if (over === last) return;
+        last = over;
+        if (!over || over === card) return;
+        const to = cards.indexOf(over);                      // takes that card's place; the ones between move along
+        cards.splice(cards.indexOf(card), 1); cards.splice(to, 0, card);
+        pack();
+      }, () => {
+        dragged = null; card.classList.remove("dragging"); setTimeout(() => grid.classList.remove("moving"), 250);
+        layout.order = cards.map((c) => c.dataset.id);
+        save(); for (const c of cards) grid.append(c);       // reading order follows
+        changed();
+      });
+    });
+    const corner = Object.assign(document.createElement("span"), { className: "corner", title: "Drag to size; double-click for automatic" });
+    card.append(corner);
+    corner.addEventListener("pointerdown", (e) => {
+      if (e.button) return;
+      const p = placed.get(card), r = card.getBoundingClientRect(), ex = r.right - e.clientX, ey = r.bottom - e.clientY, x0 = e.clientX, y0 = e.clientY;
+      sizing = false;
+      follow(e, (m) => {
+        if (!sizing && Math.hypot(m.clientX - x0, m.clientY - y0) < 5) return;
+        sizing = true; card.classList.add("sizing");
+        const col = (grid.clientWidth + GAP) / COLS, w = Math.round((m.clientX + ex - r.left + GAP) / col);
+        const was = layout.size?.[card.dataset.id], least = Math.min(3, COLS - p.x);
+        (layout.size ||= {})[card.dataset.id] = {
+          w: grid.clientWidth < 900 ? was?.w || +card.dataset.w : Math.max(least, Math.min(COLS - p.x, w)),
+          h: Math.max(60, Math.round((m.clientY + ey - r.top) / 10) * 10) };
+        changed();
+      }, () => { card.classList.remove("sizing"); if (sizing) { save(); changed(); } sizing = false; });
+    });
+    corner.addEventListener("dblclick", () => { if (layout.size) delete layout.size[card.dataset.id]; save(); changed(); });
+  }
+  function sumUp() {
+    for (const c of own) {
+      if (!c.classList.contains("folded") || !sums[c.dataset.id]) continue;
+      // a card's function gives its heading's line, or {main, subs: [a line per sub-heading]}
+      let r = [];
+      try { r = sums[c.dataset.id](); } catch {}
+      const lines = r && !Array.isArray(r) && typeof r === "object" ? [r.main, ...(r.subs || [])] : [r];
+      const line = (parts) => [].concat(parts ?? []).map((p) => (p ?? "").toString().trim()).filter((p) => p && p !== "false").join("  ·  ");
+      c.querySelectorAll(":scope > h2 > .sum").forEach((el, i) => { el.textContent = line(lines[i]); });
+    }
+  }
+  arrange();
+  for (const c of cards) grid.append(c);
+  for (const c of own) c.classList.toggle("folded", (layout.folded || []).includes(c.dataset.id));
+  sumUp(); setInterval(sumUp, 1000);
+  const quiet = () => { if (!dragged && !sizing) pack(); };
+  setInterval(quiet, 1000);                                  // what's in a card grows and shrinks
+  grid.addEventListener("toggle", quiet, true);
+  new MutationObserver((ms) => { if (ms.some((m) => own.includes(m.target))) quiet(); }).observe(grid, { subtree: true, attributeFilter: ["hidden"] });
+  let width = 0;
+  new ResizeObserver(() => { if (grid.clientWidth !== width) { width = grid.clientWidth; changed(); } }).observe(grid);
+  const reset = () => {
+    localStorage.removeItem(key);
+    for (const k of Object.keys(layout)) delete layout[k];
+    arrange();
+    for (const c of cards) { c.classList.remove("folded"); grid.append(c); }
+    changed();
+  };
+  const button = alone && document.getElementById("layoutReset");
+  if (button) button.onclick = reset;
+  return { pack: quiet, reset };
+}
+/* end cards.js */
+
+const layout = cardLayout("pifacet.sensors.layout2", () => { histDrawn = 0; }, {
+  radar: () => [sumText("radarBig"), sumText("radarSub").split(" · ")[0]],
+  people: () => [sumText("peopleBig"), sumText("peopleSub").split(" · ")[0]],
+  presence: () => [sumText("occ"), sumText("occSince")],
+  waterfall: () => { const r = live?.radar || {}; return [r.move_cm != null && `moving at ${(r.move_cm / 100).toFixed(2)} m`, r.still_cm != null && `still at ${(r.still_cm / 100).toFixed(2)} m`, !r.present && "quiet"]; },
+  sensebot: () => [live?.usb?.name, live?.usb?.ip],
+  gates: () => { const r = live?.radar || {}, all = [...(r.move_gates || []).map((e, i) => [e, i, "moving"]), ...(r.still_gates || []).map((e, i) => [e, i, "still"])];
+    const top = all.sort((a, b) => b[0] - a[0])[0]; return top && top[0] ? `strongest at ${(top[1] * 0.75).toFixed(2).replace(/\.?0+$/, "")}–${((top[1] + 1) * 0.75).toFixed(2).replace(/\.?0+$/, "")} m, ${top[2]} ${top[0]}` : "all quiet"; },
+  distance: () => [sumText("tofBig").replace(/m$/, " m"), sumText("tofStatus")],
+  climate: () => [sumText("tempF").replace("°F", " °F"), live?.climate?.humidity != null && `${Math.round(live.climate.humidity)}% humidity`],
+  sky: () => [sumText("gpsBig"), sumText("gpsSub").split(" · ")[0], sumKv("gpsKv", "Altitude")],
+  clock: () => ({ main: [sumText("clock"), sumKv("timeKv", "Source")], subs: [[sumKv("whereKv", "Place")]] }),
+});
+poll(); pollFast(); requestAnimationFrame(frame);
+</script>
+</body>
+</html>

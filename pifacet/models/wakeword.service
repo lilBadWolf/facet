@@ -1,0 +1,11 @@
+[Unit]
+Description=wakeword: hears "Hey <persona>" for the face on the screen (127.0.0.1:8292)
+
+[Service]
+WorkingDirectory=%h/models
+ExecStart=%h/models/.venv/bin/python %h/models/wakeword.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
