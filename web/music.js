@@ -146,6 +146,41 @@ export function hostOk(text, played, next) {
   return names(played) && names(next) && text.length < 500;
 }
 
+// ---- a song's sound --------------------------------------------------------------------------------
+// All the songs these servers have, each once: one may keep copies of only some of another's. When one
+// has answered with songs, the rest get `more` ms to add theirs; one that's gone holds up nothing longer.
+export async function songsFrom(bases, headers = {}, { get = fetch, wait = 5000, more = 1500 } = {}) {
+  const lists = bases.map(() => []);
+  let enough;
+  const some = new Promise((r) => { enough = r; });
+  const asks = bases.map(async (base, i) => {
+    try {
+      const r = await get(`${base}/music/songs`, { headers, signal: AbortSignal.timeout(wait) });
+      const got = r.ok ? await r.json() : null;
+      if (Array.isArray(got) && got.length) { lists[i] = got; setTimeout(enough, more); }
+    } catch { /* not there */ }
+  });
+  await Promise.race([Promise.all(asks), some]);
+  return [...new Map(lists.flat().map((s) => [s.id, s])).values()];
+}
+
+// From the first of these servers that has it: { base, blob }. One that's gone is given up on after
+// `wait` ms without an answer; the song itself may take a minute.
+export async function songFrom(bases, id, headers = {}, { get = fetch, wait = 6000 } = {}) {
+  let why = new Error("no tool server");
+  for (const base of bases.filter(Boolean)) {
+    const ctl = new AbortController();
+    let timer = setTimeout(() => ctl.abort(), wait);
+    try {
+      const r = await get(`${base}/music/file/${id}`, { headers, signal: ctl.signal });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      clearTimeout(timer); timer = setTimeout(() => ctl.abort(), 60000);
+      return { base, blob: await r.blob() };
+    } catch (e) { why = e; } finally { clearTimeout(timer); }
+  }
+  throw why;
+}
+
 // ---- the player -------------------------------------------------------------------------------------
 // deck: what plays the sound ({ play(blob), pause(), resume(), stop(), level(0..1), left, at }), so
 // this part runs without a browser. on(event): "change" (the song, or playing or not) and "problem".

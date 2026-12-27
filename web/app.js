@@ -19,7 +19,7 @@ import { IdleTimer, idleConfig, pickLine, inQuietHours } from "./idle.js";
 import { Camera, Tracker, cleanCameras, DEFAULT_CAMERAS, webcamHere } from "./camera.js";
 import { Presence, arrivalText } from "./presence.js";
 import { faceCrop, webPictureOk, findPicture } from "./picture.js";
-import { MUSIC_KEY, Music, Deck, musicSettings, findSongs, quickCommand, songName, hostPrompt, plainHost, hostOk } from "./music.js";
+import { MUSIC_KEY, Music, Deck, musicSettings, findSongs, quickCommand, songName, hostPrompt, plainHost, hostOk, songFrom, songsFrom } from "./music.js";
 
 const $ = (id) => document.getElementById(id);
 const qs = new URLSearchParams(location.search);
@@ -401,24 +401,20 @@ const music = new Music({ list: listSongs, load: loadSong, deck, on: (e) => {
   $("song").textContent = music.now ? [music.now.title, music.now.artist].filter(Boolean).join(", ") : "";
   if (!music.on) face.music = null;
 } });
-// The songs, from the first tool server that has some: the one in use, then the others.
+// The songs, from the tool server in use and the others.
+function songBases() { return [...new Set([toolOrigin(), ...(shared ? [] : (settings.toolServers || []).map((s) => originOf(s.url)))])].filter(Boolean); }
 async function listSongs() {
   if (songList?.length && Date.now() - songsAt < 60000) return songList;
-  const own = toolOrigin();
-  const bases = shared ? [own] : [...new Set([own, ...(settings.toolServers || []).map((s) => originOf(s.url))])];
-  for (const base of bases.filter(Boolean)) {
-    try {
-      const r = await fetch(`${base}/music/songs`, { headers: toolHeaders(), signal: AbortSignal.timeout(5000) });
-      const got = r.ok ? await r.json() : null;
-      if (got?.length) { musicBase = base; songList = got; songsAt = Date.now(); return got; }
-    } catch { /* not there: the next one */ }
-  }
+  const got = await songsFrom(songBases(), toolHeaders());
+  if (got.length) { songList = got; songsAt = Date.now(); }
   return songList || [];
 }
+// A song has the same id on a server that keeps copies (facet-mcp's MusicCopy): when the one that listed
+// it goes away, the rest of the list plays from there. The one that sent the last song is asked first.
 async function loadSong(song) {
-  const r = await fetch(`${musicBase}/music/file/${song.id}`, { headers: toolHeaders(), signal: AbortSignal.timeout(60000) });
-  if (!r.ok) throw new Error(`HTTP ${r.status}`);
-  return r.blob();
+  const got = await songFrom([...new Set([musicBase, ...songBases()])], song.id, toolHeaders());
+  musicBase = got.base;
+  return got.blob;
 }
 // Whether there's any music to offer, looked at when it wakes and now and then after.
 async function findMusic() {
@@ -509,7 +505,8 @@ async function songOver() {
   hosting = true;
   try {
     const line = prepareLine(played, next);
-    const segs = await Promise.race([line.segs.catch(() => null), new Promise((r) => setTimeout(() => r(null), 12000))]);
+    const segs = await Promise.race([line.segs.catch(() => null), new Promise((r) => setTimeout(() => r(null), 5000))]);
+    if (!segs && nextLine === line) dropLine();   // not ready (a slow model): the song, rather than a silence
     // Something else going on (someone's talking to it): they come first, and the song just follows.
     if (!segs || !quietNow() || music.pending !== next || nextLine !== line) return;
     nextLine = null;

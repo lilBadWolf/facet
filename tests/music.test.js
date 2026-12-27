@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { findSongs, quickCommand, hostPrompt, hostOk, plainHost, musicSettings, musicGain, Music } from "../web/music.js";
+import { findSongs, quickCommand, hostPrompt, hostOk, plainHost, musicSettings, musicGain, Music, songFrom, songsFrom } from "../web/music.js";
 import { Brain } from "../web/brain.js";
 
 const S = [["Bing Crosby & The Andrews Sisters", "Ac-Cent-Tchu-Ate the Positive"], ["Sheldon Allman", "Big Brother"],
@@ -171,4 +171,35 @@ test("the host line: the model's words when they name both songs, else the plain
 test("music volume: every step is heard, silent at 0, never past the song's own level", () => {
   for (const main of [0.3, 0.5]) for (let v = 5; v <= 100; v += 5) assert.ok(musicGain(v / 100, main) > musicGain((v - 5) / 100, main));
   assert.equal(musicGain(0, 1), 0); assert.equal(musicGain(1, 1), 1);
+});
+
+test("a song comes from the server that lists it, else from one that keeps a copy", async () => {
+  const asked = [];
+  const servers = { "http://a": "gone", "http://b": 404, "http://c": "blob" };
+  const get = (url, { signal }) => {
+    asked.push(url);
+    const is = servers[new URL(url).origin];
+    if (is === "gone") return new Promise((_, no) => signal.addEventListener("abort", () => no(new Error("aborted"))));   // never answers
+    return Promise.resolve(is === "blob" ? { ok: true, blob: async () => "sound" } : { ok: false, status: is });
+  };
+  const from = (...bases) => songFrom(bases, "1f", {}, { get, wait: 20 });
+  assert.deepEqual(await from("http://c", "http://a"), { base: "http://c", blob: "sound" });
+  assert.deepEqual(asked, ["http://c/music/file/1f"], "the others aren't asked");
+  assert.equal((await from("http://a", "", "http://b", "http://c")).base, "http://c");
+  await assert.rejects(from("http://a", "http://b"), /404/);
+  await assert.rejects(from(), /no tool server/);
+});
+
+test("the songs of every server, each once, without waiting long for one that's gone", async () => {
+  const has = { "http://copy": ["a", "b"], "http://main": ["a", "b", "c"], "http://none": 404 };
+  const get = async (url) => {
+    const is = has[new URL(url).origin];
+    if (!is) return new Promise(() => {});                    // gone: no answer
+    return is === 404 ? { ok: false, status: 404 } : { ok: true, json: async () => is.map((id) => ({ id })) };
+  };
+  const from = async (...bases) => (await songsFrom(bases, {}, { get, more: 30 })).map((s) => s.id);
+  assert.deepEqual(await from("http://copy", "http://main"), ["a", "b", "c"]);
+  assert.deepEqual(await from("http://gone", "http://copy"), ["a", "b"]);
+  assert.deepEqual(await from("http://none"), []);
+  assert.deepEqual(await from(), []);
 });

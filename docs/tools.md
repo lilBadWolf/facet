@@ -152,6 +152,9 @@ without the chat model. The boards don't play music yet.
 In facet-mcp, `mcp.music.dir` is the folder and `mcp.music.folders` narrows it to some folders inside.
 New files show up by themselves within about a minute. The names come from the MP3's tags, else from
 a file name like `Artist - Title.mp3`. Volume and how often the host talks are on the **Devices** page.
+With two facet-mcp servers, one can keep a copy of the other's songs and play them when it's away:
+*Keep a copy of the music* on piFacet's dashboard or the server's own. A song keeps its id, so a list
+that's playing goes on from the copy.
 The host is told not to make up facts about songs, and a line that leaves out a song is replaced with
 a plain one.
 
