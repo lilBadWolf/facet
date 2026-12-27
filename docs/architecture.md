@@ -281,11 +281,15 @@ The tool server keeps one catalog of the people the Facets know, reviewed on the
 - **Adding by hand.** *Take picture* (the webcam), *Upload* and *Record voice* on the People page
   are matched first: someone known gets "That's Sam" (kept only when it adds something new), and
   nobody known asks for a name.
+- **Not a face.** The finder sometimes takes a picture or a lamp for a face. *Not a face* on the People page
+  keeps its fingerprint (`not_faces`, synced between servers), and a find this like one (0.5) and more than
+  like anyone known isn't a face from then on: not in who's here, not greeted, not catalogued. The page lists
+  what was marked, to take it back.
 - **What the Facets remember about each person.** Memories carry who they're about (`about`):
   facts saved while one person is known to be there (by voice, or the only one in view) are
   theirs, and the server also finds a known name in a fact. Before each reply, the people here
   get their facts first, then the facts closest to what was said. The People page lists each
-  person's facts, and adds or removes them.
+  person's facts, and adds, edits or removes them.
 - **What each character remembers for itself.** On top of what they all share, every persona has
   memories of its own, on whichever device it's on; the others never see them.
   - *Its diary.* When a conversation has been quiet for five minutes (or the face goes to sleep),
@@ -296,7 +300,8 @@ The tool server keeps one catalog of the people the Facets know, reviewed on the
   - *Told in confidence.* "Just between us", "don't tell anyone" or "keep that to yourself" keeps the
     facts to that persona, and it isn't reminded of them while someone else is known to be here. That
     conversation stays out of its diary.
-  - The People page lists them by persona, to read or remove. The boards recall them, but don't write
+  - The People page lists them by persona, to read, edit, remove, or add one by hand; the pin keeps a small
+    moment for good. The boards recall them, but don't write
     a diary or keep secrets yet.
 - **Facts that change.** "We moved to Denver" replaces the old address, when the model says which fact
   it replaces and the two are about the same thing. The old one is kept on the People page, crossed
@@ -308,10 +313,12 @@ The tool server keeps one catalog of the people the Facets know, reviewed on the
 
 HTTP (all on the tool server): `GET /faces`, `GET /faces/<id>.jpg`, `GET /faces/<id>/<file>.jpg`,
 `POST /faces/<id>` `{"name"}`, `DELETE /faces/<id>`, `DELETE /faces/<id>/<file>`,
+`POST /faces/<id>[/<file>]/notface`, `GET /faces/not`, `DELETE /faces/not/<n>`,
 `POST /faces/<id>/<file>/move` `{"name"}` or `{"to"}`, `POST /faces/enroll?name=` (a JPEG);
 `GET /voices`, `GET /voices/clips/<clip>.wav`, `POST /voices/<id>` `{"name"}`, `DELETE /voices/<id>`,
 `DELETE /voices/clips/<clip>`, `POST /voices/enroll?name=` (a WAV); `GET /memories?about=`,
-`POST /memories` `{"text", "about"}`, `DELETE /memories/<id>`, `GET /memories/own` (each persona's
+`POST /memories` `{"text", "about"}` (with `"persona"`: a line in its diary), `POST /memories/<id>`
+`{"text", "keep", "was"}`, `DELETE /memories/<id>`, `GET /memories/own` (each persona's
 own). `POST /diary` `{"persona", "text", "about", "place", "keep"}` is open like the identify calls:
 every Facet writes its diary with it.
 

@@ -89,6 +89,7 @@ function endLookup() {
 
 // ---- personas ---------------------------------------------------------------
 function renderPersonas() {
+  $("personas").hidden = pack.personas.length < 2;   // nothing to pick
   $("personas").replaceChildren(...pack.personas.map((p) => {
     const b = document.createElement("button");
     b.textContent = p.name;
@@ -1468,6 +1469,7 @@ const presence = new Presence();
 const GREET_GAP = 20 * 60000, EMPTY_SLEEP = 10 * 60000;
 const greeted = new Map();            // name (or "?" for strangers) -> when
 let emptySince = Date.now(), looking = false, pendingArrival = null, wakeQuietly = false, emptyTold = true;
+let emptyWaits = false;               // another camera here says the room's empty, but the music asked for isn't over
 let roomHeard = null;                 // {names, at}: someone came in, from another camera in this room
 
 // Tells the tool server what this camera sees (RoomWatch): the Facets in this room hear it.
@@ -1486,6 +1488,7 @@ async function reportPresence(event, names = [], strangers = 0) {
 // Another camera in this room (or a motion sensor) saw someone come in, or the room's empty.
 function heardPresence(ev) {
   if (ev.event === "arrived") {
+    emptyWaits = false;
     roomHeard = { names: ev.names || [], at: Date.now() };
     if (ev.greet && (ev.names?.length || ev.strangers)) pendingArrival = { people: ev.names || [], strangers: ev.strangers || 0, alone: !!ev.alone, back: {} };
     if (!powered) {
@@ -1496,6 +1499,7 @@ function heardPresence(ev) {
   } else if (ev.event === "empty") {
     roomHeard = null;
     if (camCfg.presence && presence.here) return;     // this camera still sees someone
+    if (powered && music.wanted()) { emptyWaits = true; return; }   // for an hour after it was asked for, as with its own camera
     if (powered && face.state === "idle" && !audio.playing) sleep();
   }
 }
@@ -1524,7 +1528,8 @@ async function lookForPeople() {
   try {
     const got = await identifyPicture(await camObj(cam).snapshot({ maxSide: 1024 }));
     const e = got && seePeople(got);
-    if (e) presenceGreet({ ...e, alone: e.alone && got.faces === 1 });
+    if (e) presenceGreet({ ...e, alone: e.alone && got.faces === 1,
+      gone: got.faces === got.names.length ? e.gone : [] });      // a face nobody can place may be one of them
   } catch { /* the camera or tool server: next time */ } finally { looking = false; }
 }
 // around: by every camera in the room (the tool server's POST /cameras/look), with the picture from
@@ -1552,7 +1557,7 @@ async function presenceGreet(e) {
   if (Array.isArray(room?.greet)) {
     people = people.filter((n) => room.greet.includes(n) || (e.back[n] || 0) > GREET_GAP);
     if (!room.strangers) strangers = 0;
-    if (room.alone === false) e = { ...e, alone: false };   // another camera here sees more people
+    if (room.alone === false) e = { ...e, alone: false, gone: [] };   // another camera here sees more people
   }
   if (!people.length && !strangers) return;
   for (const n of people) greeted.set(n, now);
@@ -1575,6 +1580,8 @@ function sayArrival() {
 }
 // The room's been empty a while: sleep (it wakes when someone comes in).
 setInterval(() => {
+  if (emptyWaits && (!powered || !music.on || (camCfg.presence && presence.here))) emptyWaits = false;
+  if (emptyWaits && !music.wanted() && face.state === "idle" && !audio.playing) { emptyWaits = false; sleep(); return; }
   if (!camCfg.presence || presence.here || Date.now() - emptySince < EMPTY_SLEEP) return;
   if (!emptyTold) { emptyTold = true; reportPresence("empty"); }   // the room's other Facets sleep too
   if (!powered) return;

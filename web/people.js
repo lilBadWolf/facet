@@ -56,7 +56,7 @@ const NEEDS_KEY = embedded ? "the tool server wants its admin key: enter it abov
   : "the tool server wants its admin key: put it in Integrations (Settings → Admin)";
 
 async function load() {
-  if (base) loadOwn();
+  if (base) { loadOwn(); loadNotFaces(); }
   if (!base) { $("state").textContent = "No tool server is set: Settings → Tools on the face page."; return; }
   try {
     const got = await call("/faces");
@@ -99,7 +99,31 @@ function card(p) {
     setTimeout(() => $("detail-sec").scrollIntoView({ block: "nearest", behavior: "smooth" }), 80); };
   const li = el("li");
   li.append(b);
+  if (p.id != null && !p.name) li.append(notFaceButton(p));
   return li;
+}
+
+// A picture on the wall, a lamp: not a face, and ignored from now on with whatever looks like it. Undone under "Marked as not a face".
+const NOT_FACE = "This isn't a face at all: ignore it from now on, and whatever looks like it";
+function notFaceButton(p) {
+  return Object.assign(el("button", "mini not-face", "Not a face"), { type: "button", title: NOT_FACE,
+    onclick: () => act(() => call(`/faces/${p.id}/notface`, "POST")) });
+}
+async function loadNotFaces() {
+  let not = [];
+  try { not = (await call("/faces/not")).not || []; } catch { /* an older tool server */ }
+  $("not").hidden = !not.length;
+  $("not-count").textContent = `Marked as not a face (${not.length})`;
+  $("not-list").replaceChildren(...not.map((n) => {
+    const li = el("li", "shot");
+    const img = n.picture ? Object.assign(document.createElement("img"), { src: keyed(`${base}/faces/not/${n.id}.jpg`), alt: "", loading: "lazy" }) : el("div", "noimg", "no picture");
+    const undo = Object.assign(el("button", "", "It is a face"), { type: "button", title: "See it as a face again from the next look on" });
+    undo.onclick = () => act(() => call(`/faces/not/${n.id}`, "DELETE"));
+    const row = el("div", "row");
+    row.append(undo);
+    li.append(img, el("small", "", [when(n.at), n.from].filter(Boolean).join(" · ")), row);
+    return li;
+  }));
 }
 
 function render() {
@@ -135,7 +159,11 @@ function detail(p) {
       if (to?.trim()) act(() => call(`/faces/${p.id}/${s.file}/move`, "POST", { name: to.trim() }));
     };
     del.onclick = () => { if (confirm("Remove this picture?")) act(() => call(`/faces/${p.id}/${s.file}`, "DELETE")); };
-    row.append(move, del);
+    const not = Object.assign(el("button", "", "Not a face"), { type: "button", title: NOT_FACE });
+    not.onclick = () => {
+      if (!p.name || confirm(`Not a face at all? If this is really ${p.name}, they may not be recognized in pictures like it.`)) act(() => call(`/faces/${p.id}/${s.file}/notface`, "POST"));
+    };
+    row.append(move, not, del);
     // An early sample (from before pictures were kept): a fingerprint only, nothing to move.
     li.append(picture(p.id, s.file, s.at), el("small", "", s.file > 0 ? [when(s.at), s.from].filter(Boolean).join(" · ")
       : "an early sample"), ...(s.file > 0 ? [row] : []));
@@ -197,13 +225,49 @@ async function loadMemories(name, list) {
   let got;
   try { got = await call(`/memories?about=${encodeURIComponent(name)}`); } catch { return; }
   const mems = got.memories || [];
-  list.replaceChildren(...(mems.length ? mems.map((m) => {
-    const li = el("li", "mem");
-    const del = Object.assign(el("button", "mini danger", "✕"), { type: "button", title: "Forget this" });
-    del.onclick = () => act(() => call(`/memories/${m.id}`, "DELETE"));
-    li.append(el("span", m.kind === "old" ? "was" : "", m.text), el("small", "", [memoryNote(m), m.created].filter(Boolean).join(" · ")), del);
-    return li;
-  }) : [el("li", "hint", "Nothing yet: the Facets add what they learn, or add something here.")]));
+  list.replaceChildren(...(mems.length ? mems.map((m) => memoryRow(m, [memoryNote(m), m.created], "Forget this")) : [el("li", "hint", "Nothing yet: the Facets add what they learn, or add something here.")]));
+}
+
+// One memory: its words, a note under them, and what can be done to it. ✎ changes the words in place, 📌 keeps a
+// diary line for good (without it, it fades after two months), ✕ forgets it.
+function memoryRow(m, notes, forgetTitle) {
+  const li = el("li", "mem"), text = el("span", m.kind === "old" ? "was" : "", m.text), btns = el("div", "mem-btns");
+  const button = (label, title, cls, onclick) => btns.append(Object.assign(el("button", `mini ${cls}`, label), { type: "button", title, ariaLabel: title, onclick }));
+  if (m.kind === "keep" || m.kind === "moment") {
+    const kept = m.kind === "keep";
+    button("📌", kept ? "Kept for good. Click to let it fade two months after it was made" : "Fades after two months. Click to keep it for good", kept ? "pin on" : "pin", () => {
+      if (kept && Date.now() - Date.parse(m.created) > 60 * 86400000 && !confirm("This one is over two months old: it will be gone by tomorrow. Let it fade?")) return;
+      saveMemory(m, { keep: !kept });
+    });
+    btns.lastChild.setAttribute("aria-pressed", String(kept));
+  }
+  if (m.kind !== "old") button("✎", "Change the words", "", () => editMemory(li, text, m));
+  button("✕", forgetTitle, "danger", () => act(() => call(`/memories/${m.id}`, "DELETE")));
+  li.append(text, el("small", "", notes.filter(Boolean).join(" · ")), btns);
+  return li;
+}
+const saveMemory = (m, change) => act(async () => {
+  const r = await call(`/memories/${m.id}`, "POST", { ...change, was: m.text });
+  if (!r.ok) alert(`Not saved: ${r.said}.`);
+  return r;
+});
+function editMemory(li, text, m) {
+  const form = el("form", "mem-edit"), box = Object.assign(document.createElement("textarea"), { value: m.text, maxLength: 300, rows: 3 });
+  const cancel = Object.assign(el("button", "", "Cancel"), { type: "button", onclick: () => { form.replaceWith(text); li.classList.remove("editing"); } });
+  box.setAttribute("aria-label", "The memory's words");
+  form.append(box, Object.assign(el("button", "", "Save"), { type: "submit" }), cancel);
+  box.onkeydown = (e) => {
+    if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); form.requestSubmit(); }
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); cancel.onclick(); }    // not the page's own Esc
+  };
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const t = box.value.replace(/\s+/g, " ").trim();
+    if (!t || t === m.text) cancel.onclick(); else saveMemory(m, { text: t });
+  };
+  li.classList.add("editing");
+  text.replaceWith(form);
+  box.focus();
 }
 
 const personaName = (id) => pack.personas.find((p) => p.id === id)?.name || id;
@@ -217,33 +281,46 @@ function memoryNote(m) {
 // What each character remembers for itself: its diary, and what it was told in confidence.
 const openOwn = new Set();
 async function loadOwn() {
-  let own;
-  try { own = (await call("/memories/own")).own || {}; } catch { own = {}; }    // an older tool server
+  let own, ok = true;
+  try { own = (await call("/memories/own")).own || {}; } catch { own = {}; ok = false; }    // an older tool server
   const ids = Object.keys(own).sort((a, b) => personaName(a).localeCompare(personaName(b)));
-  $("own-sec").hidden = !ids.length;
+  $("own-sec").hidden = !ok;
+  const who = $("own-who"), was = who.value;
+  who.replaceChildren(...[...new Set([...pack.personas.filter((p) => p.available !== false).map((p) => p.id), ...ids])]
+    .map((id) => new Option(personaName(id), id)));
+  if (was && [...who.options].some((o) => o.value === was)) who.value = was;
   $("own").replaceChildren(...ids.map((id) => {
     const box = Object.assign(document.createElement("details"), { open: openOwn.has(id) });
     box.ontoggle = () => (box.open ? openOwn.add(id) : openOwn.delete(id));
     const list = el("ul", "mems");
-    list.append(...own[id].map((m) => {
-      const li = el("li", "mem");
-      const del = Object.assign(el("button", "mini danger", "✕"), { type: "button", title: `Make ${personaName(id)} forget this` });
-      del.onclick = () => act(() => call(`/memories/${m.id}`, "DELETE"));
-      li.append(el("span", "", m.text), el("small", "", [m.kind ? "" : "told in confidence", m.kind === "keep" ? "kept" : "", m.about, m.place, m.created]
-        .filter(Boolean).join(" · ")), del);
-      return li;
-    }));
+    list.append(...own[id].map((m) => memoryRow(m,
+      [m.kind ? "" : "told in confidence", m.kind === "keep" ? "kept" : "", m.about, m.place, m.created], `Make ${personaName(id)} forget this`)));
     box.append(el("summary", "", `${personaName(id)} (${own[id].length})`), list);
     return box;
   }));
 }
+
+// A memory of its own, written by hand (kept for good).
+$("own-add").onsubmit = (e) => {
+  e.preventDefault();
+  const text = $("own-text").value.trim(), persona = $("own-who").value;
+  if (!text || !persona) return;
+  act(async () => {
+    const r = await call("/memories", "POST", { persona, text, keep: true });
+    if (/^(Noted|Already)/.test(r.said || "")) { $("own-text").value = ""; openOwn.add(persona); }
+    else alert(`Not saved. ${r.said || ""}`);
+    return r;
+  });
+};
 
 async function act(fn) {
   try {
     const r = await fn();
     await load();
     if ($("say")) $("say").textContent = r?.said || "";
+    $("own-say").textContent = "";
   } catch (e) {
+    $("own-say").textContent = `Couldn't do that: ${e.message}`;
     if ($("say")) $("say").textContent = `Couldn't do that: ${e.message}`;
   }
 }
@@ -384,5 +461,5 @@ function say(text) {
 
 $("record").onclick = () => recordVoice($("record"));
 $("refresh").onclick = load;
-addEventListener("focus", load);
+addEventListener("focus", () => document.querySelector(".mem-edit") || load());   // not while a memory is being changed
 await load();

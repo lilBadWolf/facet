@@ -460,7 +460,9 @@ export class Brain extends EventTarget {
       const who = this.identifyVoice ? this.identifyVoice(wavBlob).catch(() => null) : Promise.resolve(null);
       let text = await this.transcribe(wavBlob, ctl.signal);
       if (after && !(text = after(text)) && !ctl.signal.aborted) { this.emit("state", "idle"); return "name"; }
-      this.speaker = text ? await Promise.race([who, new Promise((r) => setTimeout(() => r(null), VOICE_WAIT))]) : null;
+      const speaker = text ? await Promise.race([who, new Promise((r) => setTimeout(() => r(null), VOICE_WAIT))]) : null;
+      if (ctl.signal.aborted) return;             // another turn has begun: its speaker stays
+      this.speaker = speaker;
       if (this.speaker) this.emit("speaker", this.speaker);
       this.emit("stt", text);
       if (!text) { this.emit("face", "thinking"); this.emit("state", "idle"); return; }
@@ -958,6 +960,7 @@ export class Brain extends EventTarget {
   // Something the persona should say of its own accord (someone came in): a turn with no tools.
   async notice(text) {
     this.abort();
+    this.speaker = null;                          // nobody asked: whoever spoke last may be long gone
     const ctl = (this.abortCtl = new AbortController());
     try { await this.answer(text, ctl, { relayed: true }); } catch (e) { this.fail(e); }
   }
@@ -966,6 +969,7 @@ export class Brain extends EventTarget {
   // collected by app.js): said by this persona, in its own words, as a turn of its own.
   async relay(from, message) {
     this.abort();
+    this.speaker = null;
     const ctl = (this.abortCtl = new AbortController());
     try { await this.answer(relayText(from, message), ctl, { relayed: true }); } catch (e) { this.fail(e); }
   }

@@ -21,6 +21,11 @@ WEB = HERE.parent / "web"
 FILES = {WEB / "cards.css": "/* Made from dashboards/cards.css by dashboards/sync.py: change it there. */\n{css}\n",
          WEB / "cards.js": "// Made from dashboards/cards.js by dashboards/sync.py: change it there.\n{js}\n\nexport { cardLayout };\n"}
 
+# The tool server's dashboard, in its own repository beside this one.
+MCP = HERE.parents[1] / "facet-mcp/src/main/resources/static"
+if MCP.exists():
+    FILES |= {MCP / path.name: form.replace("dashboards/", "facet/dashboards/") for path, form in list(FILES.items())}
+
 
 def main(check):
     stale = 0

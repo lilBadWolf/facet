@@ -105,6 +105,7 @@ body.kiosk.nocursor #sleep { opacity: 0; }
   -webkit-mask-image: linear-gradient(90deg, transparent, #000 16px, #000 calc(100% - 16px), transparent);
           mask-image: linear-gradient(90deg, transparent, #000 16px, #000 calc(100% - 16px), transparent); }
 #personas::-webkit-scrollbar { display: none; }
+#personas[hidden] { display: none; }       /* only one persona: nothing to pick */
 #personas button { flex: none; white-space: nowrap; }
 #personas button, .chips button { border: 1px solid var(--line); background: var(--panel);
   padding: 6px 14px; border-radius: 999px; cursor: pointer; transition: border-color .2s, color .2s; }
@@ -235,6 +236,7 @@ body.nocursor, body.nocursor * { cursor: none !important; }
     padding: 0 max(12px, env(safe-area-inset-right)) 0 0; }
   #screen { grid-column: 1; grid-row: 1 / -1; height: 100%; margin: 0; }
   #personas { margin-top: 56px; }
+  #personas[hidden] ~ #controls { margin-top: 56px; }
   #personas { grid-column: 2; grid-row: 2; flex-wrap: wrap; justify-content: flex-start;
     overflow: visible; -webkit-mask-image: none; mask-image: none; }
   #controls { grid-column: 2; grid-row: 3; flex-direction: column; }

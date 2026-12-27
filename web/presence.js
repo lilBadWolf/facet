@@ -19,6 +19,7 @@ export const PRESENCE = {
   // in the dark (or a screen in its view) can show "movement" all night, so the morning's
   // first look would otherwise count as last night's stay and nobody would be greeted.
   awayMs: 30 * 60000,
+  goneMs: 2 * 3600000,    // who was here this lately and isn't now is named as gone (they may still be in the conversation)
 };
 
 export class Presence {
@@ -55,7 +56,7 @@ export class Presence {
   }
 
   // A look came back: the names of the people the tool server knows, and how many it didn't.
-  // Returns { type: "arrive", people, strangers, alone, back } for people new to this stay (to greet),
+  // Returns { type: "arrive", people, strangers, alone, back, gone? } for people new to this stay (to greet),
   // or null. unsure: the only faces are ones nobody can place, so probably whoever was there. alone: one person, by themselves (only then is a stranger asked who they are). A face is a sign someone's here, even sitting still; none says nothing on its own.
   faces(names = [], strangers = 0, now = Date.now(), unsure = false) {
     if (!names.length && !strangers) {
@@ -76,7 +77,8 @@ export class Presence {
     const newStrangers = Math.max(0, strangers - this.strangers);
     this.strangers = strangers;
     if (!fresh.length && !newStrangers) return null;
-    return { type: "arrive", people: fresh, strangers: newStrangers, alone, back };
+    const gone = this.gone(now);
+    return { type: "arrive", people: fresh, strangers: newStrangers, alone, back, ...(gone.length ? { gone } : {}) };
   }
 
   arrive(now) {
@@ -101,6 +103,12 @@ export class Presence {
     return { type: "leave", people, for: stayed };
   }
 
+  // Who was here lately but isn't in the last picture.
+  gone(now = Date.now()) {
+    return [...new Map([...this.left, ...this.people])]
+      .filter(([n, at]) => !this.inView.includes(n) && now - at < this.o.goneMs).map(([n]) => n);
+  }
+
   // For each turn's note: "In the room with you: Sam (for 40 minutes)."
   note(now = Date.now()) {
     if (!this.here) return "";
@@ -108,9 +116,11 @@ export class Presence {
     if (this.strangers) who.push(this.strangers === 1 ? "someone you don't know" : `${this.strangers} people you don't know`);
     if (!who.length) return "Nobody is in view right now, even if you saw someone earlier.";
     const ask = this.strangers && this.inView.length + this.strangers > 1 ? " Don't ask who anyone is: new faces are kept on the People page, to be named later." : "";
-    return `In the room with you: ${who.join(", ")} (for ${span(now - this.since)}). Nobody else is in view now, even if you saw them earlier.${ask}`;
+    return `In the room with you: ${who.join(", ")} (for ${span(now - this.since)}). Nobody else is in view now, even if you saw them earlier.${goneText(this.gone(now))}${ask}`;
   }
 }
+
+const goneText = (gone = []) => gone.length ? ` ${gone.join(" and ")} ${gone.length > 1 ? "were" : "was"} here earlier but not any more: don't speak to them.` : "";
 
 // "40 minutes", "2 hours", "a moment".
 export function span(ms) {
@@ -124,9 +134,11 @@ export function span(ms) {
 }
 
 // What the persona is told when someone comes in (said aloud by it, in its own words).
-export function arrivalText({ people = [], strangers = 0, alone = false, back = {} }) {
+export function arrivalText({ people = [], strangers = 0, alone = false, back = {}, gone = [] }) {
   const parts = people.map((n) => (back[n] ? `${n} (back after ${span(back[n])})` : n));
   const known = parts.length ? `${parts.join(" and ")} just came into the room.` : "";
   const unknown = strangers ? `${strangers === 1 ? "Someone" : `${strangers} people`} you don't recognize just came in; ${alone ? "you may ask who they are" : "don't ask who they are"}.` : "";
-  return `[Not said aloud: ${[known, unknown].filter(Boolean).join(" ")} Greet them briefly, in character and in your own words, using their names. Don't mention cameras.]`;
+  // The conversation so far may be with others who have left since.
+  const only = alone ? "They're the only one here now: whoever you talked with earlier has left." : "";
+  return `[Not said aloud: ${[known, unknown, only].filter(Boolean).join(" ")}${goneText(gone)} Greet them briefly, in character and in your own words, using their names. Don't mention cameras.]`;
 }

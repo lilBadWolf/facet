@@ -84,3 +84,28 @@ test("a stay that never ended (movement all night): the morning's first face is 
   assert.ok(e.back.Sam >= 9 * 3600000);
   assert.match(arrivalText(e), /Sam \(back after 9 hours\)/);
 });
+
+test("someone comes in after the others left: told who has gone, and that they're alone", () => {
+  const p = new Presence();
+  p.faces(["Ana", "Bo"], 0, T0);
+  const e = p.faces(["Sam"], 0, T0 + 5 * 60000);               // the same stay: movement never stopped
+  assert.deepEqual(e.gone, ["Ana", "Bo"]);
+  assert.match(arrivalText(e), /^\[Not said aloud: Sam just came into the room\. They're the only one here now: whoever you talked with earlier has left\. Ana and Bo were here earlier but not any more/);
+  assert.match(p.note(T0 + 5 * 60000), /with you: Sam .*Ana and Bo were here earlier but not any more/);
+  p.leave(T0 + 10 * 60000);
+  assert.deepEqual(p.faces(["Bo"], 0, T0 + 20 * 60000).gone, ["Ana", "Sam"], "after an empty room too");
+  assert.equal(p.faces(["Bo", "Ana", "Sam"], 0, T0 + 21 * 60000).gone, undefined, "all back");
+  p.leave(T0 + 30 * 60000);
+  assert.equal(p.faces(["Bo"], 0, T0 + 4 * 3600000).gone, undefined, "hours ago: not worth saying");
+});
+
+test("a greeting isn't told that whoever spoke last is speaking now", async () => {
+  const { Brain } = await import("../web/brain.js");
+  for (const say of [(b) => b.notice("[Sam came in]"), (b) => b.relay("Ada", "Dinner")]) {
+    let speaker = "unset";
+    const b = { speaker: "Ana", abort() {}, fail(e) { throw e; }, async answer() { speaker = this.speaker; } };
+    b.notice = Brain.prototype.notice; b.relay = Brain.prototype.relay;
+    await say(b);
+    assert.equal(speaker, null);
+  }
+});

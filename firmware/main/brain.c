@@ -2351,15 +2351,16 @@ void brain_presence(const char *event, const char *names, int strangers, bool al
         }
         if (!greet || (!names[0] && strangers <= 0)) return;
         // Like web/presence.js arrivalText.
-        size_t n = strlen(names) + 360;
+        size_t n = strlen(names) + 460;
         char *t = malloc(n);
         if (!t) return;
         char unknown[120] = "";
         if (strangers > 0) snprintf(unknown, sizeof(unknown), "%s you don't recognize just came in; %s. ",
                                     strangers == 1 ? "Someone" : "Some people",
                                     alone ? "you may ask who they are" : "don't ask who they are");
-        snprintf(t, n, "[Not said aloud: %s%s%s Greet them briefly, in character and in your own words, using their names. "
-                 "Don't mention cameras.]", names[0] ? names : "", names[0] ? " just came into the room. " : "", unknown);
+        snprintf(t, n, "[Not said aloud: %s%s%s%s Greet them briefly, in character and in your own words, using their names. "
+                 "Don't mention cameras.]", names[0] ? names : "", names[0] ? " just came into the room. " : "", unknown,
+                 alone ? "They're the only one here now: whoever you talked with earlier has left." : "");
         job_t j = { .kind = JOB_RELAY, .text = t };
         if (xQueueSend(s_jobs, &j, 0) != pdTRUE) free(t);
     } else if (!strcmp(event, "empty")) {
