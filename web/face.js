@@ -96,6 +96,7 @@ export class Face {
     this.exprUntil = 0;
     this.audioLevel = 0;          // 0..1, speech output envelope (lip-sync)
     this.audioBright = 0.5;       // 0..1, spectral brightness (ee vs oo)
+    this.music = null;            // music on: the beat, 0..1 (it sways along while idle); null: none
     this.micLevel = 0;            // 0..1 while listening
     this.round = !!opts.round;
     this.setPersona({ face: { rig: "facet" } }, false);
@@ -254,6 +255,11 @@ export class Face {
     } else {
       p.mouthOpen.target = this.expression === "surprised" ? 0.55 : 0;
       p.bob.target = Math.sin(t * TAU / 4.5) * 3;           // breathing
+      if (this.music !== null && this.state === "idle") {    // nodding along, a slow sway from side to side
+        p.bob.target += this.music * 9;
+        p.tilt.target += Math.sin(t * TAU / 3.6) * 0.035;
+        if (this.expression === "neutral") p.smile.target += 0.12;
+      }
     }
     p.tilt.target += Math.sin(t * 0.37) * 0.015 + Math.sin(t * 0.13) * 0.01;
 

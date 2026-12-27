@@ -18,6 +18,7 @@ import { IdleTimer, idleConfig, pickLine, inQuietHours } from "./idle.js";
 import { Camera, Tracker, cleanCameras, DEFAULT_CAMERAS, webcamHere } from "./camera.js";
 import { Presence, arrivalText } from "./presence.js";
 import { faceCrop, webPictureOk, findPicture } from "./picture.js";
+import { MUSIC_KEY, Music, Deck, musicSettings, findSongs, quickCommand, songName, hostPrompt, plainHost, hostOk } from "./music.js";
 
 const $ = (id) => document.getElementById(id);
 const qs = new URLSearchParams(location.search);
@@ -124,7 +125,7 @@ brain.addEventListener("tools", (e) => {
 });
 brain.addEventListener("tool", (e) => {
   if (e.detail.name === "look") return lookupStatus("Looking…");
-  if (e.detail.name === "show_picture") return;
+  if (e.detail.name === "show_picture" || e.detail.name === "play_music") return;
   lookupStatus(`Looking it up: ${toolLabel(e.detail.name)}…`);
   face.setExpression("thinking", 3);
 });
@@ -138,7 +139,7 @@ brain.addEventListener("say", (e) => { endLookup(); if (showCaptions) caption(e.
 brain.addEventListener("stt", (e) => e.detail && status(`${brain.speaker || "You"}: “${e.detail}”`));
 // Idle lines play at their own share of the volume (Devices page), answers at the full volume.
 const idleShare = () => Math.min(1, Math.max(0, Number(localStorage.getItem("facet.idleVolume") ?? 1)));
-brain.addEventListener("audio", (e) => powered && audio.play(e.detail, pack.settings.tts.sample_rate, idleTurn ? idleShare() : 1));
+brain.addEventListener("audio", (e) => powered && audio.play(e.detail, pack.settings.tts.sample_rate, idleTurn && !hosting ? idleShare() : 1));
 brain.addEventListener("error", (e) => { status(e.detail, true); face.pulseGlitch(1); });
 brain.addEventListener("done", () => { endLookup(); idleWhenQuiet(); warmSoon(); });
 // Ready-made speech (greetings, idle lines, lookup lines): made a few seconds after things go
@@ -172,6 +173,7 @@ let lastSaid = "", typedLast = false, idleTurn = false;
 brain.addEventListener("state", (e) => { if (e.detail === "thinking") lastSaid = ""; });
 brain.addEventListener("say", (e) => { lastSaid = e.detail; });
 function followUp() {
+  if (music.pending) { idleTurn = false; return; }   // it just introduced a song: the song comes next
   if (idleTurn) { idleTurn = false; return; }      // an idle line asks nobody in particular
   if (greetingCall || !autoListen || !powered || !audio.mic || typedLast || talking || !endsWithQuestion(lastSaid)) return;
   lastSaid = "";
@@ -268,6 +270,8 @@ brain.addEventListener("state", (e) => { if (!idleTurn && e.detail !== "idle") i
 brain.addEventListener("persona", () => idleTimer.activity());
 setInterval(() => {
   if (!powered || talking || face.state !== "idle" || audio.playing || audio.vad) return;
+  // Music on: the host talks between songs, so no idle lines; at bedtime it plays for an hour after it was asked for.
+  if (hosting || (music.on && !music.paused && (music.wanted() || !inQuietHours(idleCfg.quiet_hours, new Date())))) { idleTimer.activity(); return; }
   if (idleTimer.bedtime()) { idleTimer.line(); sleep(true); return; }   // quiet hours: doze off instead
   if (!idleTimer.due()) return;
   const line = pickLine(brain.persona.idle_lines, lastIdleLine);
@@ -278,6 +282,164 @@ setInterval(() => {
   brain.idle(line);
 }, 5000);
 brain.addEventListener("done", () => { if (idleTurn) setTimeout(() => { if (face.state !== "speaking") idleTurn = false; }, 0); });
+
+// ---- music, with the persona as the radio host (music.js) ------------------------------------
+let musicCfg = musicSettings(), musicBase = "", songList = null, songsAt = 0;
+let hosting = false;                   // the host is on between two songs, or about to be
+let nextLine = null;                   // { key, ctl, segs: Promise }: the host's words for the next change of songs
+let songsSince = 0, hostSaid = [], quietAt = 0, musicMsg = "";
+const deck = new Deck(audio);
+deck.vol = musicCfg.volume;
+deck.onEnded = () => songOver();
+const music = new Music({ list: listSongs, load: loadSong, deck, on: (e) => {
+  if (e === "problem") status("Couldn't play the music: the tool server isn't sending it.", true);
+  $("song").hidden = !music.now;
+  $("song").textContent = music.now ? [music.now.title, music.now.artist].filter(Boolean).join(", ") : "";
+  if (!music.on) face.music = null;
+} });
+// The songs, from the first tool server that has some: the one in use, then the others.
+async function listSongs() {
+  if (songList?.length && Date.now() - songsAt < 60000) return songList;
+  const own = toolOrigin();
+  const bases = shared ? [own] : [...new Set([own, ...(settings.toolServers || []).map((s) => originOf(s.url))])];
+  for (const base of bases.filter(Boolean)) {
+    try {
+      const r = await fetch(`${base}/music/songs`, { headers: toolHeaders(), signal: AbortSignal.timeout(5000) });
+      const got = r.ok ? await r.json() : null;
+      if (got?.length) { musicBase = base; songList = got; songsAt = Date.now(); return got; }
+    } catch { /* not there: the next one */ }
+  }
+  return songList || [];
+}
+async function loadSong(song) {
+  const r = await fetch(`${musicBase}/music/file/${song.id}`, { headers: toolHeaders(), signal: AbortSignal.timeout(60000) });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.blob();
+}
+// Whether there's any music to offer, looked at when it wakes and now and then after.
+async function findMusic() {
+  const any = (await listSongs()).length > 0;
+  if (any !== !!brain.music) { brain.music = any ? musicTool : null; if (powered) brain.warmChat(); }
+}
+setInterval(() => powered && !music.on && findMusic(), 5 * 60000);
+function dropLine() { nextLine?.ctl.abort(); nextLine = null; }
+function musicLine() {
+  if (!music.now && !music.pending) return "";
+  const last = music.played.at(-1), next = music.next;
+  return `Music on your speaker${music.paused ? " (paused)" : ""}: ${songName(music.now || music.pending)}.`
+    + (last && last !== music.now ? ` Before it: ${songName(last)}.` : "") + (music.now && next ? ` Next: ${songName(next)}.` : "");
+}
+function setMusicVolume(v) {
+  musicCfg = { ...musicCfg, volume: Math.round(Math.min(1, Math.max(0, v)) * 100) / 100 };
+  localStorage.setItem(MUSIC_KEY, JSON.stringify(musicCfg));
+  deck.vol = musicCfg.volume;
+}
+// Next, stop and the rest, for the tool, the words said and the dashboard. False when there's nothing to do it to.
+function musicDo(action) {
+  if (!music.on) return false;
+  if (action === "stop") { music.stop(); dropLine(); }
+  else if (action === "pause") return music.pause();
+  else if (action === "resume") return music.resume();
+  else if (action === "next") { dropLine(); music.askedAt = Date.now(); music.advance(); }
+  else if (action === "previous") { dropLine(); music.askedAt = Date.now(); return music.back(); }
+  else if (action === "quieter") setMusicVolume(musicCfg.volume - 0.15);
+  else if (action === "louder") setMusicVolume(musicCfg.volume + 0.15);
+  else return false;
+  return true;
+}
+brain.quick = (text) => { const c = music.on && quickCommand(text); return !!c && musicDo(c); };
+const INTRO = "Introduce it now as the radio host, in one or two short sentences, with the title and artist as given; it starts when you stop talking. "
+  + "Don't make up facts about it, and don't ask a question.";
+async function musicTool({ action = "play", query = "", volume } = {}) {
+  const has = (songs) => [...new Set(songs.map((s) => s.artist).filter(Boolean))];
+  if (action === "play") {
+    if (!query && music.paused && music.now) { music.resume(); return "The music is going again. Say only a word or two."; }
+    dropLine();
+    const got = await music.ask(query);
+    if (!got) {
+      const all = await listSongs();
+      return `There's nothing like "${query}" in the collection. Say so. Some of what there is: ${has(all).slice(0, 15).join(", ")}.`;
+    }
+    songsSince = 0;
+    const more = got.kind === "all" || got.kind === "folder" ? " It's a station: more songs follow until they say stop."
+      : got.count > 1 ? ` ${got.count - 1} more like it follow${got.count === 2 ? "s" : ""}.` : "";
+    return `Ready: ${songName(got.first)}.${more} ${musicCfg.host === "off" ? "Say only a word or two; it starts when you stop talking." : INTRO}`;
+  }
+  if (action === "list") {
+    const all = await listSongs(), got = query ? findSongs(all, query) : null;
+    if (query && !got) return `Nothing like "${query}". Artists: ${has(all).slice(0, 40).join(", ")}.`;
+    return got && got.kind !== "all" ? `${got.songs.length}: ${got.songs.slice(0, 25).map(songName).join("; ")}.`
+      : `${all.length} songs. Artists: ${has(all).slice(0, 40).join(", ")}. Name a few, not all.`;
+  }
+  if (action === "volume") {
+    if (!Number.isFinite(Number(volume))) return `The music is at ${Math.round(musicCfg.volume * 100)} percent.`;
+    setMusicVolume(volume / 100);
+    return `The music is at ${Math.round(musicCfg.volume * 100)} percent now.`;
+  }
+  if (action === "playing") return musicLine() || "No music is on.";
+  if (!musicDo(action)) return music.on ? "There's no song to do that to." : "No music is on.";
+  if (action === "next" || action === "previous") return music.pending ? `Next: ${songName(music.pending)}. ${INTRO}` : "That was the last one: the music has ended.";
+  return "Done. Say only a word or two.";
+}
+// The host's words for the change from this song to the next, made while this one plays.
+const lineKey = (a, b) => `${a.id}>${b.id}@${brain.persona.id}`;
+function prepareLine(a, b) {
+  const key = lineKey(a, b);
+  if (nextLine?.key === key) return nextLine;
+  dropLine();
+  const ctl = new AbortController();
+  const line = { key, ctl };
+  line.segs = brain.hostLine(hostPrompt(a, b, { before: hostSaid.slice(-3) }), { ok: (t) => hostOk(t, a, b), fallback: plainHost(a, b), signal: ctl.signal });
+  line.segs.catch(() => { if (nextLine === line) nextLine = null; });   // interrupted, or no voice: tried again while there's time
+  return (nextLine = line);
+}
+// A turn begins: it gets the model servers to itself.
+brain.addEventListener("state", (e) => { if (e.detail === "thinking" && !hosting) dropLine(); });
+const hostDue = () => musicCfg.host === "every" || (musicCfg.host === "some" && (songsSince + 1) % 3 === 0);
+const quietNow = () => powered && !waking && !talking && !audio.vad && !audio.recording && !audio.playing && face.state === "idle";
+async function songOver() {
+  const played = music.now, due = hostDue();
+  const go = music.advance(), next = music.pending;
+  if (!go || !played || !next || !due) { songsSince++; return; }
+  songsSince++;
+  hosting = true;
+  try {
+    const line = prepareLine(played, next);
+    const segs = await Promise.race([line.segs.catch(() => null), new Promise((r) => setTimeout(() => r(null), 12000))]);
+    // Something else going on (someone's talking to it): they come first, and the song just follows.
+    if (!segs || !quietNow() || music.pending !== next || nextLine !== line) return;
+    nextLine = null;
+    hostSaid = [...hostSaid, segs.map((s) => s.text).join(" ")].slice(-3);
+    idleTurn = true;                    // nobody's asked anything: no listening after it, nothing to replay
+    console.info("On the air:", hostSaid.at(-1));
+    await brain.hostSay(segs);
+    while (powered && audio.playing) await new Promise((r) => setTimeout(r, 50));
+  } finally { hosting = false; }
+}
+setInterval(() => {
+  if (!music.on) { quietAt = 0; return; }
+  // Silent while it listens, low under its voice and while it thinks, else full.
+  const listening = talking || audio.vad || audio.recording || face.state === "listening";
+  const busy = audio.playing || (face.state !== "idle" && face.state !== "asleep");
+  deck.level(listening || music.paused ? 0 : busy ? 0.35 : 1);
+  if (music.pending && !hosting && quietNow()) {
+    quietAt ||= Date.now();
+    if (Date.now() - quietAt > 400) { quietAt = 0; music.start(); }
+  } else quietAt = 0;
+  if (music.now && !music.paused && !hosting && music.queue[0] && deck.left < 60 && hostDue() && quietNow()) prepareLine(music.now, music.queue[0]);
+}, 100);
+// For the Pi's dashboard (it reads and runs these over the kiosk's debugging port).
+window.facetMusic = () => ({ available: !!brain.music, on: music.on, paused: music.paused, hosting, now: music.now, next: music.next,
+  at: Math.round(deck.at), length: Math.round(deck.length), volume: musicCfg.volume, host: musicCfg.host, songs: songList?.length || 0, message: musicMsg });
+window.facetMusicDo = async (action, query = "") => {
+  musicMsg = "";
+  if (!powered) { musicMsg = "The face is asleep: wake it first."; return window.facetMusic(); }
+  if (action === "play") {
+    dropLine();
+    if (!(await music.ask(query))) musicMsg = `Nothing like “${query}”.`;
+  } else musicDo(action);
+  return window.facetMusic();
+};
 
 // ---- reminders, and the other Facets ---------------------------------------------------------
 // The tool server keeps reminders (reminder_set). Every Facet that's on asks for due ones;
@@ -367,6 +529,7 @@ window.facetState = () => ({ state: face.state, persona: brain.persona?.name || 
   face.audioLevel = audio.playing ? audio.level : 0;
   face.audioBright = audio.bright;
   face.micLevel = audio.micLevel;
+  if (music.on) face.music = music.now && !music.paused ? deck.beat() : null;
   requestAnimationFrame(tick);
 })();
 
@@ -466,6 +629,7 @@ async function powerOn() {
   if (called) { const c = called; called = null; wakeQuietly = false; answerCall(c); }   // by name
   else if (wakeQuietly) { wakeQuietly = false; sayArrival(); }   // woken by someone coming in: greet them, not a hello to the room
   else brain.greet(brain.persona.id);
+  findMusic();
   sayReminders();          // any that arrived just before it went to sleep
   applyCamera();           // camera following, and the note on whether the chat model can see
 }
@@ -496,6 +660,7 @@ function sleep(bedtime = false) {
   endLookup();
   $("caption").classList.remove("show");
   hidePicture();
+  music.stop(); dropLine();
   face.setState("asleep");
   $("sleep").hidden = true;
   showReplay();
@@ -518,10 +683,24 @@ setInterval(() => {
 
 // ---- push-to-talk -------------------------------------------------------------
 let talking = false;
+// Music on: a quick tap is enough. The music holds, it listens for a request, then plays on.
+let tapped = 0;
+async function tapListen() {
+  dropLine();
+  face.setState("listening");
+  const r = await audio.listen({ waitMs: listenCfg.wait_ms ?? 5000, ...DONE });
+  if (r === "end") {
+    const { wav, seconds } = audio.stopRecording();
+    if (seconds >= 0.3) { brain.voiceTurn(wav); return; }
+  }
+  if (r !== "cancel" && face.state === "listening") face.setState("idle");
+}
 async function talkStart() {
   if (asleep()) { wake(); return; }     // this press only wakes it; talking comes after the greeting
   if (!powered || talking) return;
+  tapped = music.on && !audio.vad ? Date.now() : 0;    // a second tap while it listens: back to the music
   talking = true;
+  if (music.on) deck.level(0);
   $("talk").classList.add("on");
   try { await audio.enableMic(); } catch (e) {
     status(e.name === "NotFoundError" ? "No microphone: plug one in, then hold again."
@@ -541,6 +720,7 @@ function talkStop() {
   if (!audio.recording) return;
   typedLast = false;
   const { wav, seconds } = audio.stopRecording();
+  if (tapped && Date.now() - tapped < 400) { tapListen(); return; }
   if (seconds < 0.3) { face.setState("idle"); return; }
   brain.voiceTurn(wav);
 }
@@ -932,6 +1112,7 @@ face.reveal();             // the first sight of it fades up too
 const LOCAL = {
   [WAKE_KEY]: () => { wakeCfg = wakeSettings(); applyWake(); },   // the Pi's dashboard, Wake word
   "facet.volume": () => audio.setVolume(Number(localStorage.getItem("facet.volume") ?? 1)),
+  [MUSIC_KEY]: () => { musicCfg = musicSettings(); deck.vol = musicCfg.volume; },
   "facet.captions": () => {
     showCaptions = localStorage.getItem("facet.captions") !== "0";
     if (!showCaptions) $("caption").classList.remove("show");
@@ -1292,10 +1473,10 @@ setInterval(() => {
   if (!camCfg.presence || presence.here || Date.now() - emptySince < EMPTY_SLEEP) return;
   if (!emptyTold) { emptyTold = true; reportPresence("empty"); }   // the room's other Facets sleep too
   if (!powered) return;
-  if (face.state !== "idle" || audio.playing) return;
+  if (face.state !== "idle" || audio.playing || music.wanted()) return;
   sleep();
 }, 30000);
-brain.extraNotes = () => [presence.note() || roomLine(), peopleLine(), climateLine()];
+brain.extraNotes = () => [presence.note() || roomLine(), peopleLine(), climateLine(), musicLine()];
 // How warm and humid this face's room is, from a sensor there (room_climate on the tool server: a
 // piFacet's DHT22, say), for each turn's note, so the persona knows without a lookup. Asked again
 // when it's 5 minutes old, for the next turn; nothing when the room has no sensor.

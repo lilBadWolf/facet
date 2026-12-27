@@ -416,6 +416,10 @@ and the EyeBot dashboard, then runs `install.sh` there.
 - **People**: `people.html` takes `?embed=1` (no link back to the face) and `?snap=<url>` ("Picture
   from the camera" instead of this computer's webcam), so the Pi's dashboard can run it against the
   Pi's tool server.
+- **Music** (`web/music.js`): `play_music` is a tool of the face's own, like `show_picture`; the songs
+  come from the tool server ([tools](tools.md#music)). `Music` keeps the queue, `Deck` plays through the
+  page's AudioContext: silent while it listens, low under the voice. The host's line (`brain.hostLine`)
+  is written and spoken ahead in the song's last minute, outside the conversation.
 - **Wake word**: "Hey Viktor" (`web/wakeword.js`), off until `facet.wake` in the page's storage turns
   it on. The page sends its microphone to a listener on the same computer
   (`ws://127.0.0.1:8292/listen`, 16 kHz int16; not in this repo) and gets back which persona was

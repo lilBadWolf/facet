@@ -12,6 +12,7 @@ import { fixLocation } from "./place.js";
 import { ToolServers } from "./toolservers.js";
 import { LOOK_TOOL, lookTool, seenText, VISION_RULES } from "./camera.js";
 import { SHOW_TOOL } from "./picture.js";
+import { MUSIC_TOOL } from "./music.js";
 import { SpeechCache, readyLines } from "./speechcache.js";
 import { EXTRACT_PROMPT, AUTO_SAVE_NOTE, worthChecking, extractMessages, parseFacts, recalledFacts,
   cutPoint, summaryMessages, summaryNote } from "./memory.js";
@@ -35,6 +36,8 @@ export class Brain extends EventTarget {
     this.eyeNames = [];                // the cameras by name, when there's a choice (Settings)
     this.identify = null;              // (picture data URL, look around the room) => { text: "People you see: Sam.", url: a better picture }, set by app.js
     this.show = null;                  // ({what, name, url, caption}) => Promise<text>: a picture on the screen (app.js)
+    this.music = null;                 // ({action, query, volume}) => Promise<text>: music on this speaker, when there is some (app.js)
+    this.quick = null;                 // (words) => true when that was a music command, done already (app.js)
     this.lastPicture = null;           // the last picture a look or a tool brought in
     this.others = [];                  // the other Facets on now ("Ada, in the Kitchen"), from the tool server
     this.speechCache = new SpeechCache();
@@ -145,6 +148,7 @@ export class Brain extends EventTarget {
     const images = [];
     const outputs = await Promise.all(calls.map(async (c) => {
       if (c.function?.name === SHOW_TOOL.function.name && this.show) return this.runShow(c);
+      if (c.function?.name === MUSIC_TOOL.function.name && this.music) return this.runMusic(c);
       if (c.function?.name !== LOOK_TOOL.function.name || !this.eyes) return this.runTool(c, signal, images);
       let args = {};
       try { args = JSON.parse(c.function.arguments || "{}") || {}; } catch { /* no choice made */ }
@@ -177,6 +181,14 @@ export class Brain extends EventTarget {
     try { args = JSON.parse(call.function.arguments || "{}") || {}; } catch { /* nothing chosen */ }
     this.emit("tool", { name: call.function.name, args });
     try { return await this.show(args); } catch (e) { return `Couldn't show it (${e.message}).`; }
+  }
+
+  // play_music: the app's player does it and says what happened.
+  async runMusic(call) {
+    let args = {};
+    try { args = JSON.parse(call.function.arguments || "{}") || {}; } catch { /* nothing chosen */ }
+    this.emit("tool", { name: call.function.name, args });
+    try { return await this.music(args); } catch (e) { return `The music isn't working (${e.message}).`; }
   }
 
   // A tool on the tool server. Pictures it answers with (camera_look) go into images, to follow
@@ -418,6 +430,7 @@ export class Brain extends EventTarget {
     text = text.trim();
     if (!text) return;
     if (isSleepCommand(text, this.personas)) { this.emit("state", "idle"); this.emit("sleep"); return; }
+    if (this.quick?.(text)) { this.emit("state", "idle"); return; }
     const sw = splitPersonaSwitch(text, this.personas);
     if (!sw) return this.answer(text, ctl);
     if (sw.before) {
@@ -449,9 +462,11 @@ export class Brain extends EventTarget {
     let see = p.tools !== false && !relayed && this.canSee();
     if (see) tools = [...tools, lookTool(this.eyeNames)];
     if (p.tools !== false && !relayed && this.show) tools = [...tools, SHOW_TOOL];
+    if (p.tools !== false && !relayed && this.music) tools = [...tools, MUSIC_TOOL];
     // All of them, the short list, or none: as this device is set (Devices page, servers.js).
     // Looking is on the short list too, for a chat model that takes pictures.
-    const few = cfg.few?.length && this.servers.vision(this.chatModel()) !== false ? [...cfg.few, "look", "camera_look"] : cfg.few || [];
+    const few = cfg.few?.length && this.servers.vision(this.chatModel()) !== false ? [...cfg.few, "look", "camera_look"] : [...(cfg.few || [])];
+    if (few.length && !few.includes(MUSIC_TOOL.function.name)) few.push(MUSIC_TOOL.function.name);
     tools = toolsFor(toolsMode(this.pack.settings), tools, few);
     see &&= tools.some((t) => t.function.name === "look");
     // What changes every turn, the time and the facts from memory, comes as a note with the new
@@ -518,9 +533,10 @@ export class Brain extends EventTarget {
       // Before a tool lookup: speak any "one moment" line now, show the thinking face. When the
       // model said nothing first, a ready-made lookup line fills the wait, but only one that's
       // in the speech cache: it must never hold up the answer behind it. Not part of the reply.
-      lookup: () => {
+      // fill: false for music, which is there at once.
+      lookup: (fill = true) => {
         for (const seg of chunker.flush()) speech.push(this.segment(seg, ctl));
-        if (!turn.round.trim() && !turn.filled) {
+        if (fill && !turn.round.trim() && !turn.filled) {
           turn.filled = true;
           const line = this.lookupLine();
           if (line) speech.push({ text: line, expr: null, pcm: this.cachedSpeech(line) });
@@ -567,7 +583,7 @@ export class Brain extends EventTarget {
       while (!(next = await stream.next()).done) { said += next.value; turn.say(next.value); }
       const calls = (next.value || []).filter((c) => c.function.name);
       if (!calls.length) return;
-      turn.lookup();
+      turn.lookup(calls.some((c) => (c.function?.name || c.name) !== MUSIC_TOOL.function.name));
       messages.push({ role: "assistant", content: said || null, tool_calls: calls });
       const { outputs, images } = await this.runTools(calls, turn.ctl.signal);
       calls.forEach((c, i) => messages.push({ role: "tool", tool_call_id: c.id, content: outputs[i] }));
@@ -604,7 +620,7 @@ export class Brain extends EventTarget {
         }
         prev = result.id;
         if (!result.calls.length) break;
-        turn.lookup();
+        turn.lookup(result.calls.some((c) => (c.function?.name || c.name) !== MUSIC_TOOL.function.name));
         const { outputs, images } = await this.runTools(result.calls.map((c) =>
           ({ id: c.call_id, function: { name: c.name, arguments: c.arguments } })), turn.ctl.signal);
         input = result.calls.map((c, i) => ({ type: "function_call_output", call_id: c.call_id, output: outputs[i] }));
@@ -830,6 +846,33 @@ export class Brain extends EventTarget {
     try {
       await this.play([this.segment({ text: line, expr: this.persona.face?.rest || "neutral" }, ctl, { cache: true }), null], ctl);
     } catch (e) { if (e.name !== "AbortError") console.warn("idle line:", e.message); this.emit("state", "idle"); }
+  }
+
+  // Between two songs: what the persona, as the radio host, says about them, written and spoken
+  // ahead of time (nothing plays yet). Resolves to segments for hostSay; ok(text) says whether
+  // the words will do, else fallback is said. Not part of the conversation.
+  async hostLine(prompt, { ok = () => true, fallback, signal }) {
+    const p = this.persona, exprs = this.pack.settings.expressions;
+    let text = "";
+    try {
+      const model = this.chatModel();
+      const r = await this.postChat(model, "/chat/completions", { model, stream: false, temperature: p.temperature ?? 0.8, max_tokens: 140,
+        messages: [{ role: "system", content: `${p.system_prompt.trim()}\n\n${this.pack.settings.style_rules}` }, { role: "user", content: prompt }] },
+        AbortSignal.any([signal, AbortSignal.timeout(30000)]));
+      if (r.ok) text = String((await r.json()).choices?.[0]?.message?.content || "");
+    } catch (e) { if (signal.aborted) throw e; console.warn("radio host:", e.message); }
+    const cut = (t) => { const c = new SentenceChunker(exprs); return [...c.feed(t), ...c.flush()].filter((s) => s.text); };
+    let segs = cut(text);
+    if (!segs.length || !ok(segs.map((s) => s.text).join(" "))) segs = cut(fallback);
+    for (const s of segs) s.pcm = await this.synth(s.text, signal);
+    return segs;
+  }
+
+  async hostSay(segs) {
+    this.abort();
+    const ctl = (this.abortCtl = new AbortController());
+    try { await this.play([...segs, null], ctl); }
+    catch (e) { if (e.name !== "AbortError") console.warn("radio host:", e.message); this.emit("state", "idle"); }
   }
 
   async greet(id, ctl = null) {

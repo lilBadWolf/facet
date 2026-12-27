@@ -129,13 +129,31 @@ don't have most of them: they're what ours adds ([what we run](stack.md#the-tool
   reminders as `[{"text": "…"}]`, each handed out once. Every Facet that's on (desktop app,
   browser, the device) asks every 20 seconds while idle, so whichever asks first says it.
 
+## Music
+
+When the tool server has songs, the web face (browser, desktop app, piFacet) offers the persona
+`play_music`, and the persona is the radio host: it introduces what you asked for, and between songs
+says what just played and what's next. Ask for an artist ("play some Perry Como"), a song, a folder
+as a station ("play some Fallout music"), or just music. While music is on, tap the face: the music
+holds while it listens. "Next song", "pause", "turn it down" and "stop the music" work at once,
+without the chat model. The boards don't play music yet.
+
+- `GET <server origin>/music/songs` lists the songs: `[{"id", "artist", "title", "folder"}]`.
+- `GET <server origin>/music/file/{id}` is one song (MP3, M4A, FLAC, Ogg; up to 60 MB).
+
+In facet-mcp, `mcp.music.dir` is the folder and `mcp.music.folders` narrows it to some folders inside.
+New files show up by themselves within about a minute. The names come from the MP3's tags, else from
+a file name like `Artist - Title.mp3`. Volume and how often the host talks are on the **Devices** page.
+The host is told not to make up facts about songs, and a line that leaves out a song is replaced with
+a plain one.
+
 ## Fewer tools on a slow model server
 
 Every tool's description goes with every question: our 49 voice tools are about 6,000 tokens.
 A Mac reads that in a second or two; a Raspberry Pi takes minutes, and a small model picks badly
 from so many. Each device has a **Tools** choice on the **Devices** page, under Tool servers:
 **All tools**, **Short list** (`tools.few` in `personas/_settings.yaml`: web search, weather,
-calculator, Wikipedia, news, remember, reminders, lights on and off, and showing a picture or a GIF), or **None**. This computer
+calculator, Wikipedia, news, remember, reminders, lights on and off, showing a picture or a GIF, and music), or **None**. This computer
 keeps its own; a board gets its choice at once (`tools_mode` in `POST /api/device`, kept in its
 NVS). Until set, a device follows `tools.mode` in the pack. A board with a pack from before the
 short list uses the same list, built in.

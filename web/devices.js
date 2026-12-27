@@ -16,6 +16,7 @@ import { loadPack, loadSettings, saveSettings } from "./store.js";
 import { sharedServers } from "./share.js";
 import { Brain } from "./brain.js";
 import { idleConfig } from "./idle.js";
+import { MUSIC_KEY, musicSettings } from "./music.js";
 import { sendToDevice, knownDevices, setDeviceAddress, wifiList, wifiAdd, wifiForget, parseWifiFile, deviceCheck, deviceInfo, deviceFormatCard, rememberDevice,
   deviceRename, deviceLevels, compareVersions, bundledFirmware, pinFor, devicePin, unlockDevice, deviceUpdate,
   bundledFirmwareImage, validPin } from "./device.js";
@@ -408,6 +409,9 @@ function showLocal() {
   $("l-volume-out").textContent = `${Math.round(vol * 100)}%`;
   const idleVol = Math.round(Number(localStorage.getItem("facet.idleVolume") ?? 1) * 100);
   $("l-idle-vol").value = idleVol; $("l-idle-vol-out").textContent = `${idleVol}%`;
+  const mus = musicSettings();
+  $("l-music-vol").value = Math.round(mus.volume * 100); $("l-music-vol-out").textContent = `${Math.round(mus.volume * 100)}%`;
+  $("l-music-host").value = mus.host;
   $("l-captions").checked = localStorage.getItem("facet.captions") !== "0";
   $("l-followup").checked = (localStorage.getItem("facet.followup") ?? (pack.settings.listen?.follow_up === false ? "0" : "1")) !== "0";
   const idle = idleConfig(pack.settings.idle, idleMine());
@@ -431,6 +435,11 @@ $("l-idle-vol").oninput = () => {
   $("l-idle-vol-out").textContent = `${$("l-idle-vol").value}%`;
 };
 const flag = (id, key) => { $(id).onchange = () => localStorage.setItem(key, $(id).checked ? "1" : "0"); };
+const saveMusic = () => {
+  localStorage.setItem(MUSIC_KEY, JSON.stringify({ host: $("l-music-host").value, volume: $("l-music-vol").value / 100 }));
+  $("l-music-vol-out").textContent = `${$("l-music-vol").value}%`;
+};
+$("l-music-vol").oninput = $("l-music-host").onchange = saveMusic;
 flag("l-captions", "facet.captions"); flag("l-followup", "facet.followup");
 flag("l-frame", "facet.framed"); flag("l-round", "facet.round");
 $("l-switch").onchange = () => localStorage.setItem("facet.switch", $("l-switch").value);

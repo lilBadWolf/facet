@@ -153,6 +153,14 @@
         <output id="l-idle-vol-out">100%</output>
         <input type="range" id="l-idle-vol" min="0" max="100" step="5" value="100"></label>
     </div>
+    <label class="f" title="Music the personas play, on top of the volume above">Music volume
+      <output id="l-music-vol-out">60%</output>
+      <input type="range" id="l-music-vol" min="0" max="100" step="5" value="60"></label>
+    <label class="f" title="Between songs, the persona says what just played and what's next">Radio host <select id="l-music-host">
+      <option value="every">Between all songs</option>
+      <option value="some">Every third song</option>
+      <option value="off">Off: just the music</option>
+    </select></label>
     <label class="f">Persona change <select id="l-switch">
       <option value="swipe">Swipe (slides across)</option>
       <option value="fade">Fade (dims to dark and back)</option>
