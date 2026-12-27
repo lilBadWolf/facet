@@ -1,34 +1,29 @@
-# Facet 0.1.8
+# Facet 0.1.9
 
 > **⚠️ The 3D models aren't ready to print.** The robot, little robot and EyeBot body designs in `printables/` are still in pre-planning. None of them has been printed, built or test-fitted, and some sizes were read off photos. They're there to look at, and they will change. **Print at your own risk.**
 
-**Seeing the room**
-- Ask *"What am I holding?"* or *"Do you recognize everyone here?"* on the boards too. A Facet uses the cameras in its own room and picks the best view.
-- **Who's here is whoever the latest picture shows.** Someone who has left is no longer greeted as if they were still there.
-- **New faces wait on the People page** to be named. A persona only asks a stranger who they are when they're alone.
-- The app takes a sharper webcam picture, so it can recognize faces across the room.
-- An EyeBot can light up a dark room for one picture.
-- **Integrations** has a *Remember this room* switch for each camera, so personas can tell you what a room looks like and where things are. Every camera starts off.
+**A tool server you can download**
+- **[facet-mcp](https://github.com/lilBadWolf/facet-mcp/releases/latest)** is what lets personas remember, see the room, know who's in it, play music and look things up. It installs with one script on a Raspberry Pi or a Linux machine, and it has a dashboard that says what's working. [How to set it up](https://github.com/lilBadWolf/facet/blob/main/docs/setup.md#tool-server-optional). Facet still works without it.
+- The new features marked ◆ below need it.
 
-**SenseBots**
-- **New: the LD2450 radar**, which follows up to three people and shows where each one is. It's been tried on a Raspberry Pi's own pins, but not on a SenseBot yet.
-- Plug a SenseBot into a Raspberry Pi by USB and its sensors become the Pi's own.
-- The direct link (ESP-NOW) now pairs with a board that has its own name.
+**Music ◆**
+- Ask for an artist, a song, a folder or just *"play some music"*. The persona is the radio host: it introduces songs and says what's next. It plays your own files, in the app, a browser and on piFacet. The boards don't play music yet.
+- Tap the face to talk over the music. *"Next song"*, *"pause"*, *"turn it down"* and *"stop the music"* work at once.
 
-**piFacet (Raspberry Pi)**
-- **A wake word for each persona.** "Hey *persona*" brings that one to the screen and listens. You choose which ones listen.
-- The Pi's own models sleep until the main servers are away.
-- **The IMX708 autofocus camera** (Camera Module 3, wide ones too): autofocus or a fixed distance, HDR, and a setting for modules whose lens sits differently.
-- Any USB speaker becomes the output, and the small OLED screen has a GPS sky map.
+**Memories of their own ◆**
+- Each persona keeps a diary of your conversations and what you tell it in confidence, and the others don't know it. It belongs to the persona, whichever device it's on. On the app, a browser and piFacet; the boards don't write a diary or keep secrets yet.
+- Read, change, pin, add or delete any memory on the **People** page.
 
-**Dashboards and the app**
-- One card design everywhere: device dashboards, Devices, Integrations, People, Persona Studio and the Flasher. Drag cards to move them, pull the corner to resize, click to fold. **Reset layout** puts them back.
-- The camera page shows a still picture while it's paused.
-- A Raspberry Pi's camera is no longer listed twice.
+**Facets in the same room ◆**
+- They know when another one is talking and what it said, and they take turns.
+- When nobody's talking to them, they sometimes make small talk with each other. You can turn it off on the **Devices** page.
 
-**Docs**
-- [Wiring](https://github.com/lilBadWolf/facet/blob/main/docs/wiring.md) covers every sensor, microphone, speaker and camera option, with plain names in the diagrams.
+**Seeing people ◆**
+- Someone who comes in alone is no longer greeted as if people who left were still there.
+- **Not a face** on the People page: mark a picture on the wall or a lamp that gets taken for a face, and it's ignored from then on.
 
-What a Facet sees and remembers comes from a tool server ([what Facet expects of one](https://github.com/lilBadWolf/facet/blob/main/docs/tools.md)). Facet works without one.
+**Everything else**
+- Answers start sooner: speech plays while it's still being made, when the model server can stream it.
+- The persona picker hides when there's only one persona to pick.
 
 Facet boards, EyeBots and SenseBots update over Wi-Fi from the Devices page.

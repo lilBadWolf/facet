@@ -19,8 +19,9 @@ It runs in two places, with the same personas and the same face engine:
 Each face talks to it directly; there is no extra backend to run. Several servers work too
 (say omlx on the Mac and a Raspberry Pi with offline models): each server has its own model
 picks, and each device uses one, optionally falling back to the next when it doesn't answer. Optionally, personas can look things
-up through an [MCP tool server](docs/tools.md) on the LAN, which also keeps the house's cameras,
-the people the Facets know by face and voice, and their memories. [What we run locally](docs/stack.md)
+up through an [MCP tool server](docs/tools.md) on the LAN. Ours is [facet-mcp](https://github.com/lilBadWolf/facet-mcp): one
+download for a Raspberry Pi or a Linux machine, which also keeps the house's cameras, the people the
+Facets know by face and voice, their memories, reminders and music. [What we run locally](docs/stack.md)
 lists the whole setup.
 
 ```mermaid
@@ -76,8 +77,8 @@ needs a speech-to-text model loaded in omlx (Parakeet) ([setup](docs/setup.md#om
     in, wakes and greets them by name; *Share Camera* with the other Facets), the house's
     cameras on the tool server, and Home Assistant's cameras and motion sensors.
   - **People**: the faces and voices the Facets know, to name and check, and what they remember
-    about each person. Add someone with *Take picture*, *Upload* or *Record voice*.
-  These need an [MCP tool server](docs/tools.md) that offers them. See
+    about each person and for themselves, to read, change, pin or delete. Add someone with *Take picture*, *Upload* or *Record voice*.
+  These need a tool server that offers them, such as [facet-mcp](https://github.com/lilBadWolf/facet-mcp). See
   [architecture](docs/architecture.md#camera-web-and-desktop).
 - The **gallery** (`/gallery.html`) shows every face animating side by side.
 - The **Persona Studio** (`/studio.html`, or Settings → Admin) is where you create personas: voice, face style,

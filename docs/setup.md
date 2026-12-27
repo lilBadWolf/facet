@@ -44,22 +44,25 @@ tools:
 ## Tool server (optional)
 
 Personas answer without one. With an [MCP tool server](tools.md) on the LAN they can look things
-up, and with ours they also get memory, reminders, the house's cameras, rooms, and the people
-they know by face and voice. [What we run locally](stack.md) lists its parts.
+up, and with ours, [facet-mcp](https://github.com/lilBadWolf/facet-mcp), they also get memory, reminders,
+music, the house's cameras, rooms, and the people they know by face and voice.
 
-- Add its address in **⚙ Settings → Tool servers** (and a key, if it wants one). With two (say
+- **Install facet-mcp** on a 64-bit Raspberry Pi, or a Debian or Ubuntu machine: download
+  `facet-mcp-<version>.tar.gz` from its [latest release](https://github.com/lilBadWolf/facet-mcp/releases/latest),
+  unpack it and run `./install.sh`. It runs in Docker too. Then open `http://<that machine>.local:8282/`:
+  its dashboard says what works and what to do about the rest.
+- Add its address (`http://<that machine>.local:8282/voice/sse`) in **⚙ Settings → Tool servers** (and a key, if it wants one). With two (say
   a home server and a Pi), pick each device's on the **Devices** page, with fallback if you like.
 - Give each Facet a name and a room on the **Devices** page (⚙ Settings → Admin → Devices: This
   computer, and each board), so rooms and arrivals know where each one is.
-- **Integrations** and **People** (⚙ Settings → Admin) need the server's admin key: paste it into
+- **Integrations** and **People** (⚙ Settings → Admin) need the server's admin key (facet-mcp keeps it in
+  `~/.config/facet-mcp/admin-key`): paste it into
   Integrations once. There, *This computer's camera* turns on Look, Always On and sharing, and
   *Home Assistant* takes its address and a long-lived token (made under your Home Assistant
   profile → Security), then the cameras and motion sensors to use, each with its room.
-- Towns without the internet: put GeoNames' `cities1000.txt` and `admin1CodesASCII.txt`
-  (from download.geonames.org/export/dump/, unzip the first) in the server's data folder under
-  `geonames/`, and restart it. SenseBots and the Pi ask it for the town a GPS found.
-- Voices need the voiceprint helper beside the tool server; faces need OpenCV's YuNet and SFace
-  models in its data folder. Without them the rest works, and the People page says what's off.
+- facet-mcp fetches the face models and the list of towns by itself the first time it starts.
+  Knowing people by voice needs its voice helper: `./install.sh --voices` (about 1.5 GB). Without
+  either the rest works, and the People page says what's off.
 
 ## Web face
 

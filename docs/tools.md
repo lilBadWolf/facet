@@ -54,8 +54,9 @@ tools:
 
 ## Optional server extras
 
-Facet uses these if your server has them, and works without them. The stock tool servers
-don't have most of them: they're what ours adds ([what we run](stack.md#the-tool-server)).
+Facet uses these if your server has them, and works without them. Stock tool servers
+don't have most of them. Ours does, and you can download it: [facet-mcp](https://github.com/lilBadWolf/facet-mcp)
+([how to set it up](setup.md#tool-server-optional)).
 
 - **Long-term memory:** `memory_recall` (arguments `query`, `persona`, `limit`, and `about`: the
   names of the people here, whose facts come first) and `memory_remember` (`fact`, and `about`:
@@ -76,7 +77,7 @@ don't have most of them: they're what ours adds ([what we run](stack.md#the-tool
   - **About whom:** a fact learned while one person is known to be there (by their voice, or the
     only one a camera sees) is saved about them, and their facts come first while they're
     around. The People page shows and edits each person's facts (`GET/POST /memories`,
-    `DELETE /memories/<id>`).
+    `POST` and `DELETE /memories/<id>`).
   - Each persona also has memories of its own, its diary and what it's told in confidence: see
     [architecture](architecture.md#people-faces-voices-and-what-the-facets-remember).
     `memory_remember` with `persona` keeps a fact to that persona, and with `replaces` (a fact's

@@ -47,16 +47,17 @@ flowchart LR
 
 ## The tool server
 
-- **MCP tool server**: started from [mbahrainwala/mcpServer](https://github.com/mbahrainwala/mcpServer),
+- **[facet-mcp](https://github.com/lilBadWolf/facet-mcp)**, our MCP tool server: started from [mbahrainwala/mcpServer](https://github.com/mbahrainwala/mcpServer),
   a [Spring Boot](https://spring.io/projects/spring-boot) and [Spring AI](https://spring.io/projects/spring-ai)
   server with a large set of tools (web search, Wikipedia, weather, math, unit conversion…).
-  On top of it, **custom code** (not published) adds what Facet uses:
+  It keeps the ones Facet uses, and our own code adds:
   - one server, several MCP endpoints with their own tool lists (a curated one for the Facets,
     an admin one with a key), over SSE and Streamable HTTP, with a call log and a result cache;
   - memory (recall by meaning, facts about each person), notes, reminders;
   - the Facet network: finding the boards, passing messages, check-ins, rooms and arrivals;
   - the house's cameras, the face catalog and the voice catalog (the People page);
-  - Integrations: Home Assistant's cameras, motion sensors and MCP tools.
+  - Integrations: Home Assistant's cameras, motion sensors and MCP tools;
+  - music from a folder, a dashboard, and a daily backup.
   See [tools](tools.md) for what Facet expects of a tool server.
 - **[SQLite](https://www.sqlite.org/)** (through [sqlite-jdbc](https://github.com/xerial/sqlite-jdbc)):
   one file, `facet.db`, holding memories and their vectors, the people, their face fingerprints and
@@ -65,7 +66,7 @@ flowchart LR
 - **Face recognition:** [OpenCV](https://opencv.org/)'s YuNet (finds faces) and SFace (a fingerprint
   for each), from the [OpenCV model zoo](https://github.com/opencv/opencv_zoo), run inside the tool
   server.
-- **voiceprint helper**: **custom code**, a small Python service next to the tool server that
+- **voiceprint helper** (in facet-mcp, `./install.sh --voices`): a small Python service next to the tool server that
   turns a recording into a voice fingerprint with [SpeechBrain](https://speechbrain.github.io/)'s
   [ECAPA speaker model](https://huggingface.co/speechbrain/spkrec-ecapa-voxceleb) (CPU is enough,
   about 0.2 s a clip). The tool server does the matching.
