@@ -56,7 +56,7 @@ sequenceDiagram
   loop SSE deltas
     O-->>F: "[smug] My robots are..."
     F->>F: chunker: complete sentence? strip [tag] -> face expression
-    F->>O: POST /v1/audio/speech (Qwen3-TTS + the persona's clip, pcm) for sentence N
+    F->>O: POST /v1/audio/speech (Qwen3-TTS + the persona's clip, streamed wav) for sentence N
     Note over F,O: sentence N+1 synthesizes while N plays
     O-->>F: 24 kHz PCM
     F->>F: play + measure envelope -> mouth
@@ -71,6 +71,10 @@ Key behaviours, in both brains:
   board's single TTS task already did): omlx shares the GPU between requests it gets together,
   so on the M5 Air a first sentence took ~3.7 s when the second was sent alongside it, ~2.2 s
   alone, and the second still finished at the same time.
+- **Sound while it's made.** A sentence is asked for as a streamed WAV and starts playing once there's
+  enough of it not to run dry: on the M5 Air a 178-letter sentence starts after ~0.4 s, where all of it
+  took ~3.7 s. A server that refuses streaming is asked for whole sentences from then on.
+  See `web/livespeech.js` and `speak_on` in `firmware/main/brain.c`.
 - **Ready-made lines (web).** Greetings, idle lines and lookup lines are recorded once, while
   the face is idle, and played from the browser's Cache Storage after that (0.2 s instead of
   1.5–4 s); the Studio's *Ready-made lines* panel plays each one and records it again on request.
@@ -86,7 +90,9 @@ Key behaviours, in both brains:
   servers such as OpenAI's refuse unknown fields. When a server refuses one by name (400 or
   422), the app and the board send that chat again without `extra_body`, and keep leaving it
   out for that server. The chunker also drops any
-  `<think>…</think>` that still comes through, even when the tags are split across stream deltas.
+  thinking that still comes through (`<think>`, but also `<thinking>`, `<thought>` or a tag without
+  its `>`), even when the tags are split across stream deltas, and it's kept out of the
+  conversation and memory. A reply that was nothing but thinking gets "Sorry, I lost my train of thought."
 - **Barge-in.** Starting to talk aborts the current turn (`AbortController` / generation
   counter) and flushes queued audio.
 - **Conversations (Responses API).** The web brain uses `/v1/responses` (`llm.api: responses`),
@@ -223,6 +229,27 @@ room by room, so only the Facets in that room respond:
   empty picture means nobody. Someone another camera in the room saw over 2 minutes ago has left too, once a
   picture shows somebody else there. A face that can't be placed changes nothing: it's probably one of them.
 
+## Talking in the same room
+
+Every Facet (`web/room.js`, `firmware/main/room.c`) tells the tool server when it listens, thinks, speaks or
+goes quiet, with the words it's saying, and the server passes that on at once to the others awake in the
+room: the web face in its waiting request, a board at `POST /api/room` (its `caps` have `room`).
+Knowing that, a Facet
+
+- waits for the other to finish before a reminder, a passed-on message, a greeting for someone who came
+  in, or the radio host's line; what you ask it yourself is answered right away
+- says no idle lines while another talks or plays music, and hushes one when you talk to the other
+- stops listening for the answer to its own question when another Facet starts to talk, and doesn't
+  take its name in the other's words for a call
+- turns its music down while another listens or talks
+- leaves out the voice check when another's voice may be in the recording, so a Facet isn't kept as an
+  unknown person
+- has what was said in the last two minutes in each turn's note, or the last 15 when what you ask may be
+  about it: a longer note takes a little of the reply's time ("do you agree with Viktor?")
+
+What's told in confidence isn't passed on: the others learn that it's talking, not what it says. One not
+heard from for 25 seconds while talking counts as quiet.
+
 ## People: faces, voices and what the Facets remember
 
 The tool server keeps one catalog of the people the Facets know, reviewed on the **People** page
@@ -259,6 +286,21 @@ The tool server keeps one catalog of the people the Facets know, reviewed on the
   theirs, and the server also finds a known name in a fact. Before each reply, the people here
   get their facts first, then the facts closest to what was said. The People page lists each
   person's facts, and adds or removes them.
+- **What each character remembers for itself.** On top of what they all share, every persona has
+  memories of its own, on whichever device it's on; the others never see them.
+  - *Its diary.* When a conversation has been quiet for five minutes (or the face goes to sleep),
+    the chat model, as that persona, writes at most two lines of what it will remember: a joke, an
+    argument, a promise, with who and which room (`web/memory.js` `DIARY_PROMPT`; `POST /diary`).
+    Questions in passing get none. Small moments fade after 60 days, big ones stay. Each turn's note
+    has the latest line, and up to three more that fit what was said.
+  - *Told in confidence.* "Just between us", "don't tell anyone" or "keep that to yourself" keeps the
+    facts to that persona, and it isn't reminded of them while someone else is known to be here. That
+    conversation stays out of its diary.
+  - The People page lists them by persona, to read or remove. The boards recall them, but don't write
+    a diary or keep secrets yet.
+- **Facts that change.** "We moved to Denver" replaces the old address, when the model says which fact
+  it replaces and the two are about the same thing. The old one is kept on the People page, crossed
+  out, for 90 days and never recalled. Facts come with when they were learned.
 - **Access.** Everything on the People page needs the tool server's admin key (Bearer, or `?key=`
   for the pictures and recordings the page shows); only the two calls each Facet makes,
   `POST /faces/identify` and `POST /voices/identify`, are open, and they only answer who is in a
@@ -269,7 +311,9 @@ HTTP (all on the tool server): `GET /faces`, `GET /faces/<id>.jpg`, `GET /faces/
 `POST /faces/<id>/<file>/move` `{"name"}` or `{"to"}`, `POST /faces/enroll?name=` (a JPEG);
 `GET /voices`, `GET /voices/clips/<clip>.wav`, `POST /voices/<id>` `{"name"}`, `DELETE /voices/<id>`,
 `DELETE /voices/clips/<clip>`, `POST /voices/enroll?name=` (a WAV); `GET /memories?about=`,
-`POST /memories` `{"text", "about"}`, `DELETE /memories/<id>`.
+`POST /memories` `{"text", "about"}`, `DELETE /memories/<id>`, `GET /memories/own` (each persona's
+own). `POST /diary` `{"persona", "text", "about", "place", "keep"}` is open like the identify calls:
+every Facet writes its diary with it.
 
 ### The tool server's database
 
@@ -425,10 +469,11 @@ and the EyeBot dashboard, then runs `install.sh` there.
   (`ws://127.0.0.1:8292/listen`, 16 kHz int16; not in this repo) and gets back which persona was
   called. A question said with the name is answered; the name alone gets the greeting, then the
   face listens. Nothing leaves the Pi until a name is heard.
-- **Its own models and tool server sleep** while the main ones answer (the Pi's `modelgate`, not in this
+- **Its own models sleep** while the main ones answer (the Pi's `modelgate`, not in this
   repo, on :1234 in place of the model server). They load when the main one has been away for 15
-  seconds, or when somebody asks for them, and unload 5 minutes after it's back. `GET :1234/health`
-  says which tool server to use now (`tools.url`): `pieye.py` sends presence and asks for town
+  seconds, or when somebody asks for them, and unload 5 minutes after it's back. Its tool
+  server stays on and syncs with the main one every minute, so it can take over with memories,
+  people and reminders up to date. `GET :1234/health` says which tool server to use now (`tools.url`): `pieye.py` sends presence and asks for town
   names there. Without a modelgate it uses the Pi's own.
 - **A SenseBot on the USB cable**: its radar, distance, climate and GPS count as the Pi's own, ahead of
   anything on the header (`senseusb.py`, inside `pieye`): `/api/radar`, `/api/distance`,
@@ -537,7 +582,7 @@ The device runs a small HTTP API on port 80 (`firmware/main/server.c`):
 
 | Endpoint | Does |
 |---|---|
-| `GET /api/info` | `{device: "facet", name, host, firmware, volume, idle_volume, idle, captions, follow_up, brightness, transition, pin, servers, server, …}`, including the personas it has, `servers` (its model server list, keys left out: `key` is true when one is set; `[]` = the pack's) and `server` (the one in use, -1 for the pack's), `tools` and `tool` (the same for its tool servers), `tools_mode`, `location` (`place`, and `source`: `set` by hand or `ip`, looked up), `ram` (internal free, lowest, largest block, PSRAM free) and `sd` (`card`, `free`, `total`; `unreadable` for a card that isn't FAT32). Always open (`idle`: the idle lines schedule in effect, `own` when the board has its own; `captions`, `follow_up`: in effect). The desktop app's **Find** scans the LAN for it |
+| `GET /api/info` | `{device: "facet", name, host, firmware, volume, idle_volume, idle, captions, follow_up, small_talk, last_voice, brightness, transition, pin, servers, server, …}` (`last_voice`: the last streamed sentence, `wait_ms` until its sound began), including the personas it has, `servers` (its model server list, keys left out: `key` is true when one is set; `[]` = the pack's) and `server` (the one in use, -1 for the pack's), `tools` and `tool` (the same for its tool servers), `tools_mode`, `location` (`place`, and `source`: `set` by hand or `ip`, looked up), `ram` (internal free, lowest, largest block, PSRAM free) and `sd` (`card`, `free`, `total`; `unreadable` for a card that isn't FAT32). Always open (`idle`: the idle lines schedule in effect, `own` when the board has its own; `captions`, `follow_up`: in effect). The desktop app's **Find** scans the LAN for it |
 | `POST /api/name` | `{"name": "Kitchen"}` (`""` clears it): renames the device at once (mDNS host `kitchen-facet`, Home Assistant, boot screen); kept in NVS `dev`/`name` |
 | `POST /api/progress` | `pct upto` as plain text (no CORS preflight), `-1` to end: the screen shows RECEIVING with a progress bar during a send |
 | `POST /api/wipe` | clears what was sent before (and the remembered persona, and the card's ready-made lines) |
@@ -549,7 +594,7 @@ The device runs a small HTTP API on port 80 (`firmware/main/server.c`):
 | `POST /api/restart` | restarts with the new files |
 | `GET`/`PUT /api/wifi`, `POST /api/wifi/forget` | the known Wi-Fi networks (names only come back) |
 | `POST /api/check` | tests the board's model servers ([setup](setup.md#servers-over-https-over-the-internet)) |
-| `POST /api/device` | `{"volume": 0..100, "idle_volume": 0..100 (idle lines, % of volume), "brightness": 10..100, "transition": "swipe" \| "fade", "room": "Kitchen", "location": "Springfield, IL" (`""`: looked up again, see [tools](tools.md#where-a-facet-is)), "gifs": "g" \| "pg" \| "pg-13" \| "r" \| "off", "idle": {"enabled", "min_minutes", "max_minutes", "quiet_hours": {"enabled", "start": "HH:MM", "end"}}, "captions": bool, "follow_up": bool, "servers": [{"url", "key", "chat", "stt", "tts"}, …] (up to 4, primary first; `[]` for the pack's), "tools": [{"url", "key"}, …] (its tool servers, the same way), "tools_mode": "all" \| "few" \| "none" (what its chat model is offered: [tools](tools.md#fewer-tools-on-a-slow-model-server))}`, any of them; applied at once, no restart, kept in NVS `dev`. Idle, captions and follow-up, once set, win over what Send personas brings |
+| `POST /api/device` | `{"volume": 0..100, "idle_volume": 0..100 (idle lines, % of volume), "brightness": 10..100, "transition": "swipe" \| "fade", "room": "Kitchen", "location": "Springfield, IL" (`""`: looked up again, see [tools](tools.md#where-a-facet-is)), "gifs": "g" \| "pg" \| "pg-13" \| "r" \| "off", "idle": {"enabled", "min_minutes", "max_minutes", "quiet_hours": {"enabled", "start": "HH:MM", "end"}}, "captions": bool, "follow_up": bool, "small_talk": bool, "servers": [{"url", "key", "chat", "stt", "tts"}, …] (up to 4, primary first; `[]` for the pack's), "tools": [{"url", "key"}, …] (its tool servers, the same way), "tools_mode": "all" \| "few" \| "none" (what its chat model is offered: [tools](tools.md#fewer-tools-on-a-slow-model-server))}`, any of them; applied at once, no restart, kept in NVS `dev`. Idle, captions and follow-up, once set, win over what Send personas brings |
 | `POST /api/ota` | the app image (`facet-app.bin`) as the body: checked (Facet, ESP32-S3, every segment inside what was sent, then its hash), written to the spare OTA slot, then it restarts into it. The new firmware marks itself good once its server is up (or after 60 s); if it never does, the bootloader goes back to the old one |
 | `POST /api/pin` | `{"pin": "1234"}` (4–8 digits) sets the PIN, `""` removes it; kept in NVS `dev`/`pin` |
 
@@ -613,6 +658,7 @@ in [face-engine.md](face-engine.md).
 | `web/camera.js` | this computer's webcams: the `look` tool's picture, movement for Always On; reading `camera_list` |
 | `web/presence.js` | Always On: who came in, who's here, who left, whom to greet |
 | `web/memory.js` | facts from memory for each turn, the facts saved after a reply, the conversation summary |
+| `web/livespeech.js` | plays a sentence while its voice is still being made (a streamed WAV; `firmware/main/brain.c` does the same) |
 | `web/speechcache.js` | ready-made lines (greetings, idle and lookup lines) kept in Cache Storage |
 | `web/people.*` | the People page: faces, voices and each person's memories |
 | `web/integrations.*` | the Integrations page: this computer's camera, the house's cameras, Home Assistant |

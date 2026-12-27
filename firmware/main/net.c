@@ -72,7 +72,7 @@ void net_announce(void)
     static bool added;
     const persona_t *p = brain_persona();
     char caps[48];
-    snprintf(caps, sizeof(caps), "speak,listen,screen%s", ready_card() ? ",sd" : "");
+    snprintf(caps, sizeof(caps), "speak,listen,screen,room%s", ready_card() ? ",sd" : "");
     mdns_txt_item_t txt[] = {
         { "kind", "face" }, { "room", dev_room() }, { "persona", p ? p->id : "" },
         { "pname", p ? p->name : "" }, { "caps", caps }, { "api", "1" },

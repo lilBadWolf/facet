@@ -161,6 +161,14 @@ static esp_err_t on_info(httpd_req_t *req)
     add_idle(o);
     cJSON_AddBoolToObject(o, "captions", pack_captions());       // this board's, else as sent with the personas
     cJSON_AddBoolToObject(o, "follow_up", dev_follow_up());
+    cJSON_AddBoolToObject(o, "small_talk", dev_flag(DEV_SMALLTALK) != 0);
+    voice_times_t vt = brain_voice_times();
+    if (vt.letters) {     // the last streamed sentence: how long its sound took to begin
+        cJSON *v = cJSON_AddObjectToObject(o, "last_voice");
+        cJSON_AddNumberToObject(v, "letters", vt.letters);
+        cJSON_AddNumberToObject(v, "wait_ms", vt.wait_ms);
+        cJSON_AddNumberToObject(v, "sound_ms", vt.sound_ms);
+    }
     cJSON_AddStringToObject(o, "transition", dev_fade() ? "fade" : "swipe");
     cJSON_AddStringToObject(o, "gifs", dev_gifs());
     int tm = tools_mode();
@@ -194,8 +202,8 @@ static esp_err_t on_info(httpd_req_t *req)
         cJSON_AddStringToObject(pp, "name", cur->name);
     }
     cJSON *caps = cJSON_AddArrayToObject(o, "caps");
-    static const char *const cap[] = { "speak", "listen", "screen" };
-    for (int i = 0; i < 3; i++) cJSON_AddItemToArray(caps, cJSON_CreateString(cap[i]));
+    static const char *const cap[] = { "speak", "listen", "screen", "room" };
+    for (int i = 0; i < 4; i++) cJSON_AddItemToArray(caps, cJSON_CreateString(cap[i]));
     if (ready_card()) cJSON_AddItemToArray(caps, cJSON_CreateString("sd"));
     for (int i = 0; i < pack_count(); i++) cJSON_AddItemToArray(list, cJSON_CreateString(pack_get(i)->id));
     size_t used, total;
@@ -424,6 +432,18 @@ static esp_err_t on_presence(httpd_req_t *req)
     return reply(req, "200 OK", "{\"ok\":true}");
 }
 
+// The tool server: another Facet in this room began or stopped talking ({"client", "name", "state",
+// "text", …}, see room.c). Open like /api/presence: it's only taken note of, or answered as small talk.
+static esp_err_t on_room(httpd_req_t *req)
+{
+    if (req->content_len > 6000) return reply(req, "413 Payload Too Large", "{\"error\":\"too long\"}");
+    cJSON *j = read_json(req);
+    if (!j) return reply(req, "400 Bad Request", "{\"error\":\"JSON\"}");
+    brain_room(j);
+    cJSON_Delete(j);
+    return reply(req, "200 OK", "{\"ok\":true}");
+}
+
 // Erases the microSD card and makes it FAT32 (Studio asks first). Takes a few seconds to half
 // a minute, depending on the card.
 static esp_err_t on_sd_format(httpd_req_t *req)
@@ -571,7 +591,7 @@ static esp_err_t on_name(httpd_req_t *req)
 
 // Volume, brightness, persona change: {"volume": 0..100, "idle_volume": 0..100 (% of volume), "brightness": 10..100,
 // "transition": "swipe" | "fade", "room": "Kitchen", "location": "Springfield, IL" ("" to look it up), "gifs": "g" | "pg" | "pg-13" | "r" | "off",
-// "idle": {idle lines' schedule, as set_idle takes it}, "captions": bool, "follow_up": bool,
+// "idle": {idle lines' schedule, as set_idle takes it}, "captions": bool, "follow_up": bool, "small_talk": bool,
 // "servers": [{url, key, chat, stt, tts}, …] (its model servers in order; [] for the pack's),
 // "tools": [{url, key}, …] (its tool servers in order; [] for the pack's),
 // "tools_mode": "all" | "few" | "none" (what the chat model gets: the short list is faster on a slow server)}, any of
@@ -584,10 +604,10 @@ static esp_err_t on_device(httpd_req_t *req)
                 *gf = cJSON_GetObjectItem(j, "gifs"), *iv = cJSON_GetObjectItem(j, "idle_volume"),
                 *il = cJSON_GetObjectItem(j, "idle"), *cp = cJSON_GetObjectItem(j, "captions"),
                 *fu = cJSON_GetObjectItem(j, "follow_up"), *sv = cJSON_GetObjectItem(j, "servers"),
-                *tl = cJSON_GetObjectItem(j, "tools"), *tm = cJSON_GetObjectItem(j, "tools_mode"),
+                *st = cJSON_GetObjectItem(j, "small_talk"), *tl = cJSON_GetObjectItem(j, "tools"), *tm = cJSON_GetObjectItem(j, "tools_mode"),
                 *ro = cJSON_GetObjectItem(j, "rotation");
     int fade = !t ? -1 : !cJSON_IsString(t) ? 2 : !strcmp(t->valuestring, "fade") ? 1 : !strcmp(t->valuestring, "swipe") ? 0 : 2;
-    esp_err_t err = !j || (!cJSON_IsNumber(v) && !cJSON_IsNumber(b) && !t && !rm && !lc && !gf && !iv && !il && !cp && !fu && !sv && !tl && !tm && !ro) ? ESP_ERR_INVALID_ARG
+    esp_err_t err = !j || (!cJSON_IsNumber(v) && !cJSON_IsNumber(b) && !t && !rm && !lc && !gf && !iv && !il && !cp && !fu && !st && !sv && !tl && !tm && !ro) ? ESP_ERR_INVALID_ARG
         : (cJSON_IsNumber(v) || cJSON_IsNumber(b) || t) ? dev_set(cJSON_IsNumber(v) ? v->valueint : -1, cJSON_IsNumber(b) ? b->valueint : -1, fade)
         : ESP_OK;
     if (err == ESP_OK && rm) err = cJSON_IsString(rm) ? dev_set_room(rm->valuestring) : ESP_ERR_INVALID_ARG;
@@ -597,6 +617,7 @@ static esp_err_t on_device(httpd_req_t *req)
     if (err == ESP_OK && il) err = set_idle(il);
     if (err == ESP_OK && cp) err = cJSON_IsBool(cp) ? dev_set_flag(DEV_CAPTIONS, cJSON_IsTrue(cp)) : ESP_ERR_INVALID_ARG;
     if (err == ESP_OK && fu) err = cJSON_IsBool(fu) ? dev_set_flag(DEV_FOLLOW_UP, cJSON_IsTrue(fu)) : ESP_ERR_INVALID_ARG;
+    if (err == ESP_OK && st) err = cJSON_IsBool(st) ? dev_set_flag(DEV_SMALLTALK, cJSON_IsTrue(st)) : ESP_ERR_INVALID_ARG;
     if (err == ESP_OK && sv) err = brain_set_servers(sv);
     if (err == ESP_OK && tl) err = mcp_set_servers(tl);
     if (err == ESP_OK && tm) {
@@ -610,7 +631,7 @@ static esp_err_t on_device(httpd_req_t *req)
     }
     cJSON_Delete(j);
     if (err == ESP_ERR_INVALID_ARG)
-        return reply(req, "400 Bad Request", "{\"error\":\"volume and idle_volume are 0..100, brightness 10..100, transition swipe or fade, room up to 24 letters, digits, spaces and . _ ' -, location up to 63 characters, gifs g, pg, pg-13, r or off, idle lines every 1..240 minutes with quiet hours as HH:MM, captions and follow_up true or false, servers up to 4 of {url: http(s)://…, key, chat, stt, tts}, tools up to 4 of {url: http(s)://…, key}, tools_mode all, few or none, rotation auto, 0, 90, 180 or 270\"}");
+        return reply(req, "400 Bad Request", "{\"error\":\"volume and idle_volume are 0..100, brightness 10..100, transition swipe or fade, room up to 24 letters, digits, spaces and . _ ' -, location up to 63 characters, gifs g, pg, pg-13, r or off, idle lines every 1..240 minutes with quiet hours as HH:MM, captions, follow_up and small_talk true or false, servers up to 4 of {url: http(s)://…, key, chat, stt, tts}, tools up to 4 of {url: http(s)://…, key}, tools_mode all, few or none, rotation auto, 0, 90, 180 or 270\"}");
     if (err != ESP_OK) return reply(req, "500 Internal Server Error", "{\"error\":\"couldn't save it\"}");
     char out[224];
     snprintf(out, sizeof(out), "{\"volume\":%d,\"idle_volume\":%d,\"brightness\":%d,\"transition\":\"%s\",\"room\":\"%s\",\"gifs\":\"%s\"}",
@@ -771,6 +792,7 @@ esp_err_t server_start(void)
         {.uri = "/api/pin", .method = HTTP_POST, .handler = pin_guard, .user_ctx = on_pin},
         {.uri = "/api/relay", .method = HTTP_POST, .handler = on_relay},
         {.uri = "/api/presence", .method = HTTP_POST, .handler = on_presence},
+        {.uri = "/api/room", .method = HTTP_POST, .handler = on_room},
         {.uri = "/api/ask", .method = HTTP_POST, .handler = pin_guard, .user_ctx = on_ask},
         {.uri = "/api/sd/format", .method = HTTP_POST, .handler = pin_guard, .user_ctx = on_sd_format},
     };

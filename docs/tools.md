@@ -77,6 +77,11 @@ don't have most of them: they're what ours adds ([what we run](stack.md#the-tool
     only one a camera sees) is saved about them, and their facts come first while they're
     around. The People page shows and edits each person's facts (`GET/POST /memories`,
     `DELETE /memories/<id>`).
+  - Each persona also has memories of its own, its diary and what it's told in confidence: see
+    [architecture](architecture.md#people-faces-voices-and-what-the-facets-remember).
+    `memory_remember` with `persona` keeps a fact to that persona, and with `replaces` (a fact's
+    number) retires one that changed. `memory_recall` without a `persona` gives only shared facts.
+    By meaning it keeps only the facts close to the best match, so fewer than `limit` often come.
   - The device does the same: recall by what was said, the people here first, and the facts
     from each reply saved after it.
 - **The house's cameras:** `camera_list`, and `camera_look` (argument `camera`, a name or
@@ -124,7 +129,9 @@ don't have most of them: they're what ours adds ([what we run](stack.md#the-tool
   takes an optional `where`. `POST <server origin>/facets/claim` is where every Facet checks in,
   and `/facets/announce` is for Home Assistant. `GET /facets/wait?client=` is a request the app
   keeps open so the server can reach it (messages, a look through its shared camera, a room's
-  news). See [architecture](architecture.md#facets-in-the-house).
+  news). `POST /facets/room?client=&room=` tells the other Facets in that room, at once, that this
+  one is `listening`, `thinking`, `speaking` or `idle`, and what it said (in the waiting request,
+  `room`); nothing is kept. `/facets/claim` answers `mates`, the ones that hear it. See [architecture](architecture.md#facets-in-the-house).
 - **Spoken reminders:** `POST <server origin>/reminders/claim?client=<name>` returning due
   reminders as `[{"text": "…"}]`, each handed out once. Every Facet that's on (desktop app,
   browser, the device) asks every 20 seconds while idle, so whichever asks first says it.

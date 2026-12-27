@@ -124,7 +124,7 @@ function brainFor(api) {
   { servers: [{ url: "http://mac/v1" }], routes: {} });
   b.servers.state.set("http://mac/v1", { ok: true, models: [{ id: "m", kind: "chat" }] });
   b.servers.checked = true;
-  b.synth = async () => new Int16Array(4);
+  b.synth = b.speech = async () => new Int16Array(4);
   return b;
 }
 const sse = (events) => new Response(events.map((e) => `data: ${typeof e === "string" ? e : JSON.stringify(e)}\n\n`).join(""), { headers: { "Content-Type": "text/event-stream" } });

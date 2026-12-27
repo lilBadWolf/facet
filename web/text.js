@@ -14,8 +14,7 @@ const SENT_END_RE = /(?<!\bMr)(?<!\bMrs)(?<!\bDr)(?<!\bSt)(?<!\d)([.!?]+)(["')\]
 const EMOJI_RE = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu;
 
 export function cleanForSpeech(text) {
-  return text
-    .replace(/<think>[\s\S]*?<\/think>/g, "")
+  return stripThinking(text)
     .replace(EMOJI_RE, "")
     .replace(/[*_#`~>|]/g, "")
     .replace(/\s+/g, " ")
@@ -31,9 +30,22 @@ export function extractTags(text, expressions) {
   return { text: text.replace(TAG_RE, "").replace(LEAD_DIRECTION_RE, ""), expr };
 }
 
-function partialSuffix(s, tag) {
-  for (let k = Math.min(tag.length - 1, s.length); k > 0; k--) if (s.endsWith(tag.slice(0, k))) return k;
-  return 0;
+// A model's thinking is never said. It should come as <think>...</think>, but models also write
+// <thinking>, <thought> or a tag without its ">". The tag at the start of s: its length, 0 when it
+// isn't one, -1 when there's too little to tell.
+const THINK_TAGS = ["think", "thinking", "thought", "thoughts", "reasoning"];
+function thinkTag(s) {
+  const [all, slash, name] = /^<(\/?)([a-z]*)/i.exec(s);
+  const low = name.toLowerCase(), next = s[all.length];
+  if (next === undefined) return THINK_TAGS.some((t) => t.startsWith(low)) ? { len: -1 } : { len: 0 };
+  return { len: THINK_TAGS.includes(low) && /[>\s]/.test(next) ? all.length + 1 : 0, close: !!slash };
+}
+
+// A whole text without the thinking in it (one that never ends goes to the end).
+export function stripThinking(text) {
+  if (!text.includes("<")) return text;
+  const c = new SentenceChunker([]);
+  return (c.stripThink(text) + c.stripThink("\n")).trim();
 }
 
 export class SentenceChunker {
@@ -43,36 +55,26 @@ export class SentenceChunker {
     this.buf = "";
     this.pending = "";
     this.inThink = false;
+    this.thought = false;      // some thinking was dropped
     this.emitted = 0;
   }
 
-  // Models that ignore enable_thinking=false may still stream <think>...</think>.
+  // Tags may be split across deltas.
   stripThink(delta) {
-    this.pending += delta;
+    const s = this.pending + delta;
+    this.pending = "";
     let out = "";
-    for (;;) {
-      if (this.inThink) {
-        const i = this.pending.indexOf("</think>");
-        if (i < 0) {
-          const k = partialSuffix(this.pending, "</think>");
-          this.pending = this.pending.slice(this.pending.length - k);
-          return out;
-        }
-        this.pending = this.pending.slice(i + 8);
-        this.inThink = false;
-      } else {
-        const i = this.pending.indexOf("<think>");
-        if (i < 0) {
-          const cut = this.pending.length - partialSuffix(this.pending, "<think>");
-          out += this.pending.slice(0, cut);
-          this.pending = this.pending.slice(cut);
-          return out;
-        }
-        out += this.pending.slice(0, i);
-        this.pending = this.pending.slice(i + 7);
-        this.inThink = true;
-      }
+    for (let i = 0; i < s.length;) {
+      const at = s.indexOf("<", i), end = at < 0 ? s.length : at;
+      if (!this.inThink) out += s.slice(i, end);
+      if (at < 0) break;
+      const { len, close } = thinkTag(s.slice(at));
+      if (len < 0) { this.pending = s.slice(at); break; }
+      if (len) { this.inThink = !close; this.thought = true; }
+      else if (!this.inThink) out += "<";
+      i = at + (len || 1);
     }
+    return out;
   }
 
   feed(delta) {
@@ -94,8 +96,9 @@ export class SentenceChunker {
   }
 
   flush() {
-    if (!this.inThink) this.buf += this.pending;
+    this.buf += this.stripThink("\n");
     this.pending = "";
+    this.inThink = false;      // thinking that never ended mustn't swallow what comes after a tool lookup
     const seg = this.make(this.buf);
     this.buf = "";
     return seg ? [seg] : [];

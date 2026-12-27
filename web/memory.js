@@ -14,7 +14,8 @@ Rules:
 - No vague facts ("The user has an anniversary"): each must say something specific.
 - Give plans a real date, worked out from today's date, e.g. "on Friday, March 5, 2027".
 - Each fact is one short sentence in the third person, starting with "The user", e.g. "The user's sister is named Dana."
-- Reply with JSON only: {"facts": ["...", "..."]}, or {"facts": []} when there is nothing new. Usually there is nothing.`;
+- Reply with JSON only: {"facts": ["...", "..."]}, or {"facts": []} when there is nothing new. Usually there is nothing.
+- When a new fact means a known one is no longer true (they moved, changed jobs, broke up), give the known one's number in "replaces", and carry every other detail of the known one over into the new fact. Known "#3: The user's brother Ben is a nurse and lives in Austin.", and they say Ben moved to Denver: {"facts": ["The user's brother Ben is a nurse and lives in Denver now."], "replaces": [3]}. Only when both can't be true.`;
 
 // Said to the persona while memory saves itself, so it doesn't spend a tool round doing it too.
 export const AUTO_SAVE_NOTE = "What the user tells you about themselves is saved to memory automatically " +
@@ -26,13 +27,31 @@ export function worthChecking(userText) {
   return /\b(i|i'm|im|i've|i'll|i'd|my|me|mine|myself|we|we're|our|ours|us|remember)\b/i.test(userText || "");
 }
 
-// The system prompt and the exchange, for the model.
-export function extractMessages(userText, reply, known, nowLine, prompt = EXTRACT_PROMPT) {
-  const list = known.length ? known.map((f) => `- ${f}`).join("\n") : "(nothing yet)";
+// "Just between us", "don't tell the others": what they said stays with this character.
+export function isPrivate(userText) {
+  return /\bbetween (just )?(the two of )?(us|you and me|you and i)\b|\bour (little )?secret\b|\b(don['’]?t|do not|never) (tell|mention (it|this|that) to) (anyone|anybody|any of the|the others|the other|everyone)\b|\bkeep (this|that|it) (a secret|secret|private|quiet|to yourself)\b|\bcan you keep a secret\b/i.test(userText || "");
+}
+
+// The system prompt and the exchange, for the model. known: facts as text, or {id, text} (recalled).
+// before: the exchange ahead of this one, when "keep that between us" is about what was said there.
+export function extractMessages(userText, reply, known, nowLine, prompt = EXTRACT_PROMPT, before = "") {
+  const list = known.length ? known.map((f) => (f.id ? `- #${f.id}: ${f.text}` : `- ${f.text || f}`)).join("\n") : "(nothing yet)";
   return [
     { role: "system", content: `${prompt.trim()}\n\n${nowLine}\n\nAlready known:\n${list}` },
-    { role: "user", content: `User: ${userText}\nAssistant: ${reply}` },
+    { role: "user", content: `${before ? `${before}\n` : ""}User: ${userText}\nAssistant: ${reply}` },
   ];
+}
+
+// The known fact a new one replaces, when the model named exactly one of each (two of either, and
+// which goes with which is a guess) and that number was in the list.
+export function parseReplaces(text, known) {
+  const m = String(text || "").match(/\{[\s\S]*\}/);
+  if (!m) return 0;
+  try {
+    const { facts, replaces } = JSON.parse(m[0]);
+    const id = facts?.length === 1 && Array.isArray(replaces) && replaces.length === 1 ? Number(String(replaces[0]).replace("#", "")) : 0;
+    return known.some((f) => f.id === id) ? id : 0;
+  } catch { return 0; }
 }
 
 // The facts in the model's answer: a JSON object somewhere in the text, else none. Only
@@ -52,9 +71,52 @@ export function parseFacts(text) {
     .slice(0, 5);
 }
 
-// memory_recall's lines ("#3: The user …") -> the facts' texts.
+// memory_recall's lines ("#3 (about Sam): The user … (learned today)") -> [{id, text}]. The
+// character's own diary lines ("#4 (your own memory, today): …") aren't facts about the user.
 export function recalledFacts(out) {
-  return String(out || "").split("\n").map((l) => l.match(/^#\d+(?: \(about [^)]*\))?:\s*(.+)$/)?.[1]?.trim()).filter(Boolean);
+  return String(out || "").split("\n").map((l) => l.match(/^#(\d+)(?: \(about [^)]*\))?:\s*(.+)$/)).filter(Boolean)
+    .map((m) => ({ id: Number(m[1]), text: m[2].replace(/ \((?:just between you and them(?:, )?)?(?:learned [^)]*)?\)$/, "").trim() }));
+}
+
+// ---- the character's own memories -------------------------------------------------------------
+// When a conversation has ended, the character writes what's worth remembering of it, in its own
+// words, into its own diary (the tool server's POST /diary). Only that character recalls it.
+export const DIARY_PROMPT = `A conversation you had has just ended. Decide what you, as yourself, will remember of it, and write that in your private diary.
+
+Rules:
+- Only what happened between you: a joke you shared, something you argued or agreed on, an opinion you gave, a promise you made, how they were doing, what you did together.
+- Leave out look-ups (the time, weather, news, sports, lights, reminders, music requests) unless something came of it.
+- Facts about them (their name, family, job, tastes) are kept elsewhere: don't list them.
+- Only what is really in the conversation below. Never add or guess anything.
+- First person, past tense, one plain sentence of at most 30 words for each, with enough detail to make sense months later. Use their name when you know it, else "the user".
+- "keep" is true only for something you would still want to know in a year: a promise, a big moment, a joke that will come back.
+- At most 2 entries. Most short conversations deserve none.
+- Reply with JSON only: {"diary": [{"text": "...", "keep": false}]}, or {"diary": []}.`;
+
+// Worth asking the model about: a real exchange, not a question or two in passing.
+export function worthDiary(talk) {
+  const words = talk.reduce((n, t) => n + String(t.user).split(/\s+/).filter(Boolean).length, 0);
+  return talk.length >= 3 || (talk.length >= 2 && words >= 12) || words >= 25;
+}
+
+export function diaryMessages(persona, talk, who, nowLine, prompt = DIARY_PROMPT) {
+  const lines = talk.map((t) => `${t.who || "Them"}: ${t.user}\nYou: ${t.reply}`).join("\n");
+  return [
+    { role: "system", content: `${persona.system_prompt.trim()}\n\n${prompt.trim()}` },
+    { role: "user", content: `${nowLine}\n${who.length ? `You were with: ${who.join(", ")}.` : "You don't know who it was."}\n\nThe conversation:\n${lines.slice(-8000)}` },
+  ];
+}
+
+export function parseDiary(text) {
+  const m = String(text || "").match(/\{[\s\S]*\}/);
+  if (!m) return [];
+  let list;
+  try { list = JSON.parse(m[0]).diary; } catch { return []; }
+  if (!Array.isArray(list)) return [];
+  return list.filter((d) => typeof d?.text === "string")
+    .map((d) => ({ text: d.text.trim().replace(/\s+/g, " "), keep: d.keep === true }))
+    .filter((d) => d.text.length >= 12 && d.text.length <= 300)
+    .slice(0, 2);
 }
 
 // ---- the conversation so far ---------------------------------------------------------------

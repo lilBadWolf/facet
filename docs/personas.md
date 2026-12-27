@@ -81,6 +81,17 @@ brains; `web/idle.js`, `firmware/main/brain.c`):
   asleep). The board waits until it has the network time, so it never naps at noon.
 - not part of the conversation, not kept for replay, and a line ending in "?" doesn't start
   listening
+- never while another Facet in the same room is talking or playing music
+
+## Small talk
+
+Two Facets in the same room (browser, desktop app, piFacet, boards)
+sometimes make small talk in place of an idle line: 3 to 5 lines, taking turns, made up on the spot
+by the chat model in each persona's own voice, at the idle lines volume. A round starts about every
+other time an idle line is due, at least 20 minutes after the last one, never in quiet hours or over
+music, and ends as soon as someone talks to either of them. Both need the same room set on the
+**Devices** page, and the same tool server. *Small talk with other Facets in the same room* there
+(or on a piFacet's dashboard) turns it off.
 
 Devices → This computer → Sound & display turns them off and sets how often and the quiet hours (the
 defaults are `idle:` in `_settings.yaml`). Send to device passes those choices on. Write them

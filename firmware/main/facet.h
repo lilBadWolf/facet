@@ -96,9 +96,10 @@ bool pack_captions(void);                   // show spoken lines as captions (th
 // ---- text (text.c): port of web/text.js ---------------------------------------
 typedef struct {
     char *buf; size_t len, cap;
-    char pending[16]; bool in_think;
+    char pending[16]; bool in_think, thought;   // thought: some thinking was dropped
     int emitted;
 } chunker_t;
+size_t strip_thinking(char *s);             // the thinking out of a whole text, in place
 
 typedef void (*segment_cb)(const char *text, const char *expr, void *ctx);
 void chunker_init(chunker_t *c);
@@ -123,6 +124,9 @@ void brain_servers_info(cJSON *o);    // GET /api/info: "servers" (keys left out
 void brain_text_turn(const char *text);
 void brain_relay(const char *from, const char *message);   // another Facet's persona asks this one to pass a message on
 void brain_presence(const char *event, const char *names, int strangers, bool alone, bool greet);   // the tool server: someone came into this room, or it's empty
+typedef struct { bool streamed; int letters, wait_ms, sound_ms; } voice_times_t;
+voice_times_t brain_voice_times(void);  // the last sentence: how long until its sound began
+void brain_room(const cJSON *event);   // the tool server: another Facet in this room began or stopped talking
 void brain_set_persona(const persona_t *p, bool greet);
 const persona_t *brain_persona(void);
 void brain_forget(void);              // a fresh conversation from the next turn (woken after a long sleep)
@@ -164,7 +168,7 @@ typedef struct { bool set, enabled, quiet; int16_t min_minutes, max_minutes, qui
 bool dev_idle(dev_idle_t *out);       // false (out unset: zeros) until set; then the pack's settings.idle no longer rules
 esp_err_t dev_set_idle(const dev_idle_t *d);   // min 1..240, max min..240, quiet times 0..1439
 // On/off choices otherwise sent with the personas, set per board (Devices page).
-typedef enum { DEV_CAPTIONS, DEV_FOLLOW_UP, DEV_FLAGS } dev_flag_t;
+typedef enum { DEV_CAPTIONS, DEV_FOLLOW_UP, DEV_SMALLTALK, DEV_FLAGS } dev_flag_t;
 int dev_flag(dev_flag_t f);           // 1 on, 0 off, -1 not set on this board (the pack's setting rules)
 esp_err_t dev_set_flag(dev_flag_t f, bool on);
 bool dev_follow_up(void);             // main.c: listen for the answer to a question (this board's, else the pack's)

@@ -140,8 +140,8 @@ esp_err_t dev_set_idle(const dev_idle_t *d)
 // On/off choices that otherwise come with the personas (the app's own settings): captions and
 // listening for the answer to a question. -1 until set on this board (Devices page): then the
 // pack's value rules. One u8 each in NVS: 0 or 1.
-static int s_flag[DEV_FLAGS] = { -2, -2 };
-static const char *const FLAG_KEYS[DEV_FLAGS] = { "capt", "follow" };
+static int s_flag[DEV_FLAGS] = { -2, -2, -2 };
+static const char *const FLAG_KEYS[DEV_FLAGS] = { "capt", "follow", "chat" };
 
 int dev_flag(dev_flag_t f)
 {

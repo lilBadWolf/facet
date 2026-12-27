@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { SentenceChunker, extractTags, cleanForSpeech, matchPersonaSwitch, splitPersonaSwitch } from "../web/text.js";
+import { SentenceChunker, stripThinking, extractTags, cleanForSpeech, matchPersonaSwitch, splitPersonaSwitch } from "../web/text.js";
 
 const EXPR = ["neutral", "happy", "angry", "smug", "thinking", "surprised", "sad", "wink"];
 const feedAll = (deltas) => {
@@ -37,6 +37,30 @@ test("expression tags are extracted and stripped", () => {
 test("think blocks are dropped even when the tags are split across deltas", () => {
   const segs = feedAll(["<thi", "nk>planning the answer.</th", "ink>Hello there, my friend."]);
   assert.deepEqual(segs.map((s) => s.text), ["Hello there, my friend."]);
+});
+
+// firmware/main/text.c answers these the same way.
+test("thinking with another tag, or a broken one, is dropped too, however it's cut up", () => {
+  const cases = [
+    ["<thinking>The user wants a joke. Let me think.</thinking>Hello there, my friend.", "Hello there, my friend."],
+    ["<Thought>Hm. Well.</thought> Hello there.", "Hello there."],
+    ["<thinking The user wants two sentences. I should be brief.</thinking> Hello there.", "Hello there."],
+    ["<thinking> The user wants two. I'm Viktor. It never ends.", ""],
+    ["Hello there.</think> I'm fine.", "Hello there. I'm fine."],
+    ["Two < three, and <b>bold</b> is <thin> ice.", "Two < three, and <bbold</b is <thin ice."],
+    ["Hello there. <thinking", "Hello there."],
+  ];
+  for (const [raw, want] of cases) for (const n of [1, 2, 5, 9, 500]) {
+    const parts = []; for (let i = 0; i < raw.length; i += n) parts.push(raw.slice(i, i + n));
+    assert.equal(feedAll(parts).map((s) => s.text).join(" "), want, `${raw} in ${n}s`);
+  }
+  assert.equal(stripThinking("Hi. <thinking>x</thinking> Bye."), "Hi.  Bye.");
+});
+
+test("thinking that never ended doesn't swallow what follows a tool lookup", () => {
+  const c = new SentenceChunker(EXPR);
+  assert.deepEqual([...c.feed("<thinking>I'll look it up."), ...c.flush()], []);
+  assert.deepEqual([...c.feed("It's sunny."), ...c.flush()].map((s) => s.text), ["It's sunny."]);
 });
 
 test("markdown and emoji are removed for speech", () => {

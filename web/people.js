@@ -56,6 +56,7 @@ const NEEDS_KEY = embedded ? "the tool server wants its admin key: enter it abov
   : "the tool server wants its admin key: put it in Integrations (Settings → Admin)";
 
 async function load() {
+  if (base) loadOwn();
   if (!base) { $("state").textContent = "No tool server is set: Settings → Tools on the face page."; return; }
   try {
     const got = await call("/faces");
@@ -200,9 +201,41 @@ async function loadMemories(name, list) {
     const li = el("li", "mem");
     const del = Object.assign(el("button", "mini danger", "✕"), { type: "button", title: "Forget this" });
     del.onclick = () => act(() => call(`/memories/${m.id}`, "DELETE"));
-    li.append(el("span", "", m.text), el("small", "", m.created || ""), del);
+    li.append(el("span", m.kind === "old" ? "was" : "", m.text), el("small", "", [memoryNote(m), m.created].filter(Boolean).join(" · ")), del);
     return li;
   }) : [el("li", "hint", "Nothing yet: the Facets add what they learn, or add something here.")]));
+}
+
+const personaName = (id) => pack.personas.find((p) => p.id === id)?.name || id;
+// Whose memory it is, when it isn't everyone's.
+function memoryNote(m) {
+  if (m.kind === "old") return "no longer true";
+  if (!m.persona) return "";
+  return m.kind ? `${personaName(m.persona)}'s diary` : `only ${personaName(m.persona)} knows`;
+}
+
+// What each character remembers for itself: its diary, and what it was told in confidence.
+const openOwn = new Set();
+async function loadOwn() {
+  let own;
+  try { own = (await call("/memories/own")).own || {}; } catch { own = {}; }    // an older tool server
+  const ids = Object.keys(own).sort((a, b) => personaName(a).localeCompare(personaName(b)));
+  $("own-sec").hidden = !ids.length;
+  $("own").replaceChildren(...ids.map((id) => {
+    const box = Object.assign(document.createElement("details"), { open: openOwn.has(id) });
+    box.ontoggle = () => (box.open ? openOwn.add(id) : openOwn.delete(id));
+    const list = el("ul", "mems");
+    list.append(...own[id].map((m) => {
+      const li = el("li", "mem");
+      const del = Object.assign(el("button", "mini danger", "✕"), { type: "button", title: `Make ${personaName(id)} forget this` });
+      del.onclick = () => act(() => call(`/memories/${m.id}`, "DELETE"));
+      li.append(el("span", "", m.text), el("small", "", [m.kind ? "" : "told in confidence", m.kind === "keep" ? "kept" : "", m.about, m.place, m.created]
+        .filter(Boolean).join(" · ")), del);
+      return li;
+    }));
+    box.append(el("summary", "", `${personaName(id)} (${own[id].length})`), list);
+    return box;
+  }));
 }
 
 async function act(fn) {

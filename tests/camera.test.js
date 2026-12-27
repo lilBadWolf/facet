@@ -69,7 +69,7 @@ function makeBrain(api, model = { id: "qwen4", kind: "chat", vision: true }) {
   const brain = new Brain(pack, { servers: [{ url: "http://mac/v1" }], routes: {} });
   brain.servers.state.set("http://mac/v1", { ok: true, models: [model] });
   brain.servers.checked = true;
-  brain.synth = async () => new Int16Array(4);      // no speech server in these tests
+  brain.synth = brain.speech = async () => new Int16Array(4);      // no speech server in these tests
   return brain;
 }
 

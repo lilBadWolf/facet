@@ -34,43 +34,62 @@ static void append(chunker_t *c, const char *s, size_t n)
     c->buf[c->len] = 0;
 }
 
-// Longest suffix of s that is a proper prefix of tag.
-static size_t partial_suffix(const char *s, size_t n, const char *tag)
+// A model's thinking is never said: <think>...</think>, but models also write <thinking>, <thought>
+// or a tag without its ">". The tag at s ('<'): its length, 0 when it isn't one, -1 when there's too
+// little to tell. Like web/text.js thinkTag.
+static int think_tag(const char *s, bool *close)
 {
-    size_t t = strlen(tag);
-    for (size_t k = (t - 1 < n ? t - 1 : n); k > 0; k--)
-        if (memcmp(s + n - k, tag, k) == 0) return k;
+    static const char *names[] = {"think", "thinking", "thought", "thoughts", "reasoning"};
+    int i = 1, n = 0;
+    *close = s[i] == '/';
+    if (*close) i++;
+    while (isalpha((unsigned char)s[i + n])) n++;
+    char next = s[i + n];
+    for (size_t k = 0; k < sizeof(names) / sizeof(*names); k++) {
+        if (n > (int)strlen(names[k]) || strncasecmp(s + i, names[k], n)) continue;
+        if (!next) return -1;
+        if (!names[k][n] && (next == '>' || isspace((unsigned char)next))) return i + n + 1;
+    }
     return 0;
 }
 
-// Drop <think>...</think> even when tags are split across deltas.
+// Drop the thinking even when its tags are split across deltas.
 static void strip_think(chunker_t *c, const char *delta)
 {
-    char work[512];
-    size_t pl = strlen(c->pending);
-    size_t dl = strlen(delta);
-    if (pl + dl >= sizeof(work)) { append(c, c->pending, pl); c->pending[0] = 0; pl = 0; }
+    size_t pl = strlen(c->pending), dl = strlen(delta);
+    char *work = heap_caps_malloc(pl + dl + 1, MALLOC_CAP_SPIRAM);
+    if (!work) return;
     memcpy(work, c->pending, pl);
-    size_t n = pl + (dl < sizeof(work) - pl - 1 ? dl : sizeof(work) - pl - 1);
-    memcpy(work + pl, delta, n - pl);
-    work[n] = 0;
+    memcpy(work + pl, delta, dl + 1);
     c->pending[0] = 0;
-    char *p = work;
-    for (;;) {
-        const char *tag = c->in_think ? "</think>" : "<think>";
-        char *hit = strstr(p, tag);
-        if (!hit) {
-            size_t rest = strlen(p);
-            size_t k = partial_suffix(p, rest, tag);
-            if (!c->in_think) append(c, p, rest - k);
-            memcpy(c->pending, p + rest - k, k);
-            c->pending[k] = 0;
-            return;
-        }
-        if (!c->in_think) append(c, p, hit - p);
-        p = hit + strlen(tag);
-        c->in_think = !c->in_think;
+    for (char *p = work; *p;) {
+        char *at = strchr(p, '<');
+        if (!c->in_think) append(c, p, at ? (size_t)(at - p) : strlen(p));
+        if (!at) break;
+        bool close;
+        int n = think_tag(at, &close);
+        if (n < 0) { strlcpy(c->pending, at, sizeof(c->pending)); break; }
+        if (n) { c->in_think = !close; c->thought = true; }
+        else if (!c->in_think) append(c, "<", 1);
+        p = at + (n ? n : 1);
     }
+    free(work);
+}
+
+// A whole text without the thinking in it, in place. Returns its length.
+size_t strip_thinking(char *s)
+{
+    if (!strchr(s, '<')) return strlen(s);
+    chunker_t c;
+    chunker_init(&c);
+    strip_think(&c, s);
+    strip_think(&c, "\n");
+    while (c.len && isspace((unsigned char)c.buf[c.len - 1])) c.len--;
+    memcpy(s, c.buf, c.len);         // never longer than it was
+    s[c.len] = 0;
+    size_t n = c.len;
+    chunker_free(&c);
+    return n;
 }
 
 // The first word in a [tag] that's an expression ("[HAPPY, UPBEAT]" -> happy), or NULL.
@@ -190,8 +209,9 @@ void chunker_feed(chunker_t *c, const char *delta, segment_cb cb, void *ctx)
 
 void chunker_flush(chunker_t *c, segment_cb cb, void *ctx)
 {
-    if (!c->in_think) append(c, c->pending, strlen(c->pending));
+    strip_think(c, "\n");
     c->pending[0] = 0;
+    c->in_think = false;             // thinking that never ended mustn't swallow what comes after a tool lookup
     if (c->len) emit(c, c->buf, c->len, cb, ctx);
     c->len = 0;
     c->buf[0] = 0;

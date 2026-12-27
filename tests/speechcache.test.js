@@ -80,6 +80,7 @@ function makeBrain() {
   const spoken = [];
   globalThis.fetch = async (url, opts) => {
     const body = JSON.parse(opts.body);
+    if (body.stream && url.endsWith("/audio/speech")) return new Response("no", { status: 400 });   // whole sentences only
     if (url.endsWith("/audio/speech")) { spoken.push(body.input); return new Response(new Int16Array([7, 7]).buffer); }
     if (body.tools?.length) {}   // not used here
     return new Response("data: [DONE]\n\n");
@@ -177,4 +178,45 @@ test("speech requests go one at a time, in order; an aborted one is skipped", as
   ctl.abort();
   await a; await assert.rejects(b); await c;
   assert.deepEqual(log, ["start one (open 1)", "end one", "start three (open 1)", "end three"]);
+});
+
+// A server that streams a WAV: 1 s of sound, in pieces.
+function streaming(brain, { fail } = {}) {
+  const asked = [], base = globalThis.fetch;
+  globalThis.fetch = async (url, opts) => {
+    const body = JSON.parse(opts.body);
+    if (!url.endsWith("/audio/speech")) return base(url, opts);
+    asked.push([body.input, !!body.stream]);
+    if (!body.stream) return new Response(new Int16Array([7, 7]).buffer);
+    if (fail) return fail();
+    const b = new Uint8Array(44 + 48000), v = new DataView(b.buffer);
+    b.set(new TextEncoder().encode("RIFF....WAVEfmt ")); b.set(new TextEncoder().encode("data"), 36);
+    v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 24000, true); v.setUint16(34, 16, true);
+    return new Response(new ReadableStream({ start(c) { for (let i = 0; i < b.length; i += 7001) c.enqueue(b.slice(i, i + 7001)); c.close(); } }));
+  };
+  return asked;
+}
+
+test("a line is played in pieces as it's made, then kept whole in the cache", async () => {
+  const { brain, store } = makeBrain(), asked = streaming(brain), pieces = [], said = [];
+  brain.addEventListener("audio", (e) => pieces.push(e.detail.length));
+  brain.addEventListener("say", (e) => said.push(e.detail));
+  await brain.greet("facet");
+  assert.ok(pieces.length > 1);
+  assert.equal(pieces.reduce((a, b) => a + b), 24000);
+  assert.deepEqual(said, ["Hi, I'm Facet."]);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(store.entries(), 1);
+  pieces.length = 0;
+  await brain.greet("facet");
+  assert.deepEqual(pieces, [24000]);
+  assert.deepEqual(asked, [["Hi, I'm Facet.", true]]);
+});
+
+test("a server that doesn't stream is asked once; a passing error doesn't settle it", async () => {
+  for (const [status, tries] of [[400, 1], [500, 2]]) {
+    const { brain } = makeBrain(), asked = streaming(brain, { fail: () => new Response("no", { status }) });
+    for (const t of ["one", "two"]) assert.equal((await brain.speech(t)).length, 2);
+    assert.equal(asked.filter(([, s]) => s).length, tries, `HTTP ${status}`);
+  }
 });

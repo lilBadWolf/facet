@@ -16,6 +16,7 @@ import { loadPack, loadSettings, saveSettings } from "./store.js";
 import { sharedServers } from "./share.js";
 import { Brain } from "./brain.js";
 import { idleConfig } from "./idle.js";
+import { SMALLTALK_KEY } from "./room.js";
 import { MUSIC_KEY, musicSettings } from "./music.js";
 import { sendToDevice, knownDevices, setDeviceAddress, wifiList, wifiAdd, wifiForget, parseWifiFile, deviceCheck, deviceInfo, deviceFormatCard, rememberDevice,
   deviceRename, deviceLevels, compareVersions, bundledFirmware, pinFor, devicePin, unlockDevice, deviceUpdate,
@@ -62,7 +63,7 @@ async function refresh() {
       $("dev-idle-vol-row").hidden = typeof info.idle_volume !== "number";   // firmware from before it: no slider
       if (!$("dev-idle-vol-row").hidden) { $("dev-idle-vol").value = info.idle_volume; $("dev-idle-vol-out").textContent = `${info.idle_volume}%`; }
       showDeviceIdle(info.idle);
-      for (const [row, box, key] of [["dev-captions-row", "dev-captions", "captions"], ["dev-followup-row", "dev-followup", "follow_up"]]) {
+      for (const [row, box, key] of [["dev-captions-row", "dev-captions", "captions"], ["dev-followup-row", "dev-followup", "follow_up"], ["dev-smalltalk-row", "dev-smalltalk", "small_talk"]]) {
         $(row).hidden = typeof info[key] !== "boolean";   // firmware from before them: none
         $(box).checked = !!info[key];
       }
@@ -179,7 +180,8 @@ async function saveDeviceIdle() {
 }
 // Captions and listening for the answer: this board's own, at once (until set, as sent with the personas).
 for (const [id, key, on, off] of [["dev-captions", "captions", "This Facet shows captions.", "This Facet won't show captions."],
-  ["dev-followup", "follow_up", "This Facet listens for your answer when the persona asks something.", "This Facet won't listen for an answer by itself."]]) {
+  ["dev-followup", "follow_up", "This Facet listens for your answer when the persona asks something.", "This Facet won't listen for an answer by itself."],
+  ["dev-smalltalk", "small_talk", "This Facet makes small talk now and then.", "No more small talk from this Facet."]]) {
   $(id).onchange = () => {
     const v = $(id).checked;
     deviceLevels(addr(), { [key]: v }).then(() => say(v ? on : off))
@@ -412,6 +414,7 @@ function showLocal() {
   const mus = musicSettings();
   $("l-music-vol").value = Math.round(mus.volume * 100); $("l-music-vol-out").textContent = `${Math.round(mus.volume * 100)}%`;
   $("l-music-host").value = mus.host;
+  $("l-smalltalk").checked = localStorage.getItem(SMALLTALK_KEY) !== "0";
   $("l-captions").checked = localStorage.getItem("facet.captions") !== "0";
   $("l-followup").checked = (localStorage.getItem("facet.followup") ?? (pack.settings.listen?.follow_up === false ? "0" : "1")) !== "0";
   const idle = idleConfig(pack.settings.idle, idleMine());
@@ -440,7 +443,7 @@ const saveMusic = () => {
   $("l-music-vol-out").textContent = `${$("l-music-vol").value}%`;
 };
 $("l-music-vol").oninput = $("l-music-host").onchange = saveMusic;
-flag("l-captions", "facet.captions"); flag("l-followup", "facet.followup");
+flag("l-smalltalk", SMALLTALK_KEY); flag("l-captions", "facet.captions"); flag("l-followup", "facet.followup");
 flag("l-frame", "facet.framed"); flag("l-round", "facet.round");
 $("l-switch").onchange = () => localStorage.setItem("facet.switch", $("l-switch").value);
 $("l-gifs").onchange = () => localStorage.setItem("facet.gifs", $("l-gifs").value);

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { worthChecking, parseFacts, extractMessages, recalledFacts, AUTO_SAVE_NOTE } from "../web/memory.js";
+import { worthChecking, parseFacts, extractMessages, recalledFacts, AUTO_SAVE_NOTE, isPrivate, parseReplaces, parseDiary } from "../web/memory.js";
 import { Brain } from "../web/brain.js";
 
 test("only turns about the user are worth a check", () => {
@@ -29,7 +29,7 @@ test("the model sees today's date and what's already known", () => {
 });
 
 test("recall lines become facts", () => {
-  assert.deepEqual(recalledFacts("#3: The user hates cilantro.\n#1: The user is a nurse."), ["The user hates cilantro.", "The user is a nurse."]);
+  assert.deepEqual(recalledFacts("#3: The user hates cilantro.\n#1: The user is a nurse."), [{ id: 3, text: "The user hates cilantro." }, { id: 1, text: "The user is a nurse." }]);
   assert.deepEqual(recalledFacts("Nothing is in long-term memory yet."), []);
 });
 
@@ -50,7 +50,7 @@ function makeBrain(memory = {}) {
   const brain = new Brain(pack, { servers: [{ url: "http://mac/v1" }], routes: {} });
   brain.servers.state.set("http://mac/v1", { ok: true, models: [{ id: "qwen4", kind: "chat" }] });
   brain.servers.checked = true;
-  brain.synth = async () => new Int16Array(4);
+  brain.synth = brain.speech = async () => new Int16Array(4);
   brain.tools = async () => [{ type: "function", function: { name: "memory_recall", parameters: {} } }];
   brain.toolNames = new Set(["memory_recall", "memory_remember", "memory_forget"]);
   const calls = [];
@@ -94,7 +94,7 @@ test("after the reply, new facts are saved and announced", async () => {
   // Then the check: already-known facts listed, and the new one saved.
   const check = bodies.find((b) => b.stream === false);
   assert.equal(check.temperature, 0);
-  assert.match(check.messages[0].content, /Already known:\n- The user's sister is named Dana\./);
+  assert.match(check.messages[0].content, /Already known:\n- #1: The user's sister is named Dana\./);
   assert.deepEqual(calls.at(-1), { name: "memory_remember", args: { fact: "The user's sister Dana is vegan." } });
   assert.deepEqual(told, ["The user's sister Dana is vegan."]);
 });
@@ -179,4 +179,139 @@ test("a long conversation: the older half becomes a summary in the system prompt
   await brain.textTurn("thanks");
   const last = bodies.filter((b) => b.stream !== false).at(-1);
   assert.match(last.messages[0].content, /Earlier in this conversation[^\n]*\nThe user asked about dinner; I suggested a curry\./);
+});
+
+// ---- a persona's own memories ------------------------------------------------------------------
+test("asking for a secret is noticed, talking about us isn't", () => {
+  for (const t of ["just between us, I'm quitting", "this stays between you and me", "don't tell anyone but I ate it", "Don’t tell the others",
+    "keep that to yourself", "it's our little secret", "keep this a secret"]) assert.ok(isPrivate(t), t);
+  for (const t of ["what's the difference between us and them", "don't tell me a joke", "keep it down", "tell the others dinner's ready",
+    "between Tuesday and Friday"].slice(1)) assert.ok(!isPrivate(t), t);
+});
+
+test("a changed fact names the one it replaces, only one from the list", () => {
+  const known = recalledFacts("#3 (about Sam): The user lives in Austin. (learned 3 weeks ago)\n#4 (your own memory, today): We laughed.");
+  assert.deepEqual(known, [{ id: 3, text: "The user lives in Austin." }]);
+  assert.match(extractMessages("x", "y", known, "")[0].content, /- #3: The user lives in Austin\./);
+  assert.equal(parseReplaces('{"facts": ["The user lives in Denver."], "replaces": [3]}', known), 3);
+  assert.equal(parseReplaces('{"facts": ["The user lives in Denver."], "replaces": ["#3"]}', known), 3);
+  assert.equal(parseReplaces('{"facts": ["The user lives in Denver."], "replaces": [9]}', known), 0);
+  assert.equal(parseReplaces('{"facts": ["a", "b"], "replaces": [3]}', known), 0);
+  assert.equal(parseReplaces('{"facts": ["The user lives in Denver."]}', known), 0);
+});
+
+test("the changed fact and its number go to the tool server", async () => {
+  const { brain, calls } = makeBrain();
+  fakeModel('{"facts": ["The user\'s sister is named Diana."], "replaces": [1]}');
+  await brain.textTurn("my sister changed her name to Diana");
+  await settle();
+  assert.deepEqual(calls.at(-1), { name: "memory_remember", args: { fact: "The user's sister is named Diana.", replaces: 1 } });
+});
+
+test("a secret is kept to this persona, with what was said before it, and out of the diary", async () => {
+  const { brain, calls } = makeBrain();
+  const bodies = fakeModel('{"facts": ["The user is planning a surprise party."]}');
+  await brain.textTurn("the party on friday is a surprise");
+  await brain.textTurn("keep that to yourself");
+  await settle();
+  const check = bodies.filter((b) => b.stream === false).at(-1);
+  assert.match(check.messages[1].content, /^User: the party on friday is a surprise\nAssistant: [^\n]+\nUser: keep that to yourself/);
+  assert.deepEqual(calls.at(-1).args, { fact: "The user is planning a surprise party.", persona: "facet" });
+  await brain.textTurn("so who should I invite to it");
+  assert.equal(brain.talks.facet.turns.length, 0);
+});
+
+function diaryBrain(answer, status = 200) {
+  const { brain } = makeBrain();
+  brain.toolServers = { origin: "http://hub:8282", key: "", url: "http://hub:8282/voice/mcp", inUse: [] };
+  brain.here = () => ({ room: "Office" });
+  brain.present = () => ["Sam"];
+  const posts = [], asked = [];
+  globalThis.fetch = async (url, opts) => {
+    const body = JSON.parse(opts.body);
+    if (String(url).endsWith("/diary")) { posts.push(body); return Response.json({ ok: true }, { status }); }
+    if (body.stream === false) { asked.push(body); return Response.json({ choices: [{ message: { content: answer } }] }); }
+    return sse([{ choices: [{ delta: { content: "Dean Martin, obviously." } }] }, "[DONE]"]);
+  };
+  return { brain, posts, asked };
+}
+const TALK = ["who sings better, Perry Como or Dean Martin", "no way, Perry Como wins that every single time", "fine, you win this one"];
+
+test("when a conversation has ended, the persona writes its own diary", async () => {
+  const { brain, posts, asked } = diaryBrain('{"diary": [{"text": "Sam and I argued over Perry Como, and I won.", "keep": true}]}');
+  const told = [];
+  brain.addEventListener("diary", (e) => told.push(e.detail.text));
+  for (const t of TALK) await brain.textTurn(t);
+  await settle();
+  asked.length = 0;
+  await brain.writeDiaries();
+  assert.equal(asked.length, 0, "not while it may still go on");
+  await brain.writeDiaries(0);
+  assert.match(asked[0].messages[0].content, /^You are Facet\./);
+  assert.match(asked[0].messages[1].content, /You were with: Sam\.[\s\S]*Them: who sings better[\s\S]*You: Dean Martin, obviously\./);
+  assert.deepEqual(posts, [{ persona: "facet", text: "Sam and I argued over Perry Como, and I won.", keep: true, about: "Sam", place: "Office" }]);
+  assert.deepEqual(told, ["Sam and I argued over Perry Como, and I won."]);
+  await brain.writeDiaries(0);
+  assert.equal(asked.length, 1, "once each");
+});
+
+test("no diary for a question in passing, and an older tool server is asked only once", async () => {
+  const one = diaryBrain('{"diary": []}');
+  await one.brain.textTurn("what time is it");
+  await one.brain.writeDiaries(0);
+  assert.equal(one.asked.length, 0);
+  const old = diaryBrain('{"diary": [{"text": "We argued over Perry Como."}]}', 404);
+  for (let i = 0; i < 2; i++) { for (const t of TALK) await old.brain.textTurn(t); await old.brain.writeDiaries(0); }
+  assert.equal(old.posts.length, 1);
+});
+
+test("a new turn stops the diary, and it's written later", async () => {
+  const { brain, posts } = diaryBrain('{"diary": [{"text": "We argued over Perry Como."}]}');
+  for (const t of TALK) await brain.textTurn(t);
+  const answered = globalThis.fetch;
+  globalThis.fetch = (url, opts) => new Promise((res, rej) => opts.signal.addEventListener("abort", () => rej(new DOMException("x", "AbortError"))));
+  const writing = brain.writeDiaries(0);
+  await new Promise((r) => setTimeout(r, 5));
+  brain.abort();
+  await writing;
+  assert.ok(brain.talks.facet, "still to be written");
+  globalThis.fetch = answered;
+  await brain.writeDiaries(0);
+  assert.equal(posts.length, 1);
+});
+
+test("the diary's lines come out of the model's JSON, junk doesn't", () => {
+  assert.deepEqual(parseDiary('```json\n{"diary": [{"text": "We  laughed about penguins.", "keep": "yes"}, {"text": "hi"}, 4]}\n```'),
+    [{ text: "We laughed about penguins.", keep: false }]);
+  assert.deepEqual(parseDiary('{"diary": "x"}'), []);
+  assert.deepEqual(parseDiary("nothing"), []);
+});
+
+test("its own memories reach the persona even with no facts", async () => {
+  const { brain } = makeBrain();
+  brain.mcp.callTool = async () => "#4 (your own memory, yesterday, in the Office): We argued over Perry Como.";
+  const text = await brain.memory(brain.persona, "hello");
+  assert.match(text, /argued over Perry Como\.\nYour own memories are things you lived/);
+  assert.deepEqual(brain.memo.facts, []);
+});
+
+test("the model's thinking is never said, nor kept in the conversation or memory", async () => {
+  for (const [content, said, kept] of [
+    ["<thinking>The user wants dinner. Let me see.</thinking> How about curry?", ["How about curry?"], "How about curry?"],
+    ["<thinking> The user wants dinner. I could suggest curry.", ["Sorry, I lost my train of thought. Say that again?"], null],
+  ]) {
+    const { brain } = makeBrain(), lines = [], bodies = [];
+    globalThis.fetch = async (url, opts) => {
+      const body = JSON.parse(opts.body);
+      bodies.push(body);
+      if (body.stream === false) return Response.json({ choices: [{ message: { content: '{"facts": []}' } }] });
+      return sse([{ choices: [{ delta: { content } }] }, "[DONE]"]);
+    };
+    brain.addEventListener("say", (e) => lines.push(e.detail));
+    await brain.textTurn("my sister Dana is vegan, what's for dinner?");
+    await settle();
+    assert.deepEqual(lines, said);
+    assert.deepEqual(brain.histories.facet.filter((m) => m.role === "assistant").map((m) => m.content), kept ? [kept] : []);
+    assert.ok(!JSON.stringify(bodies).includes("The user wants dinner"));
+  }
 });

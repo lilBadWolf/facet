@@ -26,10 +26,11 @@
 #include "storage.h"
 #include "ready.h"
 #include "mcp.h"
+#include "room.h"
 
 static const char *TAG = "brain";
 
-typedef enum { JOB_VOICE, JOB_TEXT, JOB_GREET, JOB_SAY, JOB_REPLAY, JOB_IDLE, JOB_RELAY } job_kind_t;
+typedef enum { JOB_VOICE, JOB_TEXT, JOB_GREET, JOB_SAY, JOB_REPLAY, JOB_IDLE, JOB_RELAY, JOB_CHAT } job_kind_t;
 typedef struct { job_kind_t kind; int16_t *pcm; size_t samples; char *text; const persona_t *persona; } job_t;
 typedef struct { char *text; const char *expr; uint32_t gen; bool idle; } say_t;   // idle: an idle line
 
@@ -516,8 +517,104 @@ static bool clones(const char *model)
     return (q && strstr(q, "base")) || strstr(low, "pocket-tts");
 }
 
-// True when the server wasn't there (nothing was played).
-static bool speak_on(const target_t *t, const char *text)
+// ---- speech played while it's still being made (like web/livespeech.js) ----
+// Asked for a WAV with "stream", omlx sends the sound as it goes: a long sentence starts after ~0.4 s,
+// not ~3.7 s. A server that refuses is asked for the whole sentence as PCM, and remembered.
+#define LIVE_START 0.35f                  // seconds of sound to have before it starts
+#define LIVE_HOLD (AUDIO_RATE * 2 * 20)   // bytes held back at most while waiting for enough
+static char s_no_live[2][200];            // "server model" that doesn't
+static voice_times_t s_voice;             // the last sentence, for /api/info
+voice_times_t brain_voice_times(void) { return s_voice; }
+static void no_live_key(const target_t *t, char *out, size_t n) { snprintf(out, n, "%s %s", t->base, t->model); }
+
+typedef struct {
+    uint8_t head[256];                    // the WAV's header, until its sound begins
+    size_t nhead;
+    bool sound, bad;
+    uint8_t *held;                        // sound not played yet: there isn't enough to start
+    size_t nheld;
+    bool going, odd;
+    uint8_t half;                         // the first byte of a sample cut in two
+    float have, first;                    // seconds of sound come; how much of it at once at the start
+    int64_t t0;
+    int letters;
+    float speed;
+} live_t;
+
+static uint32_t le32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
+
+// Where the sound begins in the header so far, 0 when it isn't all here; bad: not one we can play.
+static size_t wav_sound(live_t *v)
+{
+    const uint8_t *b = v->head;
+    if (v->nhead < 12) return 0;
+    if (memcmp(b, "RIFF", 4) || memcmp(b + 8, "WAVE", 4)) { v->bad = true; return 0; }
+    bool fmt = false;
+    for (size_t i = 12; i + 8 <= v->nhead;) {
+        uint32_t size = le32(b + i + 4);
+        if (!memcmp(b + i, "data", 4)) { v->bad = !fmt; return i + 8; }
+        if (!memcmp(b + i, "fmt ", 4)) {
+            if (i + 24 > v->nhead) return 0;
+            fmt = b[i + 8] == 1 && b[i + 10] == 1 && le32(b + i + 12) == AUDIO_RATE && b[i + 22] == 16;
+            if (!fmt) { v->bad = true; return 0; }
+        }
+        if (size > sizeof(v->head)) { v->bad = true; return 0; }
+        i += 8 + size + (size & 1);
+    }
+    if (v->nhead == sizeof(v->head)) v->bad = true;
+    return 0;
+}
+
+// Enough to start without running dry? web/livespeech.js enough().
+static bool live_enough(const live_t *v)
+{
+    if (v->have < LIVE_START) return false;
+    float more = v->have - v->first, took = (esp_timer_get_time() - v->t0) / 1e6f;
+    if (more <= 0 || took <= 0) return v->have >= LIVE_START * 2;
+    float rate = more / took * 0.9f;
+    float left = v->letters * 0.065f / v->speed - v->have;
+    if (left < 0) left = 0;
+    return rate >= 1 || v->have >= left * (1 / rate - 1);
+}
+
+static void live_play(live_t *v, const uint8_t *p, size_t n)   // whole samples, aligned by the caller
+{
+    audio_play((const int16_t *)p, n / 2);
+    take_add((const int16_t *)p, n / 2);
+}
+
+static void live_flush(live_t *v)
+{
+    if (v->nheld) live_play(v, v->held, v->nheld & ~(size_t)1);
+    v->nheld = 0;
+}
+
+// Sound as it came from the server, in pieces of any size. buf: aligned, with room for one byte more.
+static void live_feed(live_t *v, uint8_t *buf, size_t n)
+{
+    if (!v->sound) {                      // still the header: byte by byte, it's short
+        size_t k = 0, at = 0;
+        while (k < n && !v->bad && !(at = wav_sound(v)) && v->nhead < sizeof(v->head)) v->head[v->nhead++] = buf[k++];
+        if (!at && !v->bad) at = wav_sound(v);
+        if (!at || v->bad) return;
+        v->sound = true;
+        n -= k;
+        memmove(buf, buf + k, n);
+    }
+    if (v->odd) { memmove(buf + 1, buf, n); buf[0] = v->half; n++; v->odd = false; }
+    if (n & 1) { v->half = buf[n - 1]; v->odd = true; n--; }
+    if (!n) return;
+    v->have += n / 2.f / AUDIO_RATE;
+    if (!v->t0) { v->t0 = esp_timer_get_time(); v->first = v->have; }
+    if (v->going) { live_play(v, buf, n); return; }
+    if (v->held && v->nheld + n <= LIVE_HOLD) { memcpy(v->held + v->nheld, buf, n); v->nheld += n; }
+    else { live_flush(v); v->going = true; live_play(v, buf, n); return; }     // no room to wait any longer
+    if (live_enough(v)) { live_flush(v); v->going = true; }
+}
+
+// True when the server wasn't there (nothing was played). *again: live didn't work and nothing was
+// played, ask the usual way; 2: this server never streams speech, remember it.
+static bool speak_on(const target_t *t, const char *text, bool live, int *again)
 {
     char u[200];
     url(t, u, sizeof(u), "/audio/speech");
@@ -527,7 +624,8 @@ static bool speak_on(const target_t *t, const char *text)
     cJSON_AddStringToObject(body, "model", model);
     cJSON_AddStringToObject(body, "input", text);
     cJSON_AddNumberToObject(body, "speed", s_persona->speed);
-    cJSON_AddStringToObject(body, "response_format", "pcm");
+    cJSON_AddStringToObject(body, "response_format", live ? "wav" : "pcm");
+    if (live) { cJSON_AddBoolToObject(body, "stream", true); cJSON_AddNumberToObject(body, "streaming_interval", 0.3); }
     if (!cloning) {   // a standard speech model: a voice name, the persona's, else the pack's
         const char *v = s_persona->voice && *s_persona->voice ? s_persona->voice
                       : cJSON_GetStringValue(setting("tts", "voice"));
@@ -550,6 +648,7 @@ static bool speak_on(const target_t *t, const char *text)
     esp_http_client_set_header(h, "Content-Type", "application/json");
     http_auth(h, t->key);
     uint32_t gen = s_gen;
+    int64_t asked = esp_timer_get_time();
     if (esp_http_client_open(h, total) == ESP_OK) {
         bool sent;
         if (clip) {
@@ -562,10 +661,33 @@ static bool speak_on(const target_t *t, const char *text)
         }
         if (!sent) ESP_LOGE(TAG, "TTS: sending the request failed");
         esp_http_client_fetch_headers(h);
-        down = unreachable(esp_http_client_get_status_code(h));
-        if (esp_http_client_get_status_code(h) == 200) {
-            // Stream PCM into the player as it arrives; keep sample alignment across reads.
-            EXT_RAM_BSS_ATTR static uint8_t buf[4096 + 1];
+        int status = esp_http_client_get_status_code(h);
+        down = unreachable(status);
+        // Stream PCM into the player as it arrives; keep sample alignment across reads.
+        EXT_RAM_BSS_ATTR static uint8_t buf[4096 + 4] __attribute__((aligned(4)));
+        if (status == 200 && live) {
+            EXT_RAM_BSS_ATTR static live_t v;
+            static uint8_t *held;
+            if (!held) held = heap_caps_malloc(LIVE_HOLD, MALLOC_CAP_SPIRAM);     // kept: every line needs it
+            memset(&v, 0, sizeof(v));
+            v.held = held;
+            v.letters = strlen(text);
+            v.speed = s_persona->speed > 0.1f ? s_persona->speed : 1;
+            int64_t began = 0;
+            int n;
+            while (gen == s_gen && !v.bad && (n = esp_http_client_read(h, (char *)buf, 2048)) > 0) {
+                live_feed(&v, buf, n);
+                if (v.going && !began) began = esp_timer_get_time();
+            }
+            if (gen == s_gen && !v.bad) live_flush(&v);
+            if (v.bad) *again = 2;
+            if (!v.bad) {
+                s_voice = (voice_times_t){ .streamed = true, .letters = v.letters, .wait_ms = ((began ? began : esp_timer_get_time()) - asked) / 1000, .sound_ms = v.have * 1000 };
+                ESP_LOGI(TAG, "speech: %d ms of sound, playing after %d ms", s_voice.sound_ms, s_voice.wait_ms);
+            }
+        } else if (live) {
+            if (!down) *again = status == 400 || status == 404 || status == 415 || status == 422 || status == 501 ? 2 : 1;
+        } else if (status == 200) {
             int carry = 0, n;
             while (gen == s_gen && (n = esp_http_client_read(h, (char *)buf + carry, 4096)) > 0) {
                 n += carry;
@@ -588,9 +710,25 @@ static void speak(const char *text)
 {
     target_t t;
     target(SRV_TTS, &t);
-    if (speak_on(&t, text) && failover(t.idx)) {
+    char key[200];
+    no_live_key(&t, key, sizeof(key));
+    int again = 1;
+    uint32_t gen = s_gen;
+    bool down = false;
+    if (strcmp(key, s_no_live[0]) && strcmp(key, s_no_live[1])) {
+        again = 0;
+        down = speak_on(&t, text, true, &again);
+        if (gen != s_gen || (!down && !again)) return;
+        if (again == 2) {
+            ESP_LOGI(TAG, "%s doesn't stream speech: asking for whole sentences", t.base);
+            strlcpy(s_no_live[1], s_no_live[0], sizeof(s_no_live[1]));
+            strlcpy(s_no_live[0], key, sizeof(s_no_live[0]));
+        }
+    }
+    if (!down) down = speak_on(&t, text, false, &again);
+    if (down && failover(t.idx)) {
         target(SRV_TTS, &t);
-        speak_on(&t, text);
+        speak_on(&t, text, false, &again);
     }
 }
 
@@ -616,6 +754,8 @@ static bool speak_ready(const char *text)
 }
 
 static volatile bool s_tts_busy;   // a sentence is being synthesized/queued right now
+static volatile bool s_idle_saying; // an idle line or small talk is being said
+static volatile bool s_chatting;   // working out its next line of small talk
 static volatile bool s_brain_busy; // a turn is still being worked out (e.g. a tool lookup)
 
 static void tts_task(void *arg)
@@ -634,6 +774,8 @@ static void tts_task(void *arg)
                 face_set_state(ST_SPEAKING);
                 if (pack_captions()) face_caption(s.text);
                 s_take_skip = s.idle;
+                s_idle_saying = s.idle;
+                room_said(s.text);
                 if (!s.idle) take_sentence(s.text);
                 // An idle line plays at its own share of the volume (Devices page), back up after.
                 bool quieter = s.idle && dev_idle_volume() < 100;
@@ -652,6 +794,7 @@ static void tts_task(void *arg)
         // Idle once nothing is queued and the speaker has drained.
         if (uxQueueMessagesWaiting(s_says) == 0) {
             while (audio_is_playing() && uxQueueMessagesWaiting(s_says) == 0) vTaskDelay(pdMS_TO_TICKS(50));
+            s_idle_saying = false;
             if (uxQueueMessagesWaiting(s_says) == 0 && s.gen == s_gen && !s_brain_busy) {
                 face_set_state(ST_IDLE);
                 if (asked) ui_follow_up();   // listen for the answer
@@ -798,7 +941,7 @@ static int completion(const char *json, chunker_t *ch, char **reply, size_t *rep
             const cJSON *c = cJSON_GetObjectItem(delta, "content");
             if (cJSON_IsString(c) && *c->valuestring) {
                 append(reply, reply_len, c->valuestring);
-                chunker_feed(ch, c->valuestring, on_segment, &gen);
+                if (ch) chunker_feed(ch, c->valuestring, on_segment, &gen);   // NULL: not said as it comes
             }
             const cJSON *tc;
             cJSON_ArrayForEach(tc, cJSON_GetObjectItem(delta, "tool_calls")) {
@@ -826,7 +969,7 @@ static int completion(const char *json, chunker_t *ch, char **reply, size_t *rep
 }
 
 // ---- one-off questions to the chat model (memory, summaries) --------------------------------
-// Not streamed, temperature 0. The answer's text (malloc'd, any <think> part removed) or NULL.
+// Not streamed, temperature 0. The answer's text (malloc'd, any thinking removed) or NULL.
 static char *chat_once_on(cJSON *messages, int max_tokens, const target_t *t, bool *down, const cJSON *tools)
 {
     const cJSON *llm = cJSON_GetObjectItem(pack_settings(), "llm");
@@ -864,8 +1007,8 @@ static char *chat_once_on(cJSON *messages, int max_tokens, const target_t *t, bo
             const char *c = cJSON_GetStringValue(cJSON_GetObjectItem(cJSON_GetObjectItem(
                 cJSON_GetArrayItem(cJSON_GetObjectItem(j, "choices"), 0), "message"), "content"));
             if (c) {
-                const char *end = strstr(c, "</think>");
-                text = strdup(end ? end + 8 : c);
+                text = strdup(c);
+                if (text) strip_thinking(text);
             }
             cJSON_Delete(j);
         } else ESP_LOGW(TAG, "chat model: HTTP %d", status);
@@ -1251,6 +1394,25 @@ static void warm_chat(void)
     cJSON_Delete(tools);
 }
 
+// Told in confidence ("keep that between us", like web/memory.js isPrivate), or this persona knows a
+// secret of theirs that fits: the room's other Facets don't hear the words. It stays so for the rest
+// of that conversation.
+static bool is_secret(const char *text, const char *memory)
+{
+    static const char *const SAYS[] = { "between us", "between just us", "just between", "between you and me", "between you and i",
+        "between the two of us", "our secret", "our little secret", "keep this a secret", "keep that a secret", "keep it a secret",
+        "keep this secret", "keep that secret", "keep it secret", "keep this private", "keep that private", "keep it private",
+        "keep this quiet", "keep that quiet", "keep it quiet", "to yourself", "keep a secret", "don't tell", "don\xE2\x80\x99t tell",
+        "dont tell", "do not tell", "never tell", "don't mention", "don\xE2\x80\x99t mention", "do not mention", "never mention" };
+    static const persona_t *who;
+    static int64_t until;
+    int64_t now = esp_timer_get_time();
+    bool yes = who == s_persona && now < until;
+    for (size_t i = 0; !yes && i < sizeof(SAYS) / sizeof(*SAYS); i++) yes = strcasestr(text, SAYS[i]) != NULL;
+    if (yes) { who = s_persona; until = now + 10LL * 60 * 1000000; }
+    return yes || (memory && strstr(memory, "(just between you and them"));
+}
+
 // One reply, like web/brain.js chatTurn: the model may call tools (MCP, mcp.c) for up
 // to settings.tools.max_rounds rounds; the last round offers none, so it has to answer. Tool
 // calls and results live only in this turn's messages; the history keeps what was said.
@@ -1299,6 +1461,9 @@ static char *chat(const char *user_text, uint32_t gen)
     char others[sizeof(s_others)];
     others_copy(others, sizeof(others));
     if (others[0]) { if (nl) append(&note, &nl, "\n\n"); append(&note, &nl, "Other Facets on now: "); append(&note, &nl, others); append(&note, &nl, "."); }
+    char *said = room_line(s_relaying ? "" : user_text);                     // what the other Facets in the room said lately
+    if (said) { if (nl) append(&note, &nl, "\n\n"); append(&note, &nl, said); free(said); }
+    room_turn(s_relaying ? "" : user_text, is_secret(user_text, memory));
     char here[sizeof(s_room_here)];
     taskENTER_CRITICAL(&s_others_mux);
     bool fresh = s_room_here[0] && esp_timer_get_time() - s_room_here_at < 10LL * 60 * 1000000;
@@ -1339,6 +1504,7 @@ static char *chat(const char *user_text, uint32_t gen)
     char *reply = calloc(1, 1);
     size_t reply_len = 0;
     bool filled = false;                         // a lookup line said this turn
+    size_t round_from = 0;                       // where this round's words begin in reply
     EXT_RAM_BSS_ATTR static call_t calls[MAX_CALLS];
     for (int round = 0; gen == s_gen; round++) {
         cJSON *body = cJSON_CreateObject();
@@ -1378,6 +1544,8 @@ static char *chat(const char *user_text, uint32_t gen)
         // Tool round: say any "one moment" line now (or, when nothing was said, a ready-made
         // lookup line), show the thinking face, run the tools.
         chunker_flush(&ch, on_segment, &gen);
+        reply_len = said_from + strip_thinking(reply + said_from);
+        round_from = reply_len;
         if (reply_len == said_from && !filled) { filled = true; say_lookup(gen); }
         face_set_state(ST_THINKING);
         cJSON *a = cJSON_CreateObject();
@@ -1432,6 +1600,9 @@ static char *chat(const char *user_text, uint32_t gen)
         if (seen) cJSON_AddItemToArray(msgs, seen);
     }
     if (gen == s_gen) chunker_flush(&ch, on_segment, &gen);
+    reply_len = round_from + strip_thinking(reply + round_from);
+    // Nothing but thinking: better than no answer at all. Not part of the reply.
+    if (gen == s_gen && ch.thought && !reply_len) on_segment("Sorry, I lost my train of thought. Say that again?", NULL, &gen);
     cJSON_Delete(msgs);
     cJSON_Delete(tools);
     chunker_free(&ch);
@@ -1492,6 +1663,80 @@ static void run_text(const char *text, uint32_t gen)
     else if (target->greeting[0]) on_segment(target->greeting, "happy", &gen);
 }
 
+static void collect(const char *text, const char *expr, void *ctx)
+{
+    char *out = ctx;
+    if (out[0] && *text) strlcat(out, " ", 480);
+    strlcat(out, text, 480);
+}
+
+// Nothing going on here that small talk would get in the way of.
+static bool chat_quiet(void)
+{
+    return !ui_asleep() && face_get_state() == ST_IDLE && !uxQueueMessagesWaiting(s_jobs) && !uxQueueMessagesWaiting(s_says)
+        && !s_tts_busy && !audio_is_playing() && !room_taken() && !room_music();
+}
+
+static int quiet_state(void);
+static bool small_talk(void) { return dev_flag(DEV_SMALLTALK) != 0 && quiet_state() == 0; }
+
+// The next line of small talk with another Facet in this room (room.c), written by the chat model.
+// Streamed, so a touch or a question stops it at once. Said like an idle line.
+static void small_talk_line(uint32_t gen)
+{
+    int turn = room_chat_turn();
+    if (!turn) return;
+    if (!small_talk() || !chat_quiet()) { room_chat_drop(); return; }
+    s_chatting = true;
+    char now[160] = "";
+    now_line(now, sizeof(now));
+    char *ask = room_chat_prompt(turn, dev_room(), now), *sys = calloc(1, 1), *reply = calloc(1, 1);
+    size_t sl = 0, rl = 0;
+    append(&sys, &sl, s_persona->system_prompt);
+    append(&sys, &sl, "\n\n");
+    append(&sys, &sl, pack_style_rules());
+    const cJSON *llm = cJSON_GetObjectItem(pack_settings(), "llm");
+    target_t t;
+    target(SRV_CHAT, &t);
+    cJSON *body = cJSON_CreateObject();
+    cJSON_AddStringToObject(body, "model", t.model);
+    cJSON_AddBoolToObject(body, "stream", true);
+    cJSON_AddItemToObject(body, "temperature", cJSON_Duplicate(cJSON_GetObjectItem(llm, "temperature"), true));
+    cJSON_AddNumberToObject(body, "max_tokens", 140);
+    const cJSON *extra = s_no_extra ? NULL : cJSON_GetObjectItem(llm, "extra_body"), *e;
+    cJSON_ArrayForEach(e, extra) cJSON_AddItemToObject(body, e->string, cJSON_Duplicate(e, true));
+    cJSON *msgs = cJSON_AddArrayToObject(body, "messages"), *m = cJSON_CreateObject();
+    cJSON_AddStringToObject(m, "role", "system"); cJSON_AddStringToObject(m, "content", sys ? sys : "");
+    cJSON_AddItemToArray(msgs, m);
+    m = cJSON_CreateObject();
+    cJSON_AddStringToObject(m, "role", "user"); cJSON_AddStringToObject(m, "content", ask ? ask : "");
+    cJSON_AddItemToArray(msgs, m);
+    char *json = cJSON_PrintUnformatted(body);
+    cJSON_Delete(body);
+    free(sys);
+    free(ask);
+    EXT_RAM_BSS_ATTR static call_t calls[MAX_CALLS];
+    int idx, n = json ? completion(json, NULL, &reply, &rl, calls, gen, &idx) : -1;
+    free(json);
+    for (int k = 0; k < (n > 0 ? n : 0); k++) free(calls[k].args);
+    if (n < 0 && gen == s_gen) face_set_state(ST_IDLE);       // only an aside: no error on the face
+    EXT_RAM_BSS_ATTR static char text[480];
+    text[0] = 0;
+    chunker_t ch;
+    chunker_init(&ch);
+    chunker_feed(&ch, reply ? reply : "", collect, text);
+    chunker_flush(&ch, collect, text);
+    chunker_free(&ch);
+    free(reply);
+    if (n >= 0 && gen == s_gen && chat_quiet() && room_chat_turn() == turn && room_chat_ok(text)) {
+        room_chat_say(turn, s_persona->name, text);
+        const cJSON *rest = cJSON_GetObjectItem(s_persona->face, "rest");
+        say_t s = { .text = strdup(text), .gen = gen, .idle = true, .expr = cJSON_IsString(rest) ? rest->valuestring : "neutral" };
+        xQueueSend(s_says, &s, portMAX_DELAY);
+    } else room_chat_drop();
+    s_chatting = false;
+}
+
 static void brain_task(void *arg)
 {
     job_t job;
@@ -1500,7 +1745,19 @@ static void brain_task(void *arg)
             if (net_connected() && !ui_asleep() && s_persona) warm_chat();
             continue;
         }
+        // What nobody here asked for waits while another Facet in the room is talking; anything asked goes first.
+        if ((job.kind == JOB_RELAY || job.kind == JOB_SAY) && !ui_asleep()) {
+            int waited = 0;
+            while (room_busy() && waited < 60000 && !uxQueueMessagesWaiting(s_jobs)) { vTaskDelay(pdMS_TO_TICKS(100)); waited += 100; }
+            if (waited && uxQueueMessagesWaiting(s_jobs)) {
+                job_t next;
+                if (xQueueReceive(s_jobs, &next, 0)) { xQueueSendToFront(s_jobs, &job, 0); job = next; }
+            }
+        }
         uint32_t gen = s_gen;
+        if (job.kind == JOB_CHAT) { small_talk_line(gen); continue; }
+        room_chat_drop();
+        room_turn("", false);
         if (s_forget) {                    // woken after bedtime or a long sleep: a fresh conversation
             s_forget = false;
             cJSON_Delete(s_history);
@@ -1524,7 +1781,8 @@ static void brain_task(void *arg)
         if (job.kind == JOB_VOICE) {
             face_set_state(ST_THINKING);
             // Who's speaking, by voice, alongside the words: waited for at most 1.5 s once they're in.
-            voice_job_t *vj = voice_start(job.pcm, job.samples);
+            // Not when another Facet's voice may be in it: it would be kept as somebody unknown.
+            voice_job_t *vj = room_spoke_within(job.samples * 1000 / AUDIO_RATE + 2000) ? NULL : voice_start(job.pcm, job.samples);
             char *text = transcribe(job.pcm, job.samples);
             s_speaker[0] = 0;
             if (vj) {
@@ -1692,6 +1950,7 @@ static bool check_in(char *resp, size_t cap)
         size_t l = strlen(list);
         if (cJSON_IsString(o) && l < sizeof(list) - 1) snprintf(list + l, sizeof(list) - l, "%s%s", l ? "; " : "", o->valuestring);
     }
+    room_set_mates(cJSON_GetObjectItem(j, "mates"));
     cJSON_Delete(j);
     char was[sizeof(s_others)];
     others_copy(was, sizeof(was));
@@ -1702,9 +1961,56 @@ static bool check_in(char *resp, size_t cap)
     return true;
 }
 
+// Tells the tool server, and so the other Facets in this room, when this one listens, thinks,
+// speaks or goes quiet, with what it says (POST /facets/room). See room.c.
+static void room_task(void *arg)
+{
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(100));
+        const persona_t *p = s_persona;
+        if (!p || !net_connected()) continue;
+        face_state_t st = face_get_state();
+        const char *state = ui_asleep() ? "idle" : st == ST_LISTENING ? "listening" : st == ST_SPEAKING || audio_is_playing() ? "speaking"
+            : st == ST_THINKING || s_chatting || s_tts_busy ? "thinking" : "idle";
+        char *body = room_tell(state, p->name, p->id, !ui_asleep() && small_talk());
+        if (!body) continue;
+        char url[224];
+        if (client_url("/facets/room", url, sizeof(url))) {
+            esp_http_client_config_t cfg = { .crt_bundle_attach = esp_crt_bundle_attach, .url = url, .method = HTTP_METHOD_POST, .timeout_ms = 3000 };
+            esp_http_client_handle_t h = esp_http_client_init(&cfg);
+            if (h) {
+                mcp_auth(h);
+                esp_http_client_set_header(h, "Content-Type", "application/json");
+                if (esp_http_client_open(h, strlen(body)) == ESP_OK && write_all(h, body, strlen(body))) esp_http_client_fetch_headers(h);
+                esp_http_client_cleanup(h);
+            }
+        }
+        free(body);
+    }
+}
+
+// Another Facet in this room began or stopped talking (the tool server, POST /api/room).
+void brain_room(const cJSON *event)
+{
+    room_hear(event);
+    if (ui_asleep()) { room_chat_drop(); return; }
+    // Someone's talking to that one: hush, unless this is an answer.
+    const char *state = cJSON_GetStringValue(cJSON_GetObjectItem(event, "state"));
+    if (state && !strcmp(state, "listening") && (s_idle_saying || s_chatting)) {
+        room_chat_drop();
+        brain_abort();
+        face_set_state(ST_IDLE);
+    }
+    if (room_chat_turn() > 1 && !s_chatting) {            // a line of small talk for this one: its answer
+        if (!small_talk()) { room_chat_drop(); return; }
+        job_t j = { .kind = JOB_CHAT };
+        xQueueSend(s_jobs, &j, 0);
+    }
+}
+
 static void reminder_task(void *arg)
 {
-    EXT_RAM_BSS_ATTR static char resp[2048];
+    EXT_RAM_BSS_ATTR static char resp[4096];
     const persona_t *said_hello = NULL;
     bool was_asleep = true;
     int next_try = 0;                           // after a failed check-in, try again in 20 s
@@ -1733,7 +2039,7 @@ static void reminder_task(void *arg)
         }
         if (asleep) was_asleep = true;
         if (tick % 20) continue;
-        if (asleep) continue;                   // asleep: keep them on the tool server for waking
+        if (asleep || room_busy()) continue;    // asleep, or another Facet here is talking: they keep on the tool server
         if (!net_connected() || face_get_state() != ST_IDLE || uxQueueMessagesWaiting(s_jobs)
             || uxQueueMessagesWaiting(s_says) || s_tts_busy || audio_is_playing()) continue;
         char claim[224];                        // by name: a reminder set for this room comes here
@@ -1845,7 +2151,7 @@ static void idle_task(void *arg)
         bedtime = false;                          // awake (woken, or never asleep)
         bool quiet_room = !ui_asleep() && net_connected() && face_get_state() == ST_IDLE
             && !uxQueueMessagesWaiting(s_jobs) && !uxQueueMessagesWaiting(s_says) && !s_tts_busy && !audio_is_playing();
-        if (!quiet_room) { if (!ui_asleep()) last_talk = now; continue; }
+        if (!quiet_room || room_busy()) { if (!ui_asleep()) last_talk = now; continue; }   // or another Facet here is talking
         // Quiet hours: no line, and both waits halved. With the real time known it's bedtime;
         // without it, just wait (a line could land in the middle of the night, a nap at noon).
         int quiet = quiet_state();
@@ -1855,6 +2161,12 @@ static void idle_task(void *arg)
         from = now; gap = (lo * MIN) + (int64_t)(esp_random() % ((hi - lo) * 60 + 1)) * 1000000;
         if (quiet) {
             if (quiet > 0) { ESP_LOGI(TAG, "quiet hours: going to sleep"); bedtime = true; ui_sleep(); }
+            continue;
+        }
+        if (room_music()) continue;                       // music from another Facet here: quiet, too
+        if (small_talk() && room_chat_partner()) {        // small talk instead
+            job_t j = { .kind = JOB_CHAT };
+            if (xQueueSend(s_jobs, &j, 0) != pdTRUE) room_chat_drop();
             continue;
         }
         int n = cJSON_GetArraySize(s_persona->idle_lines);
@@ -1974,6 +2286,7 @@ esp_err_t brain_init(void)
     cJSON_Hooks hooks = { .malloc_fn = psram_malloc, .free_fn = free };
     cJSON_InitHooks(&hooks);
     mcp_init();
+    room_init();
     s_jobs = xQueueCreate(4, sizeof(job_t));
     s_says = xQueueCreate(16, sizeof(say_t));
     s_history = cJSON_CreateArray();
@@ -1986,7 +2299,8 @@ esp_err_t brain_init(void)
     xTaskCreatePinnedToCoreWithCaps(tts_task, "tts", 8192, NULL, 6, NULL, 0, MALLOC_CAP_SPIRAM);
     xTaskCreatePinnedToCoreWithCaps(reminder_task, "remind", 8192,   // room for a TLS handshake
                                     NULL, 3, NULL, 0, MALLOC_CAP_SPIRAM);
-    xTaskCreatePinnedToCoreWithCaps(idle_task, "idle", 3072, NULL, 3, NULL, 0, MALLOC_CAP_SPIRAM);
+    xTaskCreatePinnedToCoreWithCaps(room_task, "room", 8192, NULL, 3, NULL, 0, MALLOC_CAP_SPIRAM);   // room for a TLS handshake
+    xTaskCreatePinnedToCoreWithCaps(idle_task, "idle", 4096, NULL, 3, NULL, 0, MALLOC_CAP_SPIRAM);
     xTaskCreatePinnedToCoreWithCaps(servers_task, "servers", 8192,   // room for a TLS handshake
                                     NULL, 2, NULL, 0, MALLOC_CAP_SPIRAM);
     net_announce();

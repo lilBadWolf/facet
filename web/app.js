@@ -1,6 +1,7 @@
 // Wires the face, the brain (model servers) and browser audio together.
 
 import "./keys.js";   // first: moves saved data from older key names
+import { Room, SMALLTALK_KEY, chatPrompt, chatOk } from "./room.js";
 import { WAKE_KEY, WakeWord, afterName, saysName, wakeSettings } from "./wakeword.js";
 import { PLACE_KEY, LOOKUP_EVERY, lookUpPlace, placeFromTools, placeOf } from "./place.js";
 import { Face, EXPRESSIONS } from "./face.js";
@@ -53,6 +54,13 @@ face.setPersona(brain.persona, false);
 face.setState("asleep");
 // The first tap or key press anywhere lets the browser play sound from then on.
 for (const ev of ["pointerdown", "keydown"]) addEventListener(ev, () => audio.ctx?.resume(), { capture: true, passive: true });
+
+// ---- the other Facets in this room (room.js) ----
+const room = new Room();
+let autoHearing = false;               // listening on its own, after a question (not because someone tapped or called)
+let chat = null;                       // the small talk going on: { id, to: {client, name}, turns, lines }
+let chatCtl = null;                    // while it thinks of its next line
+let roomSays = { text: [], asked: "", secret: false, chat: null };   // this turn's, for the others
 
 // ---- status & captions --------------------------------------------------------
 let captionTimer;
@@ -132,6 +140,9 @@ brain.addEventListener("tool", (e) => {
 brain.addEventListener("face", (e) => face.setExpression(e.detail));
 // Facts memory saved by itself after a reply: shown, so it's never a secret what it keeps.
 brain.addEventListener("remembered", (e) => status(`Remembered: ${e.detail.join(" ")}`));
+// A line in the persona's own diary, once a conversation has ended: shown too.
+brain.addEventListener("diary", (e) => { if (powered) status(`${e.detail.persona.name || "Facet"}'s diary: ${e.detail.text}`); });
+setInterval(() => { if (["idle", "asleep"].includes(face.state) && !audio.playing) brain.writeDiaries(); }, 30000);
 brain.addEventListener("sleep", () => sleep());   // "Go to sleep" / "Sleep now": no reply, just sleep
 // Spoken-line captions can be turned off in Settings (system notices still show).
 let showCaptions = localStorage.getItem("facet.captions") !== "0";
@@ -178,9 +189,11 @@ function followUp() {
   if (greetingCall || !autoListen || !powered || !audio.mic || typedLast || talking || !endsWithQuestion(lastSaid)) return;
   lastSaid = "";
   setTimeout(async () => {           // let the room go quiet after the last word
-    if (!powered || talking || face.state !== "idle" || audio.playing || !audio.mic) return;
+    if (!powered || talking || face.state !== "idle" || audio.playing || !audio.mic || room.speaking) return;
     face.setState("listening");
+    autoHearing = true;
     const r = await audio.listen({ waitMs: listenCfg.wait_ms, ...DONE });
+    autoHearing = false;
     if (r === "end") {
       const { wav, seconds } = audio.stopRecording();
       if (seconds >= 0.3) return brain.voiceTurn(wav);
@@ -210,6 +223,7 @@ function nameCalled(id, phrase) {
   if (!pack.personas.some((p) => p.id === id) || talking || waking) return;
   if (audio.vad && brain.persona.id === id) return;           // listening already
   if (audio.playing && saysName(lastSaid, phrase)) return;    // it said the name itself
+  if (saysName(room.words, phrase)) return;                   // or another Facet here did
   idleTimer.activity();
   if (powered) { brain.abort(); audio.stopPlayback(); }
   if (brain.persona.id !== id) brain.setPersona(id);
@@ -272,8 +286,12 @@ setInterval(() => {
   if (!powered || talking || face.state !== "idle" || audio.playing || audio.vad) return;
   // Music on: the host talks between songs, so no idle lines; at bedtime it plays for an hour after it was asked for.
   if (hosting || (music.on && !music.paused && (music.wanted() || !inQuietHours(idleCfg.quiet_hours, new Date())))) { idleTimer.activity(); return; }
+  if (chatCtl || room.busy) return;                            // another Facet here is talking, or listening to someone
   if (idleTimer.bedtime()) { idleTimer.line(); sleep(true); return; }   // quiet hours: doze off instead
   if (!idleTimer.due()) return;
+  if (room.music) { idleTimer.line(); return; }                // music from another one here: quiet, too
+  const mate = smallTalk() && room.partner();
+  if (mate) { idleTimer.line(); startChat(mate); return; }
   const line = pickLine(brain.persona.idle_lines, lastIdleLine);
   idleTimer.line();
   if (!line) return;
@@ -282,6 +300,91 @@ setInterval(() => {
   brain.idle(line);
 }, 5000);
 brain.addEventListener("done", () => { if (idleTurn) setTimeout(() => { if (face.state !== "speaking") idleTurn = false; }, 0); });
+
+// ---- small talk with another Facet in this room (room.js) ----
+// Now and then in place of an idle line: 3 to 5 lines, taking turns. Each line goes to the others
+// with whom it's for; the one it's for answers when it ends. Anyone talking to either ends it. Not
+// part of anybody's conversation, but both know what was said (room.line, in each turn's note).
+const smallTalk = () => localStorage.getItem(SMALLTALK_KEY) !== "0" && !inQuietHours(idleCfg.quiet_hours, new Date());
+const chatQuiet = () => powered && !waking && !talking && !audio.vad && !audio.recording && !audio.playing && face.state === "idle"
+  && !music.on && !room.taken && !room.music && !dueReminders.length && !relayed.length;
+function startChat(mate) {
+  chat = { id: Math.random().toString(36).slice(2, 10), to: mate, turns: room.turns(), lines: [] };
+  sayChat(1);
+}
+function heardChat(e) {
+  if (!smallTalk() || !e.text) return;
+  if (chat?.id !== e.chat) chat = { id: e.chat, to: { client: e.client, name: e.name || e.client }, turns: e.turns || 3, lines: [] };
+  chat.lines.push({ who: chat.to.name, text: e.text });
+  room.chatAt = Date.now();
+  if (e.turn >= chat.turns || e.turn >= 6) { chat = null; return; }
+  setTimeout(() => sayChat(e.turn + 1), 500);
+}
+let chatBefore = [];
+async function sayChat(turn) {
+  const c = chat;
+  if (!c || chatCtl || !chatQuiet()) { chat = null; return; }
+  room.chatAt = Date.now();
+  const ctl = (chatCtl = new AbortController()), who = brain.persona;
+  try {
+    const time = `It's ${new Date().toLocaleString("en-US", { weekday: "long", hour: "numeric", minute: "2-digit" })}.`;
+    const segs = await brain.hostLine(chatPrompt({ to: c.to.name, room: settings.facetRoom, time, lines: c.lines, turn, turns: c.turns, before: chatBefore }),
+      { ok: (t) => chatOk(t, c.to.name), fallback: "", signal: ctl.signal });
+    if (!segs.length || ctl.signal.aborted || !chatQuiet() || brain.persona !== who) { chat = null; return; }
+    const text = segs.map((s) => s.text).join(" ");
+    if (turn === 1) chatBefore = [...chatBefore, text].slice(-4);
+    c.lines.push({ me: true, text });
+    room.note({ who: who.name, text, me: true });
+    roomSays = { text: [], asked: "", secret: false, chat: { to: c.to.client, chat: c.id, turn, turns: c.turns } };
+    idleTurn = true;                    // nobody's asked anything: no listening after it, nothing to replay
+    console.info(`Small talk with ${c.to.name}:`, text);
+    await brain.hostSay(segs);
+  } catch (e) {
+    chat = null;
+    if (!ctl.signal.aborted) console.warn("Small talk:", e.message);
+  } finally { if (chatCtl === ctl) chatCtl = null; }
+}
+// Someone's turn begins here: no small talk now.
+function dropChat() { chatCtl?.abort(); chatCtl = null; chat = null; }
+brain.addEventListener("state", (e) => { if (e.detail === "thinking") dropChat(); });
+brain.addEventListener("persona", dropChat);
+
+// ---- telling the others here, and hearing them ----
+brain.addEventListener("turn", (e) => { roomSays = { text: [], ...e.detail, chat: null }; });
+brain.addEventListener("say", (e) => { roomSays.text.push(e.detail); });
+let roomPost = Promise.resolve();
+function tellRoom() {
+  if (!settings.facetRoom || !room.mates.length) return;
+  const state = !powered ? "idle" : talking || audio.vad || audio.recording || face.state === "listening" ? "listening"
+    : audio.playing || face.state === "speaking" ? "speaking" : face.state === "idle" && !chatCtl ? "idle" : "thinking";
+  const text = roomSays.secret ? "" : roomSays.text.join(" ");
+  const mine = { state, text: state === "speaking" || state === "idle" ? text : "", name: brain.persona.name || brain.persona.id,
+    persona: brain.persona.id, music: powered && !!(music.now || music.pending) && !music.paused, open: powered && smallTalk() };
+  if (state === "idle" && text) Object.assign(mine, roomSays.secret ? {} : { asked: roomSays.asked }, roomSays.chat || {});
+  const out = room.tell(mine);
+  if (state === "idle") {                                       // said and done: once
+    roomSays = { text: [], asked: "", secret: false, chat: null };
+    if (text) room.tell({ ...mine, text: "" });                 // its next idle, with no words, is no news
+  }
+  const base = toolOrigin();
+  if (!out || !base) return;
+  const url = `${base}/facets/room?${new URLSearchParams({ client: facetName(), room: settings.facetRoom })}`;
+  roomPost = roomPost.then(() => fetch(url, { method: "POST", headers: { ...toolHeaders(), "Content-Type": "application/json" },   // in order
+    body: JSON.stringify(out), signal: AbortSignal.timeout(4000) })).catch(() => {});
+}
+setInterval(tellRoom, 100);
+function heardRoom(e) {
+  room.hear(e);
+  if (e.state && e.state !== "idle") idleTimer.activity();
+  if (e.state === "speaking" && autoHearing && audio.vad && !talking) {        // that isn't the answer to its question
+    audio.cancelListen(); face.setState("idle");
+  }
+  if (e.state === "listening") {                                // someone's talking to that one: hush, unless it's an answer
+    if (chatCtl) dropChat();
+    if (idleTurn && audio.playing) { brain.abort(); audio.stopPlayback(); chat = null; idleTurn = false; face.setState("idle"); }
+  }
+  if (e.state === "idle" && e.to && e.to.toLowerCase() === facetName().toLowerCase() && e.chat) heardChat(e);
+}
 
 // ---- music, with the persona as the radio host (music.js) ------------------------------------
 let musicCfg = musicSettings(), musicBase = "", songList = null, songsAt = 0;
@@ -396,7 +499,7 @@ function prepareLine(a, b) {
 // A turn begins: it gets the model servers to itself.
 brain.addEventListener("state", (e) => { if (e.detail === "thinking" && !hosting) dropLine(); });
 const hostDue = () => musicCfg.host === "every" || (musicCfg.host === "some" && (songsSince + 1) % 3 === 0);
-const quietNow = () => powered && !waking && !talking && !audio.vad && !audio.recording && !audio.playing && face.state === "idle";
+const quietNow = () => powered && !waking && !talking && !audio.vad && !audio.recording && !audio.playing && face.state === "idle" && !room.busy;
 async function songOver() {
   const played = music.now, due = hostDue();
   const go = music.advance(), next = music.pending;
@@ -420,7 +523,7 @@ setInterval(() => {
   if (!music.on) { quietAt = 0; return; }
   // Silent while it listens, low under its voice and while it thinks, else full.
   const listening = talking || audio.vad || audio.recording || face.state === "listening";
-  const busy = audio.playing || (face.state !== "idle" && face.state !== "asleep");
+  const busy = audio.playing || (face.state !== "idle" && face.state !== "asleep") || room.taken;   // or another Facet here is
   deck.level(listening || music.paused ? 0 : busy ? 0.35 : 1);
   if (music.pending && !hosting && quietNow()) {
     quietAt ||= Date.now();
@@ -472,6 +575,7 @@ async function pollReminders() {
     if (r.ok) {
       const got = await r.json();
       brain.others = Array.isArray(got.others) ? got.others : [];
+      room.setMates(got.mates);
       peopleElsewhere = Array.isArray(got.people) ? got.people : [];
       relayed.push(...(got.messages || []).filter((m) => m?.message));
     }
@@ -496,7 +600,7 @@ function sayReminders() {
   // Something urgent from another Facet wakes this one (like a tap); the rest waits for waking.
   if (!powered && relayed.some((m) => m.urgent)) { wakeForMessage(); return; }
   if (!powered || (!dueReminders.length && !relayed.length) || reminderWait) return;
-  if (face.state !== "idle" || audio.playing) {          // don't talk over a turn in progress
+  if (face.state !== "idle" || audio.playing || room.busy) {     // don't talk over a turn in progress, here or on another Facet in the room
     reminderWait = setTimeout(() => { reminderWait = null; sayReminders(); }, 1000);
     return;
   }
@@ -667,6 +771,7 @@ function sleep(bedtime = false) {
   // The sleeping face shows (breathing, z's). A tap on the face, the Talk button or Space wakes
   // it, as a tap does on the board.
   status(ASLEEP);
+  brain.writeDiaries(0);      // the conversation is over
 }
 // Asleep: wake and greet.
 const asleep = () => !powered && face.state === "asleep";
@@ -1461,7 +1566,7 @@ async function presenceGreet(e) {
 }
 function sayArrival() {
   if (!pendingArrival || !powered) return;
-  if (face.state !== "idle" || audio.playing) { setTimeout(sayArrival, 1000); return; }
+  if (face.state !== "idle" || audio.playing || room.busy) { setTimeout(sayArrival, 1000); return; }
   const e = pendingArrival;
   pendingArrival = null;
   // Someone it doesn't know, by themselves: their face on the screen while it asks who they are.
@@ -1476,7 +1581,7 @@ setInterval(() => {
   if (face.state !== "idle" || audio.playing || music.wanted()) return;
   sleep();
 }, 30000);
-brain.extraNotes = () => [presence.note() || roomLine(), peopleLine(), climateLine(), musicLine()];
+brain.extraNotes = (text) => [presence.note() || roomLine(), peopleLine(), climateLine(), musicLine(), room.line(text)];
 // How warm and humid this face's room is, from a sensor there (room_climate on the tool server: a
 // piFacet's DHT22, say), for each turn's note, so the persona knows without a lookup. Asked again
 // when it's 5 minutes old, for the next turn; nothing when the room has no sensor.
@@ -1515,6 +1620,7 @@ function roomLine() {
 brain.identifyVoice = async (wav) => {
   const base = toolOrigin();
   if (!base) return null;
+  if (room.spokeWithin((wav.size / 32000 + 2) * 1000)) return null;    // another Facet's voice may be in it
   const q = new URLSearchParams({ client: facetName(), room: settings.facetRoom || "", present: brain.present().join(",") });
   const r = await fetch(`${base}/voices/identify?${q}`, { method: "POST", headers: { ...toolHeaders(), "Content-Type": "audio/wav" },
     body: wav, signal: AbortSignal.timeout(4000) });
@@ -1559,6 +1665,7 @@ async function waitLoop() {
       if (got.nudge) pollReminders();
       if (got.look) answerLook(got.look, base);
       if (got.presence) heardPresence(got.presence);
+      for (const e of got.room || []) heardRoom(e);
     } catch { await new Promise((res) => setTimeout(res, 5000)); }
   }
 }

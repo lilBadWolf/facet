@@ -133,6 +133,11 @@ Audio never leaves the device until the wake word is heard.
 - [x] `memory_recall` no longer offered as a tool (it cost a round and the facts were in the prompt already)
 - [x] The same in the C brain (query recall; auto-save after the reply; the time and memory in a
       note with the message instead of the system prompt, so omlx's cache holds)
+- [x] Each persona's own memories: a diary written after a conversation, and what it's told in confidence (web and desktop)
+- [x] Changed facts replace the old ones; facts come with when they were learned
+- [ ] The same on the boards (they recall a persona's own memories, but don't write them)
+- [x] Facets in the same room know when another talks and what it said, take turns, and make small talk (web, desktop and boards)
+- [ ] One persona asking another what they talked about
 - [x] A short summary of the conversation when the thread starts over, so long chats keep their thread
 
 ## M5: Body (ESP32-C3 Super Minis)

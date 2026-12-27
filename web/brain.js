@@ -3,7 +3,8 @@
 // request that server fails moves everything to the next one and is sent again there, once.
 // The firmware implements the same flow in C (firmware/main/brain.c).
 
-import { SentenceChunker, splitPersonaSwitch, isSleepCommand } from "./text.js";
+import { LiveSpeech, WavFeed } from "./livespeech.js";
+import { SentenceChunker, stripThinking, splitPersonaSwitch, isSleepCommand } from "./text.js";
 import { McpClient, toOpenAiTools } from "./mcp.js";
 import { nowLine, dateLine, timeLine } from "./clock.js";
 import { speechBody, modelFor } from "./voices.js";
@@ -13,9 +14,13 @@ import { ToolServers } from "./toolservers.js";
 import { LOOK_TOOL, lookTool, seenText, VISION_RULES } from "./camera.js";
 import { SHOW_TOOL } from "./picture.js";
 import { MUSIC_TOOL } from "./music.js";
+import { authHeaders } from "./auth.js";
 import { SpeechCache, readyLines } from "./speechcache.js";
-import { EXTRACT_PROMPT, AUTO_SAVE_NOTE, worthChecking, extractMessages, parseFacts, recalledFacts,
+import { EXTRACT_PROMPT, AUTO_SAVE_NOTE, worthChecking, extractMessages, parseFacts, parseReplaces, recalledFacts,
+  isPrivate, worthDiary, diaryMessages, parseDiary,
   cutPoint, summaryMessages, summaryNote } from "./memory.js";
+
+const LOST_LINE = "Sorry, I lost my train of thought. Say that again?";
 
 export class Brain extends EventTarget {
   constructor(pack, settings) {
@@ -28,7 +33,9 @@ export class Brain extends EventTarget {
     this.persona = this.personas.find((p) => p.id === pack.settings.default_persona) || this.personas[0];
     this.histories = {};
     this.summaries = {};               // per persona: the conversation before its history (memory.js)
+    this.talks = {};                   // per persona: the conversation its diary is written from ({turns, who, room, at})
     this.abortCtl = null;
+    this.noLive = new Set();           // "server model" that doesn't send speech while it's made
     this.ttsQueue = Promise.resolve();  // speech requests go one at a time (fetchSpeech)
     this.lastTts = 0;
     this.noExtraBody = new Set();      // chat servers that refused llm.extra_body
@@ -106,6 +113,7 @@ export class Brain extends EventTarget {
   abort() {
     if (this.abortCtl) { this.abortCtl.abort(); this.abortCtl = null; }
     this.warmCtl?.abort();             // a turn has the speech model to itself
+    this.diaryCtl?.abort();            // and the chat model: the diary is written later
   }
 
   // ---- tools (MCP) ----------------------------------------------------------
@@ -205,6 +213,8 @@ export class Brain extends EventTarget {
     if (fixed !== args) { console.info(`location ${args.location} -> ${fixed.location} (not said)`); args = fixed; }
     this.emit("tool", { name, args });
     // Who's asking, and where: the server picks a camera in this room.
+    // Only the persona's own secrets can be its own, whatever name the model wrote.
+    if (name === "memory_forget" || (name === "memory_remember" && (args.persona || isPrivate(said.at(-1))))) args = { ...args, persona: this.persona.id };
     if (name === "camera_look") args = { ...args, facet: this.facetName?.() || "", room: here?.room || "" };
     if (!this.mcp) return `Tool error: no tool server for ${name}`;
     try {
@@ -330,6 +340,56 @@ export class Brain extends EventTarget {
     const pcm = await this.fetchSpeech(req, signal, () => this.speechReq(this.persona, text));
     if (cache) this.speechCache.put(req, pcm);
     return pcm;
+  }
+
+  // A line to be said now: its sound as it's made (LiveSpeech) where the server can, else all of it.
+  async speech(text, signal, { cache = false } = {}) {
+    const req = this.speechReq(this.persona, text);
+    if (cache) {
+      const hit = await this.speechCache.get(req);
+      if (hit) return hit;
+    }
+    const live = await this.liveSpeech(req, signal, () => this.speechReq(this.persona, text));
+    if (!live) return this.synth(text, signal, { cache });
+    if (cache) live.finished.then(() => this.speechCache.put(req, live.whole())).catch(() => {});
+    return live;
+  }
+
+  // In turn with the other speech requests, like fetchSpeech; the next one goes when all of this one
+  // is here. Null when this server doesn't stream it: remembered, and asked the usual way.
+  liveSpeech(req, signal, again = () => req) {
+    const was = this.servers.active?.url;
+    const key = () => `${this.servers.active?.url} ${req.model}`;
+    if (this.noLive.has(key())) return Promise.resolve(null);
+    let begun;
+    const started = new Promise((ok, no) => { begun = { ok, no }; });
+    const run = this.ttsQueue.then(async () => {
+      if (signal?.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
+      const r = await this.onServer(() => fetch(this.url("/audio/speech"), {
+        method: "POST", signal, headers: this.headers({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ ...(this.servers.active?.url === was ? req : again()), response_format: "wav", stream: true, streaming_interval: 0.3 }),
+      }));
+      const refused = [400, 404, 415, 422, 501].includes(r.status);
+      if (!r.ok || !r.body) { if (refused) this.noLive.add(key()); r.body?.cancel().catch(() => {}); return begun.ok(null); }
+      const reader = r.body.getReader(), feed = new WavFeed();
+      let first = new Int16Array(0);
+      while (!feed.rate && !feed.bad) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        first = feed.feed(value);
+      }
+      if (feed.rate !== (this.pack.settings.tts?.sample_rate || 24000)) {     // not a WAV we can play as it comes
+        this.noLive.add(key()); reader.cancel().catch(() => {});
+        return begun.ok(null);
+      }
+      const live = new LiveSpeech(reader, feed, { letters: req.input.length, speed: req.speed || 1, firstBytes: first });
+      begun.ok(live);
+      await live.finished;
+      this.lastTts = performance.now();
+    });
+    // Couldn't be asked: the usual way, which says what's wrong.
+    this.ttsQueue = run.catch((e) => { if (e.name === "AbortError") begun.no(e); else begun.ok(null); });
+    return started;
   }
 
   // A line from the speech cache only, never made now: null when it isn't there.
@@ -516,7 +576,9 @@ export class Brain extends EventTarget {
     const history = (this.histories[p.id] ||= []);
     history.push({ role: "user", content: text });
     const memory = p.tools === false ? "" : await this.memory(p, text);
-    const note = [timeLine(), hereLine(typeof this.here === "function" ? this.here() : this.here), othersLine(this.others), speakerLine(this.speaker), ...(this.extraNotes?.() || []), memory].filter(Boolean).join("\n\n");
+    const note = [timeLine(), hereLine(typeof this.here === "function" ? this.here() : this.here), othersLine(this.others), speakerLine(this.speaker), ...(this.extraNotes?.(relayed ? "" : text) || []), memory].filter(Boolean).join("\n\n");
+    // For the other Facets in the room (app.js): what this answers, and whether it's a secret.
+    this.emit("turn", { asked: relayed ? "" : text, secret: isPrivate(text) || !!this.talks[p.id]?.secret || /\(just between you and them/.test(memory) });
     const chunker = new SentenceChunker(this.pack.settings.expressions);
     const speech = [];        // ordered TTS promises: sentence N+1 synthesizes while N plays
     const turn = {
@@ -536,7 +598,8 @@ export class Brain extends EventTarget {
       // fill: false for music, which is there at once.
       lookup: (fill = true) => {
         for (const seg of chunker.flush()) speech.push(this.segment(seg, ctl));
-        if (fill && !turn.round.trim() && !turn.filled) {
+        turn.reply = stripThinking(turn.reply);
+        if (fill && !stripThinking(turn.round).trim() && !turn.filled) {
           turn.filled = true;
           const line = this.lookupLine();
           if (line) speech.push({ text: line, expr: null, pcm: this.cachedSpeech(line) });
@@ -556,10 +619,15 @@ export class Brain extends EventTarget {
         }
       } else await this.chatTurn(turn);
       for (const seg of chunker.flush()) speech.push(this.segment(seg, ctl));
+      turn.reply = stripThinking(turn.reply);
+      // Nothing but thinking: better than no answer at all. Not part of the reply.
+      if (chunker.thought && !turn.reply.trim()) speech.push(this.segment({ text: LOST_LINE, expr: null }, ctl));
       speech.push(null);
       await player;
-      if (!ctl.signal.aborted) this.noteFacts(text, turn.reply, ctl);   // in the background, once it's said
+      if (!ctl.signal.aborted) this.noteFacts(text, turn.reply, ctl, history);   // in the background, once it's said
     } finally {
+      turn.reply = stripThinking(turn.reply);      // one that was cut off
+      if (!relayed && turn.reply.trim()) this.noteTalk(p, text, turn.reply.trim());
       if (turn.reply.trim()) history.push({ role: "assistant", content: turn.reply.trim() });
       const cut = cutPoint(history, this.pack.settings.llm.history_turns * 2);
       if (cut) this.summarize(p, history.splice(0, cut));
@@ -584,7 +652,7 @@ export class Brain extends EventTarget {
       const calls = (next.value || []).filter((c) => c.function.name);
       if (!calls.length) return;
       turn.lookup(calls.some((c) => (c.function?.name || c.name) !== MUSIC_TOOL.function.name));
-      messages.push({ role: "assistant", content: said || null, tool_calls: calls });
+      messages.push({ role: "assistant", content: stripThinking(said) || null, tool_calls: calls });
       const { outputs, images } = await this.runTools(calls, turn.ctl.signal);
       calls.forEach((c, i) => messages.push({ role: "tool", tool_call_id: c.id, content: outputs[i] }));
       if (images.length) messages.push({ role: "user", content: images.flatMap(({ url, text }) =>
@@ -706,8 +774,11 @@ export class Brain extends EventTarget {
       return this.memo?.persona === p.id ? this.memo.text : "";
     }
     const facts = /^Nothing/.test(out || "") ? [] : recalledFacts(out);
-    const text = facts.length ? "What you remember from earlier conversations, about the people here first, then the facts closest to " +
-      `what they just said (use memory_forget with the number to remove one):\n${out.trim()}` : "";
+    const own = /^#\d+ \(your own memory/m.test(out || "");
+    const text = facts.length || own ? "What you remember from earlier conversations, about the people here first, then the facts closest to " +
+      `what they just said (use memory_forget with the number to remove one):\n${out.trim()}` +
+      (own ? "\nYour own memories are things you lived: bring one up only when it fits what they said, never as a list." : "") +
+      (/\(just between you and them/.test(out) ? "\nWhat's just between you and them: never tell anyone else, or pass it on." : "") : "";
     this.memo = { persona: p.id, text, facts };
     return text;
   }
@@ -723,7 +794,7 @@ export class Brain extends EventTarget {
         messages: summaryMessages(this.summaries[p.id], dropped, this.pack.settings.llm.summary_prompt || undefined) };
       const r = await this.postChat(model, "/chat/completions", body, AbortSignal.timeout(30000));
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const text = String((await r.json()).choices?.[0]?.message?.content || "").replace(/<think>[\s\S]*?<\/think>/g, "").trim();
+      const text = stripThinking(String((await r.json()).choices?.[0]?.message?.content || "")).trim();
       if (text) this.summaries[p.id] = text.slice(0, 1200);
     } catch (e) { console.warn("Couldn't summarize the conversation:", e.message); }
   }
@@ -735,8 +806,11 @@ export class Brain extends EventTarget {
 
   // After a reply has been said: ask the chat model for any lasting facts in that exchange and
   // save them. Skipped for turns that aren't about the user; a new turn (ctl) cancels it.
-  async noteFacts(userText, reply, ctl) {
-    if (!this.autoSave() || !reply.trim() || !worthChecking(userText)) return;
+  // "Just between us" keeps them to this persona (with the exchange before, which it may be about).
+  async noteFacts(userText, reply, ctl, history = []) {
+    const secret = isPrivate(userText), p = this.persona;
+    if (!this.autoSave() || !reply.trim() || !(secret || worthChecking(userText))) return;
+    const before = secret ? history.slice(0, -1).slice(-2).map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.content}`).join("\n") : "";
     const speaker = this.speaker;             // this turn's, before the next one changes it
     await this.drained(ctl);                 // never competing with the reply's own speech
     if (ctl.signal.aborted) return;
@@ -744,16 +818,20 @@ export class Brain extends EventTarget {
       const model = this.chatModel(), cfg = this.pack.settings.memory || {};
       const body = {
         model, stream: false, temperature: 0, max_tokens: 200,
-        messages: extractMessages(userText, reply, this.memo?.facts || [], nowLine(), cfg.extract_prompt || EXTRACT_PROMPT),
+        // A secret about something just saved for everyone has to come up again, to be moved.
+        messages: extractMessages(userText, reply, secret ? [] : this.memo?.facts || [], nowLine(), cfg.extract_prompt || EXTRACT_PROMPT, before),
       };
       const r = await this.postChat(model, "/chat/completions", body, ctl.signal);
       if (!r.ok) throw new Error(`HTTP ${r.status}: ${(await r.text()).slice(0, 120)}`);
       const saved = [];
-      for (const fact of parseFacts((await r.json()).choices?.[0]?.message?.content)) {
+      const answer = stripThinking(String((await r.json()).choices?.[0]?.message?.content || ""));
+      const replaces = secret ? 0 : parseReplaces(answer, this.memo?.facts || []);
+      for (const fact of parseFacts(answer)) {
         // About whoever said it (known by voice), else the one person known to be here, when there
         // is just one (else the server finds a name in it).
         const here = this.present?.() || [], by = speaker || (here.length === 1 ? here[0] : "");
-        const out = await this.mcp.callTool("memory_remember", by ? { fact, about: by } : { fact }, ctl.signal);
+        const out = await this.mcp.callTool("memory_remember", { fact, ...(by ? { about: by } : {}),
+          ...(secret ? { persona: p.id } : {}), ...(replaces ? { replaces } : {}) }, ctl.signal);
         if (/^Remembered/.test(out)) saved.push(fact);
       }
       if (saved.length) {
@@ -763,6 +841,59 @@ export class Brain extends EventTarget {
     } catch (e) {
       if (e.name !== "AbortError") console.warn("Couldn't save to memory:", e.message);
     }
+  }
+
+  // What was said, for the persona's diary: kept until the conversation has ended.
+  noteTalk(p, user, reply) {
+    if (!this.autoSave() || p.tools === false) return;
+    const here = typeof this.here === "function" ? this.here() : this.here;
+    const talk = (this.talks[p.id] ||= { turns: [], who: new Set(), room: "", at: 0 });
+    // A secret, the exchange before it and the rest of that conversation stay out: the diary is
+    // recalled with anyone in the room.
+    if (isPrivate(user)) { talk.secret = true; talk.turns.pop(); }
+    talk.at = Date.now();
+    if (talk.secret) return;
+    talk.turns.push({ user, reply, who: this.speaker || "" });
+    if (talk.turns.length > 40) talk.turns.shift();
+    for (const n of this.whoIsHere()) talk.who.add(n);
+    talk.room = here?.room || talk.room;
+  }
+
+  // The conversations quiet for quietMs are over: each persona writes in its own diary what it will
+  // remember of them (memory.js DIARY_PROMPT, in its own voice). In the background; a new turn stops
+  // it, and it's written later. A tool server without a diary (404) isn't asked again.
+  async writeDiaries(quietMs = 5 * 60000) {
+    if (this.diaryCtl || this.answering) return;
+    const base = this.toolServers.origin;
+    if (!base || this.noDiary === base) return;
+    const ctl = (this.diaryCtl = new AbortController());
+    try {
+      for (const [id, talk] of Object.entries(this.talks)) {
+        if (Date.now() - talk.at < quietMs) continue;
+        const p = this.personas.find((x) => x.id === id);
+        if (!p || !worthDiary(talk.turns)) { delete this.talks[id]; continue; }
+        const model = this.chatModel(), who = [...talk.who];
+        const r = await this.postChat(model, "/chat/completions", { model, stream: false, temperature: 0.3, max_tokens: 250,
+          messages: diaryMessages(p, talk.turns, who, nowLine(), this.pack.settings.memory?.diary_prompt || undefined) },
+          AbortSignal.any([ctl.signal, AbortSignal.timeout(60000)]));
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const lines = parseDiary(stripThinking(String((await r.json()).choices?.[0]?.message?.content || "")));
+        if (ctl.signal.aborted) return;
+        if (this.talks[id] === talk) delete this.talks[id];       // written once, even if saving fails part way
+        for (const { text, keep } of lines) {
+          const saved = await fetch(`${base}/diary`, { method: "POST", signal: AbortSignal.timeout(8000),
+            headers: { "Content-Type": "application/json", ...authHeaders(this.toolServers.key) },
+            body: JSON.stringify({ persona: id, text, keep, about: who.length === 1 ? who[0] : "", place: talk.room }) });
+          if (saved.status === 404) { this.noDiary = base; return; }
+          if (saved.ok && (await saved.json()).ok) {
+            console.info(`${p.name || id}'s diary:`, text);
+            this.emit("diary", { persona: p, text });
+          }
+        }
+      }
+    } catch (e) {
+      if (!ctl.signal.aborted) console.warn("Couldn't write the diary:", e.message);
+    } finally { this.diaryCtl = null; }
   }
 
   // One of the lookup lines (the persona's own, else the pack's), never the same twice running.
@@ -859,7 +990,7 @@ export class Brain extends EventTarget {
       const r = await this.postChat(model, "/chat/completions", { model, stream: false, temperature: p.temperature ?? 0.8, max_tokens: 140,
         messages: [{ role: "system", content: `${p.system_prompt.trim()}\n\n${this.pack.settings.style_rules}` }, { role: "user", content: prompt }] },
         AbortSignal.any([signal, AbortSignal.timeout(30000)]));
-      if (r.ok) text = String((await r.json()).choices?.[0]?.message?.content || "");
+      if (r.ok) text = stripThinking(String((await r.json()).choices?.[0]?.message?.content || ""));
     } catch (e) { if (signal.aborted) throw e; console.warn("radio host:", e.message); }
     const cut = (t) => { const c = new SentenceChunker(exprs); return [...c.feed(t), ...c.flush()].filter((s) => s.text); };
     let segs = cut(text);
@@ -887,7 +1018,7 @@ export class Brain extends EventTarget {
   }
 
   segment(seg, ctl, opts) {
-    const pcm = seg.text ? this.synth(seg.text, ctl.signal, opts) : Promise.resolve(null);
+    const pcm = seg.text ? this.speech(seg.text, ctl.signal, opts) : Promise.resolve(null);
     pcm.catch(() => {});      // surfaced when awaited in play()
     return { ...seg, pcm };
   }
@@ -901,7 +1032,9 @@ export class Brain extends EventTarget {
       }
       const seg = queue[i];
       if (seg === null) break;
-      const pcm = await seg.pcm;
+      let pcm = await seg.pcm;
+      const live = pcm instanceof LiveSpeech ? pcm : null;
+      if (live) pcm = await live.read();          // there's enough to start
       if (ctl.signal.aborted) return;
       if (seg.expr) this.emit("face", seg.expr);
       if (!pcm?.length) continue;
@@ -909,6 +1042,10 @@ export class Brain extends EventTarget {
       this.emit("state", "speaking");   // every segment: a tool lookup may have switched to "thinking"
       this.emit("say", seg.text);
       this.emit("audio", pcm);
+      while (live && (pcm = await live.read())) {
+        if (ctl.signal.aborted) return;
+        this.emit("audio", pcm);
+      }
     }
     this.emit("done", started);
   }

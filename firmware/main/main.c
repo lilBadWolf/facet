@@ -18,6 +18,7 @@
 #include "esp_netif_sntp.h"
 #include <time.h>
 #include "facet.h"
+#include "room.h"
 #include "pmu.h"
 #include "imu.h"
 #include "server.h"
@@ -35,6 +36,7 @@ static const char *TAG = "main";
 
 static volatile bool s_talking, s_asleep, s_swallow;
 static volatile bool s_follow_want, s_following;   // a question was asked / listening for its answer
+static volatile bool s_following_auto;             // listening on its own, not because BOOT asked
 static volatile bool s_listen_want;                // BOOT asked it to listen
 
 static void follow_stop(void)
@@ -155,6 +157,7 @@ static void follow_task(void *arg)
             }
             if (s_asleep || s_talking) continue;
             s_following = true;
+            s_following_auto = false;
             audio_listen_start(wait_ms, silence_ms);
             face_set_state(ST_LISTENING);
             ESP_LOGI(TAG, "listening (BOOT)");
@@ -165,8 +168,8 @@ static void follow_task(void *arg)
             int wait_ms, silence_ms;
             if (!follow_enabled(&wait_ms, &silence_ms)) continue;
             vTaskDelay(pdMS_TO_TICKS(250));           // the speaker's last word fades
-            if (s_asleep || s_talking || face_get_state() != ST_IDLE || audio_is_playing()) continue;
-            s_following = true;
+            if (s_asleep || s_talking || face_get_state() != ST_IDLE || audio_is_playing() || room_speaking()) continue;
+            s_following = s_following_auto = true;
             audio_listen_start(wait_ms, silence_ms);
             face_set_state(ST_LISTENING);
             ESP_LOGI(TAG, "listening for the answer");
@@ -174,6 +177,11 @@ static void follow_task(void *arg)
         }
         if (!s_following) continue;
         if (face_get_state() != ST_LISTENING) { follow_stop(); continue; }   // something else took over
+        if (s_following_auto && room_speaking()) {                           // another Facet's voice isn't the answer
+            follow_stop();
+            face_set_state(ST_IDLE);
+            continue;
+        }
         listen_result_t r = audio_listen_result();
         if (r == LISTEN_END) {
             s_following = false;
