@@ -294,7 +294,7 @@ static volatile bool s_stop, s_stopped;
 
 static void grab_task(void *arg)
 {
-    int count = 0;
+    int count = 0, missed = 0;
     int64_t window = esp_timer_get_time();
     for (;;) {
         if (s_stop) { set_light(0); s_stopped = true; vTaskSuspend(NULL); }
@@ -310,7 +310,13 @@ static void grab_task(void *arg)
         }
         set_light(s_lit_until > now ? (s.light > LIT_PCT ? s.light : LIT_PCT) : viewers ? s.light : 0);
         camera_fb_t *fb = esp_camera_fb_get();
-        if (!fb) { vTaskDelay(pdMS_TO_TICKS(50)); continue; }
+        if (!fb) {
+            // A register write the sensor missed at the start can leave it sending nothing: set it again.
+            if (++missed % 2 == 0) { ESP_LOGW(TAG, "no pictures: setting the sensor again"); apply_sensor(&s); }
+            vTaskDelay(pdMS_TO_TICKS(50));
+            continue;
+        }
+        missed = 0;
         frame_t *f = heap_caps_malloc(sizeof(frame_t) + fb->len, MALLOC_CAP_SPIRAM);
         if (f) {
             f->buf = (uint8_t *)(f + 1);
