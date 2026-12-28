@@ -35,6 +35,7 @@ listen_result_t audio_listen_result(void);
 void audio_listen_cancel(void);
 
 // ---- network (net.c) -----------------------------------------------------
+void net_keep(void);            // writes the network last joined to flash, if it changed; from an internal stack
 esp_err_t net_start(void);      // Wi-Fi STA + mDNS; blocks until connected or times out
 #define DEVICE_NAME_MAX 24
 const char *net_name(void);                 // the device's name, "Facet" when none is set
@@ -177,6 +178,8 @@ esp_err_t dev_set_flag(dev_flag_t f, bool on);
 bool dev_follow_up(void);             // main.c: listen for the answer to a question (this board's, else the pack's)
 int dev_rotation(void);               // -1: turned by the IMU; 0..3 quarter turns clockwise, fixed
 esp_err_t dev_set_rotation(int r);
+int ui_ready_at(void);                  // main.c: ms from start-up until it could hear and talk
+int face_shown_at(void);                // ms from start-up until the face showed (a round board; else 0)
 int face_turned_deg(void);              // face.c: the how far clockwise it's turned, degrees
 float face_down_deg(void);            // face.c: where gravity points in the screen's plane (NAN: lying flat)
 int dev_tools_mode(void);             // tools the chat model gets: 2 all, 1 the short list, 0 none, -1 not set on this board

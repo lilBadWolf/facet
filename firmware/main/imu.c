@@ -8,6 +8,8 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/idf_additions.h"
+#include "esp_heap_caps.h"
 
 static const char *TAG = "imu";
 
@@ -32,6 +34,7 @@ static esp_err_t wr(uint8_t reg, uint8_t v)
     return i2c_master_transmit(s_dev, b, 2, 100);
 }
 
+static void zero_task(void *arg);
 esp_err_t imu_init(void)
 {
     if (bsp_i2c_init() != ESP_OK) return ESP_FAIL;
@@ -47,20 +50,34 @@ esp_err_t imu_init(void)
     wr(REG_CTRL2, (1 << 4) | 0x05);   // ±4 g
     wr(REG_CTRL3, (5 << 4) | 0x05);   // ±512 °/s
     wr(REG_CTRL7, 0x03);
+    xTaskCreateWithCaps(zero_task, "imu_zero", 3072, NULL, 3, NULL, MALLOC_CAP_SPIRAM);   // start-up doesn't wait for it
+    return ESP_OK;
+}
+
+static void zero_task(void *arg)
+{
     // The gyroscope reads a few degrees a second at rest (it isn't calibrated): half a second of
     // samples at start-up, when the board is sitting still, is the offset taken off every reading.
     vTaskDelay(pdMS_TO_TICKS(100));
-    double sum[3] = {0};
+    double sum[3] = {0}, lo[3], hi[3];
     int n = 0;
     for (int k = 0; k < 50; k++, vTaskDelay(pdMS_TO_TICKS(10))) {
         uint8_t b[6];
         if (rd(REG_TEMP_L + 8, b, 6)) continue;
-        for (int i = 0; i < 3; i++) sum[i] += (int16_t)(b[2 * i] | (b[2 * i + 1] << 8)) / 64.0;
+        for (int i = 0; i < 3; i++) {
+            double v = (int16_t)(b[2 * i] | (b[2 * i + 1] << 8)) / 64.0;
+            sum[i] += v;
+            if (!n || v < lo[i]) lo[i] = v;
+            if (!n || v > hi[i]) hi[i] = v;
+        }
         n++;
     }
-    for (int i = 0; i < 3 && n; i++) s_bias[i] = sum[i] / n;
+    // Picked up or turned meanwhile: that's not the offset. None is closer than a wrong one.
+    bool still = n > 0;
+    for (int i = 0; i < 3 && still; i++) still = hi[i] - lo[i] < 5 && fabs(sum[i] / n) < 25;
+    for (int i = 0; i < 3 && still; i++) s_bias[i] = sum[i] / n;
     ESP_LOGI(TAG, "QMI8658 ready (gyro offset %.1f, %.1f, %.1f)", s_bias[0], s_bias[1], s_bias[2]);
-    return ESP_OK;
+    vTaskDeleteWithCaps(NULL);
 }
 
 bool imu_gravity(float g[3])

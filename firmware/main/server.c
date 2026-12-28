@@ -1,6 +1,7 @@
 #include "server.h"
 #include <math.h>
 #include "imu.h"
+#include "stuck.h"
 #include "pmu.h"
 #include <ctype.h>
 #include <dirent.h>
@@ -191,6 +192,10 @@ static esp_err_t on_info(httpd_req_t *req)
     esp_reset_reason_t rr = esp_reset_reason();
     cJSON_AddStringToObject(o, "started", rr < sizeof(why) / sizeof(*why) && why[rr] ? why[rr] : "other");
     cJSON_AddNumberToObject(o, "uptime", (double)(esp_timer_get_time() / 1000000));
+    cJSON *up = cJSON_AddObjectToObject(o, "start_ms");                      // how long starting took
+    if (face_shown_at()) cJSON_AddNumberToObject(up, "face", face_shown_at());
+    cJSON_AddNumberToObject(up, "ready", ui_ready_at());
+    if (*stuck_last()) cJSON_AddStringToObject(o, "stuck", stuck_last());   // stuck.c
     // Who's here and what it can do (also in the _facet._tcp announcement).
     cJSON_AddStringToObject(o, "kind", "face");
     cJSON_AddStringToObject(o, "room", dev_room());

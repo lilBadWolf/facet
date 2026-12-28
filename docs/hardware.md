@@ -55,7 +55,8 @@ same firmware, built for it (`firmware/boards/round/`, `FACET_BOARD=round`). The
 | Screen | 480×480 | 466×466, a circle |
 | Flash | 16 MB (9.9 MB for personas) | 32 MB (25.9 MB for personas) |
 | microSD | yes | no slot: lines are made as they're needed |
-| Buttons | BOOT, Key3, PWR | BOOT, PWR. PWR does Key3's job: tap to hear it again, hold 1 s to sleep; held 10 s it switches off |
+| Buttons | BOOT, Key3, PWR | BOOT, PWR. PWR: tap to sleep or wake, hold 2 s and let go to switch off. BOOT: hold while talking, tap to hear it again |
+| Sleep | dimmed, still on Wi-Fi | the same on USB; on battery it switches off after 10 s (under 40 µA by the AXP2101's data sheet), and PWR starts it again |
 | Display RESET / touch RESET / I2S MCLK | 39 / 40 / 42 | 1 / 2 / 16 |
 | Turning the face | quarter turns | any angle, smoothly (`round.c`) |
 

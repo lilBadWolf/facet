@@ -4,3 +4,6 @@ dependencies:
   waveshare/esp32_s3_touch_amoled_1_75c:
     version: "3.0.0"
     public: true
+  espressif/esp_lcd_co5300:          # round.c starts the panel itself
+    version: "*"
+    public: true

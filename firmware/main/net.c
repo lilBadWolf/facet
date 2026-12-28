@@ -251,6 +251,46 @@ cJSON *net_wifi_json(void)
     return o;
 }
 
+// Where it was last joined: tried first at start-up, on that channel, before any search (two
+// searches of every channel are 5 s). Kept in NVS "wifi"/"last".
+typedef struct { char ssid[33]; uint8_t channel; } last_t;
+static last_t s_last;
+static volatile bool s_last_changed;
+
+// Writes it to flash, from a task with an internal stack (the Wi-Fi task's is in PSRAM).
+void net_keep(void)
+{
+    if (!s_last_changed) return;
+    s_last_changed = false;
+    nvs_handle_t h;
+    if (nvs_open("wifi", NVS_READWRITE, &h) != ESP_OK) return;
+    nvs_set_blob(h, "last", &s_last, sizeof(s_last));
+    nvs_commit(h);
+    nvs_close(h);
+}
+
+static void load_last(void)
+{
+    nvs_handle_t h;
+    size_t n = sizeof(s_last);
+    if (nvs_open("wifi", NVS_READONLY, &h) != ESP_OK) return;
+    if (nvs_get_blob(h, "last", &s_last, &n) != ESP_OK || n != sizeof(s_last)) memset(&s_last, 0, sizeof(s_last));
+    s_last.ssid[32] = 0;
+    nvs_close(h);
+}
+
+static void joined(const char *ssid)
+{
+    strlcpy(s_current, ssid, sizeof(s_current));
+    ESP_LOGI(TAG, "joined %s", ssid);
+    xEventGroupClearBits(s_events, KICK);
+    wifi_ap_record_t ap;
+    if (esp_wifi_sta_get_ap_info(&ap) != ESP_OK || (s_last.channel == ap.primary && !strcmp(s_last.ssid, ssid))) return;
+    strlcpy(s_last.ssid, ssid, sizeof(s_last.ssid));
+    s_last.channel = ap.primary;
+    s_last_changed = true;
+}
+
 // ---- radio ------------------------------------------------------------------------------
 static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
@@ -324,9 +364,7 @@ static bool join(const known_t *k)
         EventBits_t b = xEventGroupWaitBits(s_events, GOT_IP | FAILED, false, false, pdMS_TO_TICKS(15000));
         s_joining = false;
         if (b & GOT_IP) {
-            strlcpy(s_current, k->ssid, sizeof(s_current));
-            ESP_LOGI(TAG, "joined %s", k->ssid);
-            xEventGroupClearBits(s_events, KICK);
+            joined(k->ssid);
             return true;
         }
     }
@@ -336,6 +374,38 @@ static bool join(const known_t *k)
     s_joining = false;
     ESP_LOGW(TAG, "couldn't join %s", k->ssid);
     return false;
+}
+
+// At start-up: the last network, on its last channel first. False when it isn't there, or is weak
+// by now (moved: another access point may be nearer), and then the usual search decides.
+static bool join_last(void)
+{
+    known_t k = {0};
+    xSemaphoreTake(s_list, portMAX_DELAY);
+    for (int i = 0; i < s_nknown; i++) if (s_last.channel && !strcmp(s_known[i].ssid, s_last.ssid)) k = s_known[i];
+    xSemaphoreGive(s_list);
+    if (!k.ssid[0]) return false;
+    wifi_config_t cfg = {0};
+    strlcpy((char *)cfg.sta.ssid, k.ssid, sizeof(cfg.sta.ssid));
+    strlcpy((char *)cfg.sta.password, k.pass, sizeof(cfg.sta.password));
+    cfg.sta.scan_method = WIFI_FAST_SCAN;
+    cfg.sta.channel = s_last.channel;
+    xSemaphoreTake(s_radio, portMAX_DELAY);
+    s_joining = true;
+    xEventGroupClearBits(s_events, GOT_IP | FAILED);
+    esp_wifi_set_config(WIFI_IF_STA, &cfg);
+    esp_wifi_connect();
+    bool ok = xEventGroupWaitBits(s_events, GOT_IP | FAILED, false, false, pdMS_TO_TICKS(6000)) & GOT_IP;
+    wifi_ap_record_t ap;
+    if (ok && (esp_wifi_sta_get_ap_info(&ap) != ESP_OK || ap.rssi < ROAM_WEAK_DBM)) {
+        ESP_LOGI(TAG, "%s is weak here: looking around", k.ssid);
+        xEventGroupClearBits(s_events, GOT_IP);
+        ok = false;
+    }
+    s_joining = false;
+    if (ok) joined(k.ssid);
+    xSemaphoreGive(s_radio);
+    return ok;
 }
 
 #define SCAN_MAX 24
@@ -398,6 +468,7 @@ static void maybe_roam(void)
 static void wifi_task(void *arg)
 {
     uint32_t backoff = 5000;
+    if (!s_provisioning) join_last();
     for (;;) {
         if (s_provisioning) { xEventGroupWaitBits(s_events, KICK, true, false, pdMS_TO_TICKS(1000)); continue; }
         if (!net_connected()) {
@@ -436,6 +507,7 @@ esp_err_t net_start(void)
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, NULL));
 
     load_known();
+    load_last();
     // The radio starts even without networks, so the ESP-NOW link to body nodes works with
     // no router at all (on channel 1).
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));

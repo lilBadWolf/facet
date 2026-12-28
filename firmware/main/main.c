@@ -15,6 +15,7 @@
 #include "esp_timer.h"
 #include "esp_heap_caps.h"
 #include "nvs_flash.h"
+#include "stuck.h"
 #include "esp_netif_sntp.h"
 #include <time.h>
 #include "facet.h"
@@ -38,6 +39,9 @@ static const char *TAG = "main";
 static volatile bool s_talking, s_asleep, s_swallow;
 static volatile bool s_follow_want, s_following;   // a question was asked / listening for its answer
 static volatile bool s_following_auto;             // listening on its own, not because BOOT asked
+static volatile bool s_ready;                      // started: it can hear and answer
+static volatile int s_ready_at;
+int ui_ready_at(void) { return s_ready_at; }
 static volatile bool s_listen_want;                // BOOT asked it to listen
 
 static void follow_stop(void)
@@ -81,8 +85,19 @@ void ui_sleep(void) { set_asleep(true); }
 void ui_wake(void) { set_asleep(false); }
 void ui_wake_quiet(void) { set_asleep_greet(false, false); }
 
+// Stops recording and drops it: the press wasn't for talking after all.
+static void ptt_cancel(void)
+{
+    if (!s_talking) return;
+    s_talking = false;
+    size_t n;
+    free(audio_record_stop(&n));
+    face_set_state(ST_IDLE);
+}
+
 void ui_ptt(bool down)
 {
+    if (!s_ready) return;
     // Asleep, touching the screen wakes it; that touch isn't also the start of talking.
     if (down && s_asleep) { s_swallow = true; set_asleep(false); return; }
     if (s_swallow) { if (!down) s_swallow = false; return; }
@@ -107,7 +122,7 @@ void ui_ptt(bool down)
 
 void ui_next_persona(int dir)
 {
-    if (s_asleep) return;
+    if (s_asleep || !s_ready) return;
     follow_stop();
     int count = pack_count(), cur = 0;
     for (int i = 0; i < count; i++) if (pack_get(i) == brain_persona()) cur = i;
@@ -204,9 +219,27 @@ static void follow_task(void *arg)
 // BOOT: tap = next persona (or wake); hold LISTEN_MS = listen, hands free: let go and talk, and
 // it ends when you go quiet (asleep, the hold just wakes it). While it listens, a press of BOOT
 // cancels it.
+// Without a Key3, PWR is like a phone's: tap = sleep or wake, hold OFF_MS = off (as you let go); the
+// next press starts the board. BOOT is push-to-talk: hold it while talking, let go for the answer; its
+// tap says the last line again (swipe to change persona).
+// There, asleep on battery for DEEP_MS is off as well: the deepest sleep there is.
 // Both together for PIN_CLEAR_MS: clears the device PIN (whoever has the board in hand can always
 // get back in). Nothing else holds both, so it never goes off by accident; once both are down
 // neither does anything else (listening BOOT started is cancelled) until both are let go.
+#define OFF_MS 2000
+#define DEEP_MS 10000               // time to change your mind: until then any button or a touch wakes it
+static void sleep_deep(void)
+{
+    static int64_t since, looked;
+    int64_t now = esp_timer_get_time();
+    if (!s_asleep) { since = 0; return; }
+    if (now - looked < 1000000) return;
+    looked = now;
+    if (!pmu_on_battery()) since = 0;
+    else if (!since) since = now;
+    else if (now - since >= DEEP_MS * 1000LL) { since = 0; pmu_off(); }
+}
+
 static void button_task(void *arg)
 {
     gpio_config_t io = { .pin_bit_mask = (KEY3 >= 0 ? 1ULL << (KEY3 & 63) : 0) | (1ULL << BOOT_KEY), .mode = GPIO_MODE_INPUT,
@@ -222,7 +255,11 @@ static void button_task(void *arg)
         bool b_down = gpio_get_level(BOOT_KEY) == 0, down = KEY3 < 0 ? pmu_key_down() : gpio_get_level(KEY3) == 0;
         if (b_down && !b_was) {
             b_t0 = now; b_held = false; b_used = false;
-            if (ui_listening()) { follow_stop(); face_set_state(ST_IDLE); b_used = true; }   // cancel
+            if (KEY3 < 0) {                   // recording from the press on, so the first word is in it
+                b_used = s_asleep;            // only wakes it
+                if (s_asleep) set_asleep(false);
+                else if (!down) ui_ptt(true);
+            } else if (ui_listening()) { follow_stop(); face_set_state(ST_IDLE); b_used = true; }   // cancel
         }
         if (down && !was) { t0 = now; held = false; k_used = false; }
 
@@ -231,6 +268,7 @@ static void button_task(void *arg)
         if (both && !both_was) {
             both_t0 = now; cleared = false;
             b_used = k_used = true;
+            if (KEY3 < 0) ptt_cancel();
             if (b_held && ui_listening()) { follow_stop(); face_set_state(ST_IDLE); }
             b_held = false;
         }
@@ -241,7 +279,15 @@ static void button_task(void *arg)
         }
         both_was = both;
 
-        if (b_down && !b_used && !down && !b_held && now - b_t0 >= pdMS_TO_TICKS(LISTEN_MS)) {
+        if (KEY3 < 0 && !b_down && b_was && !b_used) {
+            if (now - b_t0 >= pdMS_TO_TICKS(LISTEN_MS)) ui_ptt(false);
+            else {
+                ptt_cancel();
+                if (now - b_t0 >= pdMS_TO_TICKS(TAP_MS)) brain_replay();
+            }
+            b_used = true;
+        }
+        if (KEY3 >= 0 && b_down && !b_used && !down && !b_held && now - b_t0 >= pdMS_TO_TICKS(LISTEN_MS)) {
             b_held = true;                    // held: listen (or wake), on the spot, not at the release
             if (s_asleep) set_asleep(false);
             else ui_listen();
@@ -254,12 +300,17 @@ static void button_task(void *arg)
         }
         b_was = b_down;
 
-        if (down && !k_used && !b_down && !held && now - t0 >= pdMS_TO_TICKS(HOLD_MS)) { held = true; set_asleep(!s_asleep); }
+        if (KEY3 < 0 && down && !k_used && !b_down && !held && now - t0 >= pdMS_TO_TICKS(OFF_MS)) { held = true; set_asleep(true); }
+        if (KEY3 < 0 && !down && was && held && !k_used) pmu_off();      // let go: a held PWR would start it again
+        if (KEY3 >= 0 && down && !k_used && !b_down && !held && now - t0 >= pdMS_TO_TICKS(HOLD_MS)) { held = true; set_asleep(!s_asleep); }
         if (!down && was && !k_used && !held && now - t0 >= pdMS_TO_TICKS(TAP_MS)) {
-            if (s_asleep) set_asleep(false);
+            if (KEY3 < 0) set_asleep(!s_asleep);
+            else if (s_asleep) set_asleep(false);
             else { follow_stop(); brain_replay(); }
         }
         was = down;
+        if (KEY3 < 0) sleep_deep();
+        net_keep();
         dev_room_keep();                      // here for the internal stack: it writes flash
         vTaskDelay(pdMS_TO_TICKS(15));
     }
@@ -290,6 +341,7 @@ void app_main(void)
         ESP_ERROR_CHECK(nvs_flash_erase());
         ESP_ERROR_CHECK(nvs_flash_init());
     }
+    stuck_init();
     near_boot();
     improv_start();   // Wi-Fi setup over USB answers from the first second, as the flasher expects
     // Internal stack: it reads and writes flash (otadata), and a task with a PSRAM stack can't
@@ -334,6 +386,8 @@ void app_main(void)
     xTaskCreate(button_task, "key3", 3072, NULL, 4, NULL);   // internal stack: clearing the PIN writes flash
     xTaskCreatePinnedToCoreWithCaps(follow_task, "follow", 3072, NULL, 4, NULL, 1, MALLOC_CAP_SPIRAM);
     face_set_state(ST_IDLE);
+    s_ready_at = (int)(esp_timer_get_time() / 1000);
+    s_ready = true;
     face_boot(100, 100);
     brain_set_persona(pack_default(), true);   // greet
     ESP_LOGI(TAG, "internal RAM free: %u bytes (largest block %u), PSRAM free: %u",

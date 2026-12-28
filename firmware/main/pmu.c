@@ -103,7 +103,7 @@ void pmu_key_init(void)
 {
     if (!s_dev) return;
     int t = rd(REG_KEY_TIMES), en = rd(REG_INT_EN2);
-    if (t >= 0) wr(REG_KEY_TIMES, t | 0x0C);
+    if (t >= 0) wr(REG_KEY_TIMES, (t & ~0x03) | 0x0C);   // and a short press switches on (bits 1:0: 128 ms)
     if (en >= 0) wr(REG_INT_EN2, en | 0x03);
     wr(REG_INT_ST2, 0x03);
 }
@@ -120,6 +120,20 @@ bool pmu_key_down(void)
     if ((st & 0x03) == 0x03) { down = !down; if (down) gone = 4; else gone = 0; }   // both: a quick tap, or let go and pressed again
     else { down = st & 0x02; gone = 0; }
     return down;
+}
+
+bool pmu_on_battery(void)
+{
+    int s1 = s_dev ? rd(REG_STATUS1) : -1;
+    return s1 >= 0 && (s1 & 0x08) && !(s1 & 0x20);
+}
+
+#define REG_COMMON 0x10      // bit 0: power off now
+void pmu_off(void)
+{
+    int v = s_dev ? rd(REG_COMMON) : -1;
+    ESP_LOGI(TAG, "switching off");
+    if (v >= 0) wr(REG_COMMON, v | 0x01);
 }
 
 esp_err_t pmu_init(void)

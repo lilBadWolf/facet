@@ -20,6 +20,7 @@
 #include "bsp/touch.h"
 #include "facet.h"
 #include "round.h"
+#include "stuck.h"
 #include "sprites.h"
 #include "storage.h"
 #include "imu.h"
@@ -124,8 +125,11 @@ static int64_t s_pic_until;                       // when it closes by itself (u
 static void picture_update(void);
 static float s_t, s_expr_until, s_next_blink = 1.5f, s_blink = -1, s_next_saccade = 1, s_wink_until;
 static float breath(void) { return sinf(s_t * 6.2832f / BREATH_S); }   // -1 out .. 1 in
-static float drift_x(void) { return s_asleep ? 26.f * sinf(s_t * .031f) : 0; }
-static float drift_y(void) { return s_asleep ? 20.f * sinf(s_t * .023f + 1.f) : 0; }
+// On a round screen a face that fills it looks off centre as soon as it drifts: just enough to move the edges.
+#define DRIFT_X (BOARD_ROUND ? 3.f : 26.f)
+#define DRIFT_Y (BOARD_ROUND ? 3.f : 20.f)
+static float drift_x(void) { return s_asleep ? DRIFT_X * sinf(s_t * .031f) : 0; }
+static float drift_y(void) { return s_asleep ? DRIFT_Y * sinf(s_t * .023f + 1.f) : 0; }
 
 static float frand(float a, float b) { return a + (esp_random() / (float)UINT32_MAX) * (b - a); }
 
@@ -249,6 +253,7 @@ static void render_sprites(float sx)
 
 static void apply_persona(const persona_t *p, bool slide)
 {
+    if (p == s_cur && (s_sprite || s_gifmode)) return;   // woken: it's all still here, no need to load it again
     if (slide && s_cur && p != s_cur) {
         // Swipe: the new face slides in from the right when moving forward, the left going back.
         int dir = s_swipe_dir;
@@ -484,6 +489,9 @@ static bool s_booted;
 // done, then the light goes down with the box still up (s_boot_fade), and only once it's dark
 // (s_boot_dark) does the box go and the first persona come up out of the dark.
 static bool s_boot_fade, s_boot_dark;
+// The round board starts often (off is its sleep on battery): no box there, the persona itself comes
+// up at once, drowsy (ST_OFFLINE's face), and opens its eyes when it can hear and talk.
+static volatile bool s_starting = true;
 static int s_shown_pct = -1;
 
 // Receiving personas from Studio: the same box, headed RECEIVING. Set from the web server's
@@ -496,6 +504,7 @@ static const char *volatile s_xfer_head = "RECEIVING";   // or UPDATING (a new f
 
 void face_boot(int pct, int upto)
 {
+    if (pct < 0 || pct >= 100) s_starting = false;
     if (pct < 0) { s_boot_abort = true; return; }
     s_boot_target = pct;
     s_boot_upto = upto > pct ? upto : pct;
@@ -605,12 +614,21 @@ static void bar_step(float dt, float target, float upto)
 
 // banner: NULL for none, else what it says ("NO SIGNAL"). Returns true while the
 // layer covers the face (which then needn't be drawn).
+static int s_shown_at;
+int face_shown_at(void) { return s_shown_at; }
 static bool screens_update(float dt, const char *banner)
 {
     bool no_signal = banner != NULL;
     static float flicker_at;
     bool flick = s_t - flicker_at > .09f;
     if (flick) flicker_at = s_t;
+    if (BOARD_ROUND && !s_booted) {
+        lv_obj_set_hidden(s_boot, true);
+        lv_obj_set_hidden(s_name, true);
+        if (!s_cur) return true;
+        s_booted = true;
+        s_shown_at = (int)(esp_timer_get_time() / 1000);
+    }
     if (!s_booted) {
         bar_step(dt, s_boot_target, s_boot_upto);
         if (flick) lv_obj_set_style_opa(s_boot, 225 + esp_random() % 31, 0);
@@ -655,6 +673,7 @@ static bool screens_update(float dt, const char *banner)
 
 static void tick(lv_timer_t *t)
 {
+    stuck_tick();
     static uint32_t last;
     uint32_t now = lv_tick_get();
     float dt = last ? fminf(.05f, (now - last) / 1000.f) : .016f;
@@ -699,7 +718,14 @@ static void tick(lv_timer_t *t)
         if (want < 2) want = 2;
     }
     if (light < 1) want = (int)lroundf(want * light * light * (3 - 2 * light));   // eased
-    if (want != lit) { bsp_display_brightness_set(want); lit = want; }
+    if (want != lit && !(BOARD_ROUND && !s_cur)) {
+#if BOARD_ROUND
+        round_brightness(want);
+#else
+        bsp_display_brightness_set(want);
+#endif
+        lit = want;
+    }
     // Settled: the boot box (or a send's RECEIVING box) is gone, the persona showing is the one
     // asked for, at full light, done sliding in. At power-up the face sits at full light under
     // the boot box, so the box has to count too.
@@ -726,7 +752,7 @@ static void tick(lv_timer_t *t)
     picture_update();
 
     // Asleep shows the sleeping face, not a banner; NO SIGNAL waits until it wakes.
-    const char *banner = !awake ? NULL
+    const char *banner = !awake || (BOARD_ROUND && s_starting) ? NULL
                        : (s_state == ST_OFFLINE || (s_booted && !net_connected())) ? "NO SIGNAL" : NULL;
     bool covered = screens_update(dt, banner);
     update_targets(dt);
@@ -883,7 +909,11 @@ static lv_display_t *display_start(void)
     const bsp_display_config_t panel_cfg = {
         .max_transfer_sz = BSP_LCD_H_RES * DRAW_LINES * BSP_LCD_BITS_PER_PIXEL / 8,
     };
+#if BOARD_ROUND
+    ESP_ERROR_CHECK(round_panel(panel_cfg.max_transfer_sz, &panel, &io));
+#else
     ESP_ERROR_CHECK(bsp_display_new(&panel_cfg, &panel, &io));
+#endif
 
     esp_lv_adapter_display_config_t disp_cfg = {
         .panel = panel,
@@ -915,7 +945,9 @@ static lv_display_t *display_start(void)
     const esp_lv_adapter_touch_config_t tcfg = ESP_LV_ADAPTER_TOUCH_DEFAULT_CONFIG(disp, tp);
     esp_lv_adapter_register_touch(&tcfg);
 
+#if !BOARD_ROUND
     ESP_ERROR_CHECK(bsp_display_brightness_init());
+#endif
     ESP_ERROR_CHECK(esp_lv_adapter_start());
     return disp;
 }

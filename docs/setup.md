@@ -279,6 +279,10 @@ If the port won't connect: hold **BOOT**, tap **PWR/RESET**, release BOOT.
 | Hold BOOT and the side button together 5 s | clear the device PIN, if you forgot it |
 | Hold the side button 1 s | sleep: the screen dims and the persona dozes off (eyes shut, slow deep breaths, drifting z's); the mic is off and reminders wait. A tap of the button or the screen wakes it and the persona greets you |
 
+On the **round board** the buttons differ: tap PWR to sleep or wake, hold PWR 2 s and let go to switch it off,
+hold BOOT while you talk and let go for the answer, tap BOOT to hear the last reply again, hold both 5 s to clear the PIN. Asleep on battery it
+switches itself off after 10 s to save power; press PWR to start it again.
+
 When the persona ends on a question, it **listens for your answer** without a touch (the
 screen's edges glow while it listens; it stops after you go quiet). Now and then it says an
 **idle line** ([personas](personas.md#idle-lines)). Both follow the desktop app's Settings once

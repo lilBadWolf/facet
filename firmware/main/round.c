@@ -6,7 +6,10 @@
 #include "round.h"
 #include <math.h>
 #include <string.h>
+#include "driver/spi_master.h"
+#include "esp_check.h"
 #include "esp_heap_caps.h"
+#include "esp_lcd_co5300.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -152,6 +155,43 @@ void round_step(float dt)
         ESP_LOGI(TAG, "turned to %d° in %d frames, %d ms each, %d a second", (int)s_deg, frames, (int)(busy / frames / 1000),
                  (int)(frames * 1000000LL / (esp_timer_get_time() - since + 1)));
     }
+}
+
+static esp_lcd_panel_io_handle_t s_io;
+
+// The BSP's settings, with only the pause the CO5300 needs after leaving sleep (120 ms).
+esp_err_t round_panel(size_t max_transfer, esp_lcd_panel_handle_t *panel, esp_lcd_panel_io_handle_t *io)
+{
+    const co5300_lcd_init_cmd_t cmds[] = {
+        {0xFE, (uint8_t[]){0x20}, 1, 0}, {0x19, (uint8_t[]){0x10}, 1, 0}, {0x1C, (uint8_t[]){0xA0}, 1, 0},
+        {0xFE, (uint8_t[]){0x00}, 1, 0}, {0xC4, (uint8_t[]){0x80}, 1, 0}, {0x3A, (uint8_t[]){0x55}, 1, 0},
+        {0x35, (uint8_t[]){0x00}, 1, 0}, {0x53, (uint8_t[]){0x20}, 1, 0}, {0x51, (uint8_t[]){0x00}, 1, 0},   // dark until there's a face
+        {0x63, (uint8_t[]){0xFF}, 1, 0},
+        {0x2A, (uint8_t[]){0x00, 0x06, 0x01, 0xD7}, 4, 0}, {0x2B, (uint8_t[]){0x00, 0x00, 0x01, 0xD1}, 4, 0},
+        {0x11, NULL, 0, 130}, {0x29, NULL, 0, 20},
+    };
+    const spi_bus_config_t bus = CO5300_PANEL_BUS_QSPI_CONFIG(BSP_LCD_PCLK, BSP_LCD_DATA0, BSP_LCD_DATA1, BSP_LCD_DATA2,
+                                                              BSP_LCD_DATA3, max_transfer);
+    ESP_RETURN_ON_ERROR(spi_bus_initialize(BSP_LCD_SPI_NUM, &bus, SPI_DMA_CH_AUTO), TAG, "bus");
+    esp_lcd_panel_io_spi_config_t ioc = CO5300_PANEL_IO_QSPI_CONFIG(BSP_LCD_CS, NULL, NULL);
+    ioc.trans_queue_depth = CONFIG_BSP_LCD_TRANS_QUEUE_DEPTH;
+    ESP_RETURN_ON_ERROR(esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)BSP_LCD_SPI_NUM, &ioc, &s_io), TAG, "io");
+    co5300_vendor_config_t vendor = {.init_cmds = cmds, .init_cmds_size = sizeof(cmds) / sizeof(*cmds), .flags = {.use_qspi_interface = 1}};
+    const esp_lcd_panel_dev_config_t dev = {.reset_gpio_num = BSP_LCD_RST, .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB,
+                                            .bits_per_pixel = BSP_LCD_BITS_PER_PIXEL, .vendor_config = &vendor};
+    ESP_RETURN_ON_ERROR(esp_lcd_new_panel_co5300(s_io, &dev, panel), TAG, "panel");
+    esp_lcd_panel_set_gap(*panel, 0x06, 0);
+    esp_lcd_panel_reset(*panel);
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_init(*panel), TAG, "init");
+    esp_lcd_panel_disp_on_off(*panel, true);
+    *io = s_io;
+    return ESP_OK;
+}
+
+void round_brightness(int percent)
+{
+    uint8_t v = (uint8_t)(LV_CLAMP(0, percent, 100) * 255 / 100);
+    esp_lcd_panel_io_tx_param(s_io, 0x02 << 24 | 0x51 << 8, &v, 1);
 }
 
 esp_err_t round_init(lv_display_t *disp, esp_lcd_panel_handle_t panel, esp_lcd_panel_io_handle_t io)

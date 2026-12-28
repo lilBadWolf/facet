@@ -13,3 +13,6 @@ cJSON *pmu_json(void);
 // itself switches the board off.
 void pmu_key_init(void);
 bool pmu_key_down(void);
+
+bool pmu_on_battery(void);   // running from the battery: one is fitted and there's no USB power
+void pmu_off(void);          // everything off (under 40 uA): the PWR button or plugging in USB starts it again

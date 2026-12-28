@@ -5,7 +5,6 @@
 #include "cJSON.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
-#include "qoi.h"
 #include "storage.h"
 
 static const char *TAG = "sprites";
@@ -21,26 +20,50 @@ static char s_expr[16];
 static uint8_t *s_base_px, *s_eyes_px, *s_mouth_px;
 static lv_image_dsc_t s_base, s_eyes[EYE_FRAMES], s_mouth[MOUTH_MAX];
 
-// QOI file -> RGB565 pixels in PSRAM (converted in place: 3 bytes in, 2 bytes out).
+// QOI file -> RGB565 pixels in PSRAM. Decoded straight to 2 bytes a pixel: by way of a decoder's 3, a
+// whole face needs 690 KB in one piece, which is there at start-up but not always later.
 static uint8_t *load_qoi(const char *name, int *w, int *h)
 {
     char path[96];
     snprintf(path, sizeof(path), "%s/%s", s_dir, name);
     size_t len;
-    void *file = storage_read(path, &len);
+    uint8_t *file = storage_read(path, &len);
     if (!file) { ESP_LOGE(TAG, "missing %s", path); return NULL; }
-    qoi_desc d;
-    uint8_t *px = qoi_decode(file, (int)len, &d, 3);
-    free(file);
-    if (!px) { ESP_LOGE(TAG, "can't decode %s", path); return NULL; }
-    uint16_t *out = (uint16_t *)px;
-    for (size_t i = 0, n = (size_t)d.width * d.height; i < n; i++) {
-        const uint8_t *c = px + i * 3;
+    const uint8_t *p = file + 14, *end = file + len;
+    uint32_t dw = 0, dh = 0;
+    if (len > 14 && !memcmp(file, "qoif", 4)) {
+        dw = (uint32_t)file[4] << 24 | file[5] << 16 | file[6] << 8 | file[7];
+        dh = (uint32_t)file[8] << 24 | file[9] << 16 | file[10] << 8 | file[11];
+    }
+    size_t n = dw && dh && dw <= 4096 && dh <= 4096 ? (size_t)dw * dh : 0;
+    uint16_t *out = n ? heap_caps_malloc(n * 2, MALLOC_CAP_SPIRAM) : NULL;
+    if (!out) {
+        ESP_LOGE(TAG, "%s %s (%u bytes in one piece at most)", n ? "no memory for" : "can't decode", path,
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
+        free(file);
+        return NULL;
+    }
+    uint8_t seen[64][4] = {0}, c[4] = {0, 0, 0, 255};
+    int run = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (run) run--;
+        else if (p < end) {
+            uint8_t b = *p++;
+            if (b == 0xFE && end - p >= 3) { memcpy(c, p, 3); p += 3; }
+            else if (b == 0xFF && end - p >= 4) { memcpy(c, p, 4); p += 4; }
+            else if (b >> 6 == 0) memcpy(c, seen[b], 4);
+            else if (b >> 6 == 1) { c[0] += (b >> 4 & 3) - 2; c[1] += (b >> 2 & 3) - 2; c[2] += (b & 3) - 2; }
+            else if (b >> 6 == 2 && p < end) {
+                int g = (b & 63) - 32, d = *p++;
+                c[0] += g - 8 + (d >> 4); c[1] += g; c[2] += g - 8 + (d & 15);
+            } else run = b & 63;
+            memcpy(seen[(c[0] * 3 + c[1] * 5 + c[2] * 7 + c[3] * 11) % 64], c, 4);
+        }
         out[i] = ((c[0] & 0xF8) << 8) | ((c[1] & 0xFC) << 3) | (c[2] >> 3);
     }
-    *w = d.width; *h = d.height;
-    uint8_t *fit = realloc(px, (size_t)d.width * d.height * 2);   // the third it doesn't need any more (230 KB of a whole face)
-    return fit ? fit : px;
+    free(file);
+    *w = dw; *h = dh;
+    return (uint8_t *)out;
 }
 
 static void make_dsc(lv_image_dsc_t *dsc, const uint8_t *px, int w, int h)
