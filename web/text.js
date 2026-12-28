@@ -185,6 +185,43 @@ export function isSleepCommand(text, personas = []) {
   return matches();
 }
 
+// A Facet that moves around is told its room: "you're in the kitchen now", "OK Ada, we're in Sam's
+// room". Returns the room, or "" when nothing says one. rooms: those known already, which count
+// whatever they're called; any other needs a word for a room, so "you're in the way" isn't one.
+// Checked a clause at a time, so "we're in the den now, turn on the lights" counts too.
+// firmware/main/text.c (told_room) does exactly the same: words, not a regex.
+export const ROOM_WORDS = ["room", "kitchen", "office", "bedroom", "bathroom", "washroom", "garage", "hall", "hallway",
+  "basement", "attic", "den", "study", "library", "lounge", "lab", "workshop", "shop", "studio", "nursery", "laundry",
+  "pantry", "porch", "patio", "garden", "yard", "backyard", "deck", "balcony", "foyer", "entry", "entryway", "gym",
+  "shed", "loft", "cellar", "sunroom", "playroom", "conservatory", "utility"];
+const TOLD_LEAD = new Set(["hey", "ok", "okay", "alright", "so", "well", "and", "now", "facet"]);
+const NOT_A_ROOM = new Set(["same", "wrong", "right", "other", "another", "this", "that", "next", "every", "a", "an", "no", "any", "which", "what", "one"]);
+const TOLD_MAX = 24;                        // a board's room name has 24 characters
+export function toldRoom(text, rooms = []) {
+  for (const [, clause, end] of String(text || "").replace(/[’‘]/g, "'").matchAll(/([^,.!?;:]+)([,.!?;:]*)/g)) {
+    if (end.startsWith("?")) continue;      // "you're in the kitchen?" asks
+    const w = clause.split(/[^A-Za-z0-9'-]+/).filter(Boolean), l = w.map((x) => x.toLowerCase().replace(/'/g, ""));
+    let i = 0, n = w.length;
+    while (i < n && TOLD_LEAD.has(l[i])) i++;
+    if (["youre", "were"].includes(l[i])) { if (!w[i].includes("'")) continue; i++; }   // "were in the kitchen" isn't "we're"
+    else if (["you", "we"].includes(l[i]) && l[i + 1] === "are") i += 2;
+    else continue;
+    if (l[i] === "now") i++;
+    if (l[i] === "back") i++;
+    if (l[i] !== "in" && l[i] !== "at" && l[i] !== "on") continue;
+    i++;
+    if (["the", "my", "our"].includes(l[i])) i++;
+    while (n > i && ["now", "again", "please", "facet"].includes(l[n - 1])) n--;
+    const room = w.slice(i, n), name = room.join(" ");
+    if (!room.length || room.length > 3 || name.length > TOLD_MAX) continue;
+    const known = rooms.find((r) => r.trim().toLowerCase().replace(/^the /, "") === name.toLowerCase());
+    if (known) return known;
+    if (l.slice(i, n).some((x) => NOT_A_ROOM.has(x)) || !ROOM_WORDS.includes(l[n - 1]) || name.toLowerCase() === "room") continue;
+    return room.map((x) => x[0].toUpperCase() + x.slice(1)).join(" ");
+  }
+  return "";
+}
+
 // Does a spoken reply end by asking something? Then the face listens for the answer.
 // Looks at the end only: "Shall I? Very well." is not waiting for you.
 export function endsWithQuestion(text) {

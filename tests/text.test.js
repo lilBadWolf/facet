@@ -121,6 +121,18 @@ test("sleep by voice: the whole utterance is the command", async () => {
     assert.equal(isSleepCommand(said, personas), false, said);
 });
 
+test("told its room: only when a room is named", async () => {
+  const { toldRoom } = await import("../web/text.js");
+  const cases = { "You're in the kitchen now.": "Kitchen", "you are in the living room": "Living Room", "We're in the den, turn on the lights": "Den",
+    "Okay Facet, you\u2019re in Sam's room now": "Sam's Room", "Hey, now you're back in the office!": "Office", "Ada, we are now in the laundry room please": "Laundry Room",
+    "You're in the Bat Cave": "Bat Cave", "What time is it? You're in the garage.": "Garage", "we're on the porch": "Porch" };
+  for (const [said, room] of Object.entries(cases)) assert.equal(toldRoom(said, ["Office", "Bat Cave"]), room, said);
+  for (const said of ["You're in the way", "You're in the dark", "You're in the kitchen?", "Are you in the kitchen?", "we were in the kitchen",
+    "Were in the kitchen", "You're in the wrong room", "you're in the same room", "If you're in the kitchen, say so", "You're in a good room",
+    "I'm in the kitchen", "you're in room", "You're in the middle of the kitchen", "The kitchen", "", "You're in trouble", "You're not in the kitchen"])
+    assert.equal(toldRoom(said, ["Office", "Bat Cave"]), "", said);
+});
+
 test("delivery notes are never spoken", () => {
   assert.deepEqual(extractTags("[HAPPY, UPBEAT] Oh, I love the hat!", EXPR), { text: "Oh, I love the hat!", expr: "happy" });
   assert.deepEqual(extractTags("(happy, upbeat) Oh, I love the hat!", EXPR), { text: "Oh, I love the hat!", expr: null });

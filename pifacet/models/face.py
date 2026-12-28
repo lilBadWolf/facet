@@ -173,6 +173,7 @@ class Face:
             change = {
                 "facetName": str(b.get("facetName", "")).strip()[:40],
                 "facetRoom": str(b.get("facetRoom", "")).strip()[:40],
+                "moves": bool(b.get("moves")),
                 "home": str(b.get("home", "")).strip()[:80],
                 "servers": urls(b.get("servers"), "Model servers"),
                 "fallback": bool(b.get("fallback")),
@@ -185,7 +186,7 @@ class Face:
             js = """(() => {
   const v = %s, s = JSON.parse(localStorage.getItem('facet.settings') || '{}');
   const keyed = (list, old) => list.map((url) => ({ url, key: (old || []).find((o) => o.url === url)?.key || '' }));
-  for (const k of ['facetName', 'facetRoom', 'home']) if (v[k]) s[k] = v[k]; else delete s[k];
+  for (const k of ['facetName', 'facetRoom', 'moves', 'home']) if (v[k]) s[k] = v[k]; else delete s[k];
   if (v.servers.length) { s.servers = keyed(v.servers, s.servers); s.fallback = v.fallback; } else { delete s.servers; delete s.fallback; }
   if (v.toolServers.length) s.toolServers = keyed(v.toolServers, s.toolServers); else delete s.toolServers;
   delete s.order; delete s.toolOrder;

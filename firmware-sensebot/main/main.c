@@ -6,6 +6,7 @@
 #include "driver/gpio.h"
 #include "nvs_flash.h"
 #include "sensor.h"
+#include "facet_near.h"
 
 void app_main(void)
 {
@@ -32,6 +33,7 @@ void app_main(void)
     for (int t = 0;; t++) {
         bool on = net_connected() ? (t % 10 == 0) : (t & 1);
         gpio_set_level(PIN_LED, on ? 0 : 1);
+        if (t % 10 == 9 && net_connected()) near_send(dev_name());   // tells a Facet passing by it's near
         vTaskDelay(pdMS_TO_TICKS(300));
     }
 }

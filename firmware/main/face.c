@@ -24,6 +24,7 @@
 #include "imu.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/idf_additions.h"
 
 static const char *TAG = "face";
 
@@ -1070,7 +1071,7 @@ esp_err_t face_init(void)
     turning_ready(lv_display_get_default());   // at boot, while there's internal RAM for it
     bsp_display_unlock();
     if (dev_rotation() > 0) apply_rotation(dev_rotation());
-    xTaskCreate(orient_task, "orient", 3072, NULL, 2, NULL);
+    xTaskCreatePinnedToCoreWithCaps(orient_task, "orient", 3072, NULL, 2, NULL, tskNO_AFFINITY, MALLOC_CAP_SPIRAM);
     return ESP_OK;
 }
 

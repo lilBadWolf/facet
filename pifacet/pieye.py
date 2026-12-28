@@ -40,6 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import numpy as np
 import simplejpeg
 
+from near import Beacon
 from senseusb import SenseUsb
 from tracker import Tracker, merged
 
@@ -1045,6 +1046,7 @@ class App:
         USB.on_change = TRACKER.on_change = self.announcer.update
         LOCATION.on_change = self.announcer.update   # "location" joins the caps once there's a place
         self.pin = Pin(self.cfg)
+        Beacon(lambda: self.cfg.dev["name"])         # a Facet passing by knows it's near this one
         self.streams = 0
         self.lock = threading.Lock()
         self.port = args.port

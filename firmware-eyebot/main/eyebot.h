@@ -63,6 +63,7 @@ extern const eye_size_t eye_sizes[];
 extern const int eye_nsizes;
 
 esp_err_t eye_start(void);
+void eye_stop(void);              // before a firmware update; only a restart brings the camera back
 bool eye_ok(void);
 const char *eye_sensor(void);
 frame_t *eye_frame(uint32_t after, int timeout_ms);   // a frame newer than seq `after`, referenced

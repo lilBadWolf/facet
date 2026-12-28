@@ -112,6 +112,7 @@ static bool s_relaying;                  // a relayed message: said as is, no to
 // turn's note. Written by the reminder task, read by the brain task.
 static char s_others[480];
 static portMUX_TYPE s_others_mux = portMUX_INITIALIZER_UNLOCKED;
+static int64_t s_told_at;           // when it was last told its room, for the note
 
 // Who came into this room, from a camera or sensor here (the tool server's RoomWatch, POST
 // /api/presence): for each turn's note, for half an hour. Same lock as s_others.
@@ -804,6 +805,7 @@ static volatile bool s_tts_busy;   // a sentence is being synthesized/queued rig
 static volatile bool s_idle_saying; // an idle line or small talk is being said
 static volatile bool s_chatting;   // working out its next line of small talk
 static volatile bool s_brain_busy; // a turn is still being worked out (e.g. a tool lookup)
+static volatile bool s_asked;      // the last thing said ended in a question
 
 // A line is about to be heard: the face, the caption, the others in the room, the volume.
 static void say_begin(const say_t *s)
@@ -854,7 +856,6 @@ static bool speak_ahead(const say_t *s)
 static void tts_task(void *arg)
 {
     say_t s;
-    bool asked = false;          // the last thing said ended in a question
     for (;;) {
         xQueueReceive(s_says, &s, portMAX_DELAY);
         bool begun = false;
@@ -878,7 +879,7 @@ static void tts_task(void *arg)
                     audio_set_volume(dev_volume());
                 }
                 s_take_skip = false;
-                asked = !s.idle && ends_with_question(s.text);   // an idle line asks nobody
+                s_asked = !s.idle && ends_with_question(s.text);   // an idle line asks nobody
             }
         }
         free(s.text);
@@ -888,10 +889,11 @@ static void tts_task(void *arg)
             while (audio_is_playing() && uxQueueMessagesWaiting(s_says) == 0) vTaskDelay(pdMS_TO_TICKS(50));
             s_idle_saying = false;
             if (uxQueueMessagesWaiting(s_says) == 0 && s.gen == s_gen && !s_brain_busy) {
+                bool asked = s_asked;
+                s_asked = false;
                 face_set_state(ST_IDLE);
                 if (asked) ui_follow_up();   // listen for the answer
             }
-            asked = false;
         }
     }
 }
@@ -1550,6 +1552,12 @@ static char *chat(const char *user_text, uint32_t gen)
         if (place[0]) { append(&note, &nl, !strcmp(psrc, "ip") ? " around " : " in "); append(&note, &nl, place); }
         append(&note, &nl, ".");
     }
+    if (dev_moves()) {
+        if (nl) append(&note, &nl, " ");
+        append(&note, &nl, !*room ? "You move around the house, and don't know which room you're in now: when it matters (\"the lights in here\"), ask."
+               : s_told_at && esp_timer_get_time() - s_told_at < 15 * 1000000LL ? "They've just told you which room you're in."
+               : "You move around the house, so that room can change.");
+    }
     char others[sizeof(s_others)];
     others_copy(others, sizeof(others));
     if (others[0]) { if (nl) append(&note, &nl, "\n\n"); append(&note, &nl, "Other Facets on now: "); append(&note, &nl, others); append(&note, &nl, "."); }
@@ -1742,6 +1750,12 @@ static void after_reply(const char *user_text, char *reply, uint32_t gen)
 // "switch to X" is answered by the current persona first; one after it is answered by X.
 static void run_text(const char *text, uint32_t gen)
 {
+    char room[DEVICE_NAME_MAX + 1];
+    if (dev_moves() && told_room(text, near_rooms(), room, sizeof(room))) {   // "you're in the kitchen now"
+        dev_room_now(room);
+        near_told();
+        s_told_at = esp_timer_get_time();
+    }
     char before[256], after[256];
     const persona_t *target = split_persona_switch(text, before, sizeof(before), after, sizeof(after));
     if (!target) { face_set_state(ST_THINKING); after_reply(text, chat(text, gen), gen); return; }
@@ -1905,6 +1919,7 @@ static void brain_task(void *arg)
         }
         if (job.kind != JOB_IDLE && (job.kind != JOB_GREET || job.persona->greeting[0])) s_take_fresh = true;
         s_brain_busy = true;
+        s_asked = false;
         if (job.kind != JOB_VOICE) s_speaker[0] = 0;   // typed, relayed, a reminder: nobody's voice
         if (job.kind == JOB_VOICE) {
             face_set_state(ST_THINKING);
@@ -1954,9 +1969,16 @@ static void brain_task(void *arg)
             on_segment(job.persona->greeting, "happy", &gen);
         }
         s_brain_busy = false;
-        // Nothing left to say (a turn that ended in a tool round or an error): back to idle.
+        // Nothing left to say (a turn that ended in a tool round or an error, or one that was still
+        // being remembered when its last words had been said): back to idle.
+        face_state_t st = face_get_state();
         if (gen == s_gen && !uxQueueMessagesWaiting(s_says) && !s_tts_busy && !audio_is_playing()
-            && face_get_state() == ST_THINKING) face_set_state(ST_IDLE);
+            && (st == ST_THINKING || st == ST_SPEAKING)) {
+            bool asked = s_asked;
+            s_asked = false;
+            face_set_state(ST_IDLE);
+            if (asked) ui_follow_up();
+        }
     }
 }
 
@@ -1972,7 +1994,7 @@ static bool server_url(const char *path, char *out, size_t n)
 }
 
 // A path with ?client=<this board's name>, %-encoded.
-static bool client_url(const char *path, char *out, size_t n)
+bool client_url(const char *path, char *out, size_t n)
 {
     char q[160];
     int k = snprintf(q, sizeof(q), "%s?client=", path);
@@ -2149,6 +2171,7 @@ static void reminder_task(void *arg)
     for (int tick = 1;; tick++) {
         vTaskDelay(pdMS_TO_TICKS(1000));
         bool asleep = ui_asleep();
+        near_tick(tick, asleep || (face_get_state() == ST_IDLE && !audio_is_playing() && !s_tts_busy));   // which room it's in
         // Where it is, while not set by hand: soon after it joins a network (it may have moved),
         // then every 6 hours; unknown (cleared on the Devices page), within a minute.
         if (!net_connected()) place_due = tick + 5;

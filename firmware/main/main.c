@@ -258,6 +258,7 @@ static void button_task(void *arg)
             else { follow_stop(); brain_replay(); }
         }
         was = down;
+        dev_room_keep();                      // here for the internal stack: it writes flash
         vTaskDelay(pdMS_TO_TICKS(15));
     }
 }
@@ -287,6 +288,7 @@ void app_main(void)
         ESP_ERROR_CHECK(nvs_flash_erase());
         ESP_ERROR_CHECK(nvs_flash_init());
     }
+    near_boot();
     improv_start();   // Wi-Fi setup over USB answers from the first second, as the flasher expects
     // Internal stack: it reads and writes flash (otadata), and a task with a PSRAM stack can't
     // touch flash (the cache is frozen meanwhile: assert in esp_cache_freeze_caches_disable_interrupts).

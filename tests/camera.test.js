@@ -273,6 +273,8 @@ test("each turn's note says where this face is", async () => {
   assert.equal(hereLine({ place: "Decatur, Illinois", approx: true }), "You're around Decatur, Illinois.");
   assert.equal(hereLine({ room: "Kitchen" }), "You're in the Kitchen.");
   assert.equal(hereLine({}), "");
+  assert.match(hereLine({ room: "Kitchen", moves: true }), /^You're in the Kitchen\. You move around/);
+  assert.match(hereLine({ moves: true, device: "a web browser" }), /^You're on a web browser\. .*don't know which room/);
 });
 
 test("the speaker known by voice comes first among who's here", async () => {

@@ -162,6 +162,8 @@ static esp_err_t on_info(httpd_req_t *req)
     cJSON_AddBoolToObject(o, "captions", pack_captions());       // this board's, else as sent with the personas
     cJSON_AddBoolToObject(o, "follow_up", dev_follow_up());
     cJSON_AddBoolToObject(o, "small_talk", dev_flag(DEV_SMALLTALK) != 0);
+    cJSON_AddBoolToObject(o, "moves", dev_moves());
+    if (dev_moves()) cJSON_AddItemToObject(o, "near", near_info());   // what it hears by Bluetooth, for its room
     voice_times_t vt = brain_voice_times();
     if (vt.letters) {     // the last streamed sentence: how long its sound took to begin
         cJSON *v = cJSON_AddObjectToObject(o, "last_voice");
@@ -589,9 +591,11 @@ static esp_err_t on_name(httpd_req_t *req)
     return reply(req, "200 OK", out);
 }
 
+static void restart_soon(void *arg);
+
 // Volume, brightness, persona change: {"volume": 0..100, "idle_volume": 0..100 (% of volume), "brightness": 10..100,
 // "transition": "swipe" | "fade", "room": "Kitchen", "location": "Springfield, IL" ("" to look it up), "gifs": "g" | "pg" | "pg-13" | "r" | "off",
-// "idle": {idle lines' schedule, as set_idle takes it}, "captions": bool, "follow_up": bool, "small_talk": bool,
+// "idle": {idle lines' schedule, as set_idle takes it}, "captions": bool, "follow_up": bool, "small_talk": bool, "moves": bool (it goes from room to room),
 // "servers": [{url, key, chat, stt, tts}, …] (its model servers in order; [] for the pack's),
 // "tools": [{url, key}, …] (its tool servers in order; [] for the pack's),
 // "tools_mode": "all" | "few" | "none" (what the chat model gets: the short list is faster on a slow server)}, any of
@@ -604,10 +608,10 @@ static esp_err_t on_device(httpd_req_t *req)
                 *gf = cJSON_GetObjectItem(j, "gifs"), *iv = cJSON_GetObjectItem(j, "idle_volume"),
                 *il = cJSON_GetObjectItem(j, "idle"), *cp = cJSON_GetObjectItem(j, "captions"),
                 *fu = cJSON_GetObjectItem(j, "follow_up"), *sv = cJSON_GetObjectItem(j, "servers"),
-                *st = cJSON_GetObjectItem(j, "small_talk"), *tl = cJSON_GetObjectItem(j, "tools"), *tm = cJSON_GetObjectItem(j, "tools_mode"),
+                *st = cJSON_GetObjectItem(j, "small_talk"), *mv = cJSON_GetObjectItem(j, "moves"), *tl = cJSON_GetObjectItem(j, "tools"), *tm = cJSON_GetObjectItem(j, "tools_mode"),
                 *ro = cJSON_GetObjectItem(j, "rotation");
     int fade = !t ? -1 : !cJSON_IsString(t) ? 2 : !strcmp(t->valuestring, "fade") ? 1 : !strcmp(t->valuestring, "swipe") ? 0 : 2;
-    esp_err_t err = !j || (!cJSON_IsNumber(v) && !cJSON_IsNumber(b) && !t && !rm && !lc && !gf && !iv && !il && !cp && !fu && !st && !sv && !tl && !tm && !ro) ? ESP_ERR_INVALID_ARG
+    esp_err_t err = !j || (!cJSON_IsNumber(v) && !cJSON_IsNumber(b) && !t && !rm && !lc && !gf && !iv && !il && !cp && !fu && !st && !mv && !sv && !tl && !tm && !ro) ? ESP_ERR_INVALID_ARG
         : (cJSON_IsNumber(v) || cJSON_IsNumber(b) || t) ? dev_set(cJSON_IsNumber(v) ? v->valueint : -1, cJSON_IsNumber(b) ? b->valueint : -1, fade)
         : ESP_OK;
     if (err == ESP_OK && rm) err = cJSON_IsString(rm) ? dev_set_room(rm->valuestring) : ESP_ERR_INVALID_ARG;
@@ -618,6 +622,7 @@ static esp_err_t on_device(httpd_req_t *req)
     if (err == ESP_OK && cp) err = cJSON_IsBool(cp) ? dev_set_flag(DEV_CAPTIONS, cJSON_IsTrue(cp)) : ESP_ERR_INVALID_ARG;
     if (err == ESP_OK && fu) err = cJSON_IsBool(fu) ? dev_set_flag(DEV_FOLLOW_UP, cJSON_IsTrue(fu)) : ESP_ERR_INVALID_ARG;
     if (err == ESP_OK && st) err = cJSON_IsBool(st) ? dev_set_flag(DEV_SMALLTALK, cJSON_IsTrue(st)) : ESP_ERR_INVALID_ARG;
+    if (err == ESP_OK && mv) err = cJSON_IsBool(mv) ? dev_set_flag(DEV_MOVES, cJSON_IsTrue(mv)) : ESP_ERR_INVALID_ARG;
     if (err == ESP_OK && sv) err = brain_set_servers(sv);
     if (err == ESP_OK && tl) err = mcp_set_servers(tl);
     if (err == ESP_OK && tm) {
@@ -629,14 +634,17 @@ static esp_err_t on_device(httpd_req_t *req)
               : cJSON_IsNumber(ro) && ro->valueint >= 0 && ro->valueint <= 270 && ro->valueint % 90 == 0 ? ro->valueint / 90 : -2;
         err = dev_set_rotation(r);
     }
+    bool mv_on = err == ESP_OK && cJSON_IsTrue(mv);
     cJSON_Delete(j);
     if (err == ESP_ERR_INVALID_ARG)
-        return reply(req, "400 Bad Request", "{\"error\":\"volume and idle_volume are 0..100, brightness 10..100, transition swipe or fade, room up to 24 letters, digits, spaces and . _ ' -, location up to 63 characters, gifs g, pg, pg-13, r or off, idle lines every 1..240 minutes with quiet hours as HH:MM, captions, follow_up and small_talk true or false, servers up to 4 of {url: http(s)://…, key, chat, stt, tts}, tools up to 4 of {url: http(s)://…, key}, tools_mode all, few or none, rotation auto, 0, 90, 180 or 270\"}");
+        return reply(req, "400 Bad Request", "{\"error\":\"volume and idle_volume are 0..100, brightness 10..100, transition swipe or fade, room up to 24 letters, digits, spaces and . _ ' -, location up to 63 characters, gifs g, pg, pg-13, r or off, idle lines every 1..240 minutes with quiet hours as HH:MM, captions, follow_up, small_talk and moves true or false, servers up to 4 of {url: http(s)://…, key, chat, stt, tts}, tools up to 4 of {url: http(s)://…, key}, tools_mode all, few or none, rotation auto, 0, 90, 180 or 270\"}");
     if (err != ESP_OK) return reply(req, "500 Internal Server Error", "{\"error\":\"couldn't save it\"}");
     char out[224];
     snprintf(out, sizeof(out), "{\"volume\":%d,\"idle_volume\":%d,\"brightness\":%d,\"transition\":\"%s\",\"room\":\"%s\",\"gifs\":\"%s\"}",
              dev_volume(), dev_idle_volume(), dev_brightness(), dev_fade() ? "fade" : "swipe", dev_room(), dev_gifs());
-    return reply(req, "200 OK", out);
+    esp_err_t sent = reply(req, "200 OK", out);
+    if (mv_on && near_needs_restart()) xTaskCreate(restart_soon, "restart", 2048, NULL, 5, NULL);   // for Bluetooth's memory
+    return sent;
 }
 
 // ---- a new firmware over Wi-Fi ----

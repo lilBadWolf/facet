@@ -7,6 +7,7 @@
 #include "esp_log.h"
 #include "nvs_flash.h"
 #include "eyebot.h"
+#include "facet_near.h"
 
 #define PIN_STATUS 33
 
@@ -29,6 +30,7 @@ void app_main(void)
 
     for (bool on = false;; on = !on) {
         gpio_set_level(PIN_STATUS, net_connected() ? 1 : !on);
+        if (on && net_connected()) near_send(dev_name());   // tells a Facet passing by it's near
         vTaskDelay(pdMS_TO_TICKS(500));
     }
 }

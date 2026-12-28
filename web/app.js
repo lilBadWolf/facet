@@ -14,7 +14,7 @@ import { TTS_LABEL, modelFor, clones, noModelMessage } from "./voices.js";
 import { kindOf, hostOf, movedTo, renameServer, serverEntry, defaultModel } from "./servers.js";
 import { authHeaders } from "./auth.js";
 import { toolEntry, originOf } from "./toolservers.js";
-import { endsWithQuestion } from "./text.js";
+import { endsWithQuestion, toldRoom } from "./text.js";
 import { IdleTimer, idleConfig, pickLine, inQuietHours } from "./idle.js";
 import { Camera, Tracker, cleanCameras, DEFAULT_CAMERAS, webcamHere } from "./camera.js";
 import { Presence, arrivalText } from "./presence.js";
@@ -470,6 +470,30 @@ function musicDo(action) {
   return true;
 }
 brain.quick = (text) => { const c = music.on && quickCommand(text); return !!c && musicDo(c); };
+// It moves around (Devices page): "you're in the kitchen now" sets its room, and it answers as usual.
+let toldAt = 0, knownRooms = [], roomsAt = 0;
+brain.heard = (text) => {
+  if (!settings.moves) return;
+  const room = toldRoom(text, knownRooms);
+  if (!room) return;
+  toldAt = Date.now();
+  if (room === settings.facetRoom) return;
+  settings.facetRoom = room;
+  if (own) own.facetRoom = room;
+  persist();
+  climate = { line: "", at: 0 };                // the last room's
+  checkedInAs = "";                             // the tool server and the others hear of it now
+};
+// The rooms in the house, by what's in them, so it knows one when it's named.
+async function learnRooms() {
+  const base = settings.moves && Date.now() - roomsAt > 10 * 60_000 && toolOrigin();
+  if (!base) return;
+  roomsAt = Date.now();
+  try {
+    const r = await fetch(`${base}/facets`, { headers: toolHeaders(), signal: AbortSignal.timeout(4000) });
+    if (r.ok) knownRooms = [...new Set((await r.json()).map((d) => d.room).filter(Boolean))];
+  } catch { /* later */ }
+}
 const INTRO = "Introduce it now as the radio host, in one or two short sentences, with the title and artist as given; it starts when you stop talking. "
   + "Don't make up facts about it, and don't ask a question.";
 async function musicTool({ action = "play", query = "", volume } = {}) {
@@ -630,6 +654,7 @@ function sayReminders() {
 }
 setInterval(pollReminders, REMINDER_POLL_MS);
 setInterval(checkInNow, 1000);
+setInterval(learnRooms, 5000);
 function replay() {
   if (!powered || !last || last.persona !== brain.persona.id) return;
   if (audio.vad) { audio.cancelListen(); face.setState("idle"); }   // waiting for an answer: replay instead
@@ -1366,6 +1391,8 @@ addEventListener("storage", (e) => {
       const saved = JSON.parse(e.newValue || "{}");
       settings.adminKey = saved.adminKey || "";
       const was = `${settings.facetName}|${settings.facetRoom}`;
+      settings.moves = !!saved.moves;
+      if (own) own.moves = settings.moves;
       for (const k of ["facetName", "facetRoom", "home"]) { settings[k] = saved[k] || ""; if (own) own[k] = settings[k]; }
       if (`${settings.facetName}|${settings.facetRoom}` !== was) checkedInAs = "";
       // This computer's model server order and fallback, set on the Devices page.
@@ -1655,7 +1682,7 @@ brain.identifyVoice = async (wav) => {
   return j.known && j.name ? j.name : null;
 };
 // Where this face is (the note's "You're in the Office, on the desktop computer."): brain.js hereLine.
-brain.here = () => ({ room: settings.facetRoom, ...placeOf(settings, storedPlace()),
+brain.here = () => ({ room: settings.facetRoom, moves: settings.moves, told: Date.now() - toldAt < 15_000, ...placeOf(settings, storedPlace()),
   device: shared ? "" : invokeAvailable() ? "the desktop computer" : "a web browser" });
 // Where in the world, while not set on the Devices page: the house's GPS when the tool server
 // knows it (asked every 15 minutes until it does), else looked up from the internet address

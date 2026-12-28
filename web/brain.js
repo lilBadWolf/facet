@@ -492,6 +492,7 @@ export class Brain extends EventTarget {
     text = text.trim();
     if (!text) return;
     if (isSleepCommand(text, this.personas)) { this.emit("state", "idle"); this.emit("sleep"); return; }
+    this.heard?.(text);                         // "you're in the kitchen now" (app.js)
     if (this.quick?.(text)) { this.emit("state", "idle"); return; }
     const sw = splitPersonaSwitch(text, this.personas);
     if (!sw) return this.answer(text, ctl);
@@ -1080,10 +1081,13 @@ export function speakerLine(name) {
 }
 
 export function hereLine(here) {
-  const { room, device, place, approx } = here || {};
+  const { room, device, place, approx, moves, told } = here || {};
   const at = [room && `in the ${room.replace(/^the /i, "")}`, device && `on ${device}`,
     place && `${approx ? "around" : "in"} ${place}`].filter(Boolean).join(", ");
-  return at ? `You're ${at}.` : "";
+  // Like firmware/main/brain.c.
+  const roams = !moves ? "" : !room ? "You move around the house, and don't know which room you're in now: when it matters (\"the lights in here\"), ask."
+    : told ? "They've just told you which room you're in." : "You move around the house, so that room can change.";
+  return [at && `You're ${at}.`, roams].filter(Boolean).join(" ");
 }
 
 // For each turn's note: who else is on, so "where's Ada?" needs no lookup.

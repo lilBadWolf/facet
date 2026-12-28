@@ -7,6 +7,8 @@
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/idf_additions.h"
+#include "esp_heap_caps.h"
 #include "driver/usb_serial_jtag.h"
 #include "esp_app_desc.h"
 #include "esp_log.h"
@@ -161,5 +163,5 @@ void improv_start(void)
         return;
     }
     // Stack in internal RAM: the scan and Wi-Fi calls don't run from PSRAM stacks.
-    xTaskCreate(improv_task, "improv", 3584, NULL, 3, NULL);
+    xTaskCreatePinnedToCoreWithCaps(improv_task, "improv", 3584, NULL, 3, NULL, tskNO_AFFINITY, MALLOC_CAP_SPIRAM);
 }

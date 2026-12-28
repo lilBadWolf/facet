@@ -63,10 +63,11 @@ async function refresh() {
       $("dev-idle-vol-row").hidden = typeof info.idle_volume !== "number";   // firmware from before it: no slider
       if (!$("dev-idle-vol-row").hidden) { $("dev-idle-vol").value = info.idle_volume; $("dev-idle-vol-out").textContent = `${info.idle_volume}%`; }
       showDeviceIdle(info.idle);
-      for (const [row, box, key] of [["dev-captions-row", "dev-captions", "captions"], ["dev-followup-row", "dev-followup", "follow_up"], ["dev-smalltalk-row", "dev-smalltalk", "small_talk"]]) {
+      for (const [row, box, key] of [["dev-captions-row", "dev-captions", "captions"], ["dev-followup-row", "dev-followup", "follow_up"], ["dev-smalltalk-row", "dev-smalltalk", "small_talk"], ["dev-moves-row", "dev-moves", "moves"]]) {
         $(row).hidden = typeof info[key] !== "boolean";   // firmware from before them: none
         $(box).checked = !!info[key];
       }
+      showNear(info);
       $("dev-switch-row").hidden = !info.transition;   // 0.1.4 on
       if (info.transition) $("dev-switch").value = info.transition;
       $("dev-gifs-row").hidden = !info.gifs;           // 0.1.5 on
@@ -178,10 +179,20 @@ async function saveDeviceIdle() {
     say(e.needsPin ? "Unlock this Facet with its PIN first." : `Couldn't change the idle lines: ${e.message || e}`, true);
   }
 }
+// What one that moves around hears near it, by Bluetooth.
+function showNear(info) {
+  const n = info.near;
+  $("dev-near").hidden = !info.moves || !n;
+  if ($("dev-near").hidden) return;
+  $("dev-near").textContent = !n.on ? "Bluetooth isn't on yet (it starts half a minute after a restart)."
+    : n.heard?.length ? `Near it: ${n.heard.map((h) => `${h.name}${h.room ? ` (${h.room})` : ", which has no room set"}`).join(", ")}.`
+    : "Nothing near it that says where it is. A SenseBot, EyeBot or piFacet with its room set does.";
+}
 // Captions and listening for the answer: this board's own, at once (until set, as sent with the personas).
 for (const [id, key, on, off] of [["dev-captions", "captions", "This Facet shows captions.", "This Facet won't show captions."],
   ["dev-followup", "follow_up", "This Facet listens for your answer when the persona asks something.", "This Facet won't listen for an answer by itself."],
-  ["dev-smalltalk", "small_talk", "This Facet makes small talk now and then.", "No more small talk from this Facet."]]) {
+  ["dev-smalltalk", "small_talk", "This Facet makes small talk now and then.", "No more small talk from this Facet."],
+  ["dev-moves", "moves", "This Facet moves around. It restarts once, to switch Bluetooth on; tell it where it is, or it finds out.", "This Facet stays in its room."]]) {
   $(id).onchange = () => {
     const v = $(id).checked;
     deviceLevels(addr(), { [key]: v }).then(() => say(v ? on : off))
@@ -389,19 +400,19 @@ const defaultName = window.__TAURI__?.core?.invoke ? "Desktop" : shared ? "Share
 function showIdentity() {
   const s = loadSettings(pack);
   $("l-name").value = s.facetName || ""; $("l-name").placeholder = defaultName;
-  $("l-room").value = s.facetRoom || ""; $("l-home").value = s.home || "";
+  $("l-room").value = s.facetRoom || ""; $("l-moves").checked = !!s.moves; $("l-home").value = s.home || "";
   const looked = (() => { try { return JSON.parse(localStorage.getItem(PLACE_KEY) || "null"); } catch { return null; } })();
   $("l-home").placeholder = !s.home && looked?.place ? `around ${looked.place}` : "e.g. Springfield, IL";
   $("l-home-hint").textContent = placeHint(s.home ? { source: "set", place: s.home } : looked ? { source: "ip", place: looked.place } : null);
   $("this-pc-name").textContent = s.facetName ? `${s.facetName} (this computer)` : "This computer";
 }
 const clean = (id) => $(id).value.replace(/["\n]/g, "").trim();
-for (const id of ["l-name", "l-room", "l-home"]) $(id).onchange = () => {
+for (const id of ["l-name", "l-room", "l-moves", "l-home"]) $(id).onchange = () => {
   const s = loadSettings(pack);
-  Object.assign(s, { facetName: clean("l-name"), facetRoom: clean("l-room"), home: clean("l-home") });
+  Object.assign(s, { facetName: clean("l-name"), facetRoom: clean("l-room"), moves: $("l-moves").checked, home: clean("l-home") });
   saveSettings(s, pack);
   showIdentity();
-  say(`Saved. ${s.facetName || defaultName} is ${s.facetRoom ? `in the ${s.facetRoom}` : "in no room"}${s.home ? `, in ${s.home}` : ""}.`);
+  say(`Saved. ${s.facetName || defaultName} ${s.moves ? "moves around, and is" : "is"} ${s.facetRoom ? `in the ${s.facetRoom}` : s.moves ? "somewhere: tell it where" : "in no room"}${s.home ? `, in ${s.home}` : ""}.`);
 };
 showIdentity();
 function showLocal() {

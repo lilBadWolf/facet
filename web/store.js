@@ -46,6 +46,7 @@ export function settingsFrom(saved, pack, qs = new URLSearchParams()) {
     ...toolsFrom(saved, pack, qs.get("mcp")),
     facetName: saved.facetName || "",                   // how the other Facets know this one ("" = Desktop/Browser)
     facetRoom: saved.facetRoom || "",
+    moves: !!saved.moves,                               // it moves around: its room can change, or be unknown
     home: saved.home || "",                             // the town or area: for weather and places nearby
     adminKey: saved.adminKey || "",                     // the tool server's admin key, for Settings → Integrations
   };
@@ -74,7 +75,7 @@ export function loadSettings(pack) {
 // What gets stored: defaults are left out, so they keep following the pack.
 export function settingsToSave(settings, pack) {
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-  const { servers, order, fallback, legacy, toolServers, toolOrder, toolFallback, facetName, facetRoom, home, adminKey } = settings;
+  const { servers, order, fallback, legacy, toolServers, toolOrder, toolFallback, facetName, facetRoom, moves, home, adminKey } = settings;
   return {
     servers: same(servers, packServers(pack).map(serverEntry)) ? undefined : servers,
     order, fallback: fallback || undefined,
@@ -84,6 +85,7 @@ export function settingsToSave(settings, pack) {
     toolOrder, toolFallback: toolFallback || undefined,
     facetName: facetName || undefined,
     facetRoom: facetRoom || undefined,
+    moves: moves || undefined,
     home: home || undefined,
     adminKey: adminKey || undefined,
   };

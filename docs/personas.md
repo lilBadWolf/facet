@@ -94,6 +94,19 @@ writes and voices its answer, so there's hardly a pause between them. Both need 
 **Devices** page, and the same tool server. *Small talk with other Facets in the same room* there
 (or on a piFacet's dashboard) turns it off.
 
+## A Facet that moves around
+
+One on a battery or on wheels has no steady room. *It moves around* on the **Devices** page (or a piFacet's
+dashboard) says so. Then its room can change, or be unknown, in which case it says so and asks when it
+matters, and makes no small talk. It learns its room two ways:
+
+- **Told**: "you're in the kitchen now", "we're in Sam's room". It counts when the room is one some device
+  is in, or has a word for a room in it ("you're in the way" doesn't), and the persona answers in its own words.
+- **By Bluetooth** (boards): SenseBots, EyeBots and piFacets send a short signal, and it takes the room of the
+  one it hears loudest, once that's been clear for about ten seconds. They need their room set, and a room
+  without any can only be told. What it's told stands until what it hears really changes. The Devices page
+  shows what's near it. See [architecture](architecture.md#a-facet-that-moves-around).
+
 Devices → This computer → Sound & display turns them off and sets how often and the quiet hours (the
 defaults are `idle:` in `_settings.yaml`). Send to device passes those choices on. Write them
 short and in character: they're heard out of nowhere.

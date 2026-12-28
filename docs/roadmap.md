@@ -140,6 +140,8 @@ Audio never leaves the device until the wake word is heard.
 - [ ] The same on the boards (they recall a persona's own memories, but don't write them)
 - [x] Facets in the same room know when another talks and what it said, take turns, and make small talk (web, desktop and boards)
 - [ ] One persona asking another what they talked about
+- [x] A Facet that moves around: told its room by voice, or by Bluetooth from the devices near it (boards)
+- [ ] The same by Bluetooth on a piFacet, and by the robot's lidar map
 - [x] A short summary of the conversation when the thread starts over, so long chats keep their thread
 
 ## M5: Body (ESP32-C3 Super Minis)

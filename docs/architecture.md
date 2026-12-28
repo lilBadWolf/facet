@@ -446,6 +446,25 @@ Build like the EyeBot (`idf.py set-target esp32c3 && idf.py build`); flash with 
 - The console is on USB-Serial-JTAG (UART0 is the GPS's), so the web flasher's Wi-Fi setup
   (Improv) talks over the USB port.
 
+### A Facet that moves around
+
+With *It moves around* on, a board finds its room by Bluetooth. Devices that stay put do the sending: it costs
+them almost nothing, and only the one that moves pays for listening.
+
+- **The signal** is a 15-byte BLE advertisement about three times a second, without connections or pairing
+  (`firmware/common/facet_near.h` on SenseBots and EyeBots, `pifacet/near.py` through BlueZ on a Pi). It carries
+  a number made from the device's name (FNV-1a) and how loud it is a metre away: no name, no room.
+- **The board** listens a sixth of the time, and not while it talks or listens, smooths how much each signal
+  has lost since a metre away, and every 5 s sends that to the tool server (`POST /facets/near`).
+- **The tool server** (`Near.java`) knows the names and rooms, so renaming a device or moving it to another
+  room needs nothing else. The loudest room wins when it's within 26 dB, 6 dB louder than the present
+  one, for 8 s; with nothing nearer than 36 dB for 30 s, the room is unknown. A room it was told stands until
+  some signal has come 10 dB closer than when it was told.
+- **Bluetooth and Wi-Fi share the radio**, so Wi-Fi dozes between beacons (modem sleep) once Bluetooth is on.
+  It starts only on devices that use it, when there's enough internal RAM; else the room can still be told. A
+  board that stays put gives Bluetooth's memory back at startup, so switching *It moves around* on restarts it once.
+- The board writes its room to flash once it has stayed 30 s, not at every doorway.
+
 ## piFacet: a Raspberry Pi as a Facet and an EyeBot
 
 `pifacet/` turns a Raspberry Pi with a screen and a camera (Pi OS Lite) into a Facet face plus an
@@ -689,6 +708,7 @@ in [face-engine.md](face-engine.md).
 | `firmware/main/wyoming.c` | Home Assistant Assist satellite (announcements) |
 | `firmware/main/pmu.c` | AXP2101 power chip: USB input limit, why it last powered off |
 | `firmware/common/facet_link.h` | the ESP-NOW protocol, shared with the nodes |
+| `firmware/common/facet_near.h`, `firmware/main/near.c` | Bluetooth: which room a Facet that moves around is in |
 | `firmware/common/facet_ota.h` | updating over Wi-Fi (`POST /api/ota`), shared by the device firmwares |
 | `firmware-node/` | ESP32-C3 body node template |
 | `firmware-eyebot/` | EyeBot camera (ESP32-CAM) |

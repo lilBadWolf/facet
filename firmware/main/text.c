@@ -436,3 +436,76 @@ bool is_sleep_command(const char *text)
     while (!sleep_matches(w, a, b) && sleep_peel(w, &a, &b, true)) {}
     return sleep_matches(w, a, b);
 }
+
+// ---- "you're in the kitchen now" (port of toldRoom in web/text.js) --------------------------
+static const char *ROOM_WORDS[] = { "room", "kitchen", "office", "bedroom", "bathroom", "washroom", "garage", "hall", "hallway",
+    "basement", "attic", "den", "study", "library", "lounge", "lab", "workshop", "shop", "studio", "nursery", "laundry",
+    "pantry", "porch", "patio", "garden", "yard", "backyard", "deck", "balcony", "foyer", "entry", "entryway", "gym",
+    "shed", "loft", "cellar", "sunroom", "playroom", "conservatory", "utility" };
+static const char *TOLD_LEAD[] = { "hey", "ok", "okay", "alright", "so", "well", "and", "now", "facet" };
+static const char *TOLD_TRAIL[] = { "now", "again", "please", "facet" };
+static const char *NOT_A_ROOM[] = { "same", "wrong", "right", "other", "another", "this", "that", "next", "every", "a", "an",
+    "no", "any", "which", "what", "one" };
+#define IN(word, list) in_list(word, list, sizeof(list) / sizeof(*list))
+#define TOLD_WORDS 14
+
+static bool told_clause(const char *s, size_t len, const char *rooms, char *out, size_t n)
+{
+    char raw[200], low[200], *w[TOLD_WORDS], *l[TOLD_WORDS];
+    int c = 0;
+    size_t k = 0, m = 0;
+    bool in = false;
+    for (size_t i = 0; i < len; i++) {
+        char ch = s[i];
+        if (i + 2 < len && !memcmp(s + i, "\xE2\x80", 2) && (s[i + 2] == '\x99' || s[i + 2] == '\x98')) { ch = '\''; i += 2; }   // curly
+        if (isalnum((unsigned char)ch) || ch == '\'' || ch == '-') {
+            if (!in) { if (c == TOLD_WORDS) return false; w[c] = raw + k; l[c++] = low + m; in = true; }
+            if (k + 2 >= sizeof(raw)) return false;
+            raw[k++] = ch;
+            if (ch != '\'') low[m++] = tolower((unsigned char)ch);
+        } else if (in) { raw[k++] = 0; low[m++] = 0; in = false; }
+    }
+    raw[k] = 0; low[m] = 0;
+    int i = 0;
+    while (i < c && IN(l[i], TOLD_LEAD)) i++;
+#define IS(at, word) ((at) < c && !strcmp(l[at], word))
+    if (IS(i, "youre") || IS(i, "were")) { if (!strchr(w[i], '\'')) return false; i++; }   // "were in the kitchen" isn't "we're"
+    else if ((IS(i, "you") || IS(i, "we")) && IS(i + 1, "are")) i += 2;
+    else return false;
+    if (IS(i, "now")) i++;
+    if (IS(i, "back")) i++;
+    if (!IS(i, "in") && !IS(i, "at") && !IS(i, "on")) return false;
+    i++;
+    if (IS(i, "the") || IS(i, "my") || IS(i, "our")) i++;
+#undef IS
+    while (c > i && IN(l[c - 1], TOLD_TRAIL)) c--;
+    if (c <= i || c - i > 3) return false;
+    char name[DEVICE_NAME_MAX + 1] = "";
+    for (int j = i; j < c; j++) {
+        size_t at = strlen(name);
+        if (at + strlen(w[j]) + 2 > sizeof(name)) return false;
+        snprintf(name + at, sizeof(name) - at, "%s%s", j > i ? " " : "", w[j]);
+    }
+    for (const char *r = rooms; r && *r; r += strcspn(r, "\n"), r += *r == '\n') {
+        size_t rl = strcspn(r, "\n");
+        const char *from = r;
+        if (rl > 4 && !strncasecmp(from, "the ", 4)) { from += 4; rl -= 4; }
+        if (rl == strlen(name) && !strncasecmp(from, name, rl)) { snprintf(out, n, "%.*s", (int)strcspn(r, "\n"), r); return true; }
+    }
+    for (int j = i; j < c; j++) if (IN(l[j], NOT_A_ROOM)) return false;
+    if (!IN(l[c - 1], ROOM_WORDS) || !strcasecmp(name, "room")) return false;
+    for (char *p = name; *p; p++) if (p == name || p[-1] == ' ') *p = toupper((unsigned char)*p);
+    strlcpy(out, name, n);
+    return true;
+}
+
+bool told_room(const char *text, const char *rooms, char *out, size_t n)
+{
+    for (const char *s = text; s && *s; ) {
+        size_t len = strcspn(s, ",.!?;:");
+        if (s[len] != '?' && told_clause(s, len, rooms, out, n)) return true;   // "you're in the kitchen?" asks
+        s += len;
+        s += strspn(s, ",.!?;:");
+    }
+    return false;
+}

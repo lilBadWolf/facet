@@ -110,6 +110,8 @@ const persona_t *match_persona_switch(const char *text);
 // Finds a switch phrase anywhere and copies the text before/after it (empty if none).
 const persona_t *split_persona_switch(const char *text, char *before, size_t bn, char *after, size_t an);
 bool is_sleep_command(const char *text);   // "go to sleep", "sleep now, Ada": the whole utterance
+// "You're in the kitchen now": the room (true), as named; rooms: those known, one a line (NULL: none).
+bool told_room(const char *text, const char *rooms, char *out, size_t n);
 
 // ---- brain (brain.c): STT -> LLM stream -> TTS, straight to omlx -----------------
 typedef enum { ST_IDLE, ST_LISTENING, ST_THINKING, ST_SPEAKING, ST_OFFLINE } face_state_t;
@@ -122,6 +124,7 @@ cJSON *brain_check(const char *base_url, const char *api_key);
 esp_err_t brain_set_servers(const cJSON *list);   // POST /api/device "servers": kept, used from the next request
 void brain_servers_info(cJSON *o);    // GET /api/info: "servers" (keys left out) and "server", the one in use
 void brain_text_turn(const char *text);
+bool client_url(const char *path, char *out, size_t n);   // the tool server's, with ?client=<this board's name>
 void brain_relay(const char *from, const char *message);   // another Facet's persona asks this one to pass a message on
 void brain_presence(const char *event, const char *names, int strangers, bool alone, bool greet);   // the tool server: someone came into this room, or it's empty
 typedef struct { bool streamed; int letters, wait_ms, sound_ms; } voice_times_t;
@@ -168,7 +171,7 @@ typedef struct { bool set, enabled, quiet; int16_t min_minutes, max_minutes, qui
 bool dev_idle(dev_idle_t *out);       // false (out unset: zeros) until set; then the pack's settings.idle no longer rules
 esp_err_t dev_set_idle(const dev_idle_t *d);   // min 1..240, max min..240, quiet times 0..1439
 // On/off choices otherwise sent with the personas, set per board (Devices page).
-typedef enum { DEV_CAPTIONS, DEV_FOLLOW_UP, DEV_SMALLTALK, DEV_FLAGS } dev_flag_t;
+typedef enum { DEV_CAPTIONS, DEV_FOLLOW_UP, DEV_SMALLTALK, DEV_MOVES, DEV_FLAGS } dev_flag_t;
 int dev_flag(dev_flag_t f);           // 1 on, 0 off, -1 not set on this board (the pack's setting rules)
 esp_err_t dev_set_flag(dev_flag_t f, bool on);
 bool dev_follow_up(void);             // main.c: listen for the answer to a question (this board's, else the pack's)
@@ -186,6 +189,16 @@ void dev_place(char *place, size_t n, char *src, size_t sn);
 esp_err_t dev_set_place(const char *place, const char *src);   // "" with "set": back to looking it up
 const char *dev_room(void);           // the room it's in, "" when none is set
 esp_err_t dev_set_room(const char *room);
+bool dev_moves(void);                 // it moves around: its room can change, or be unknown
+void dev_room_now(const char *room);  // it's somewhere else now (told, or found out): any task; kept a little later
+void dev_room_keep(void);             // main.c's button task (internal stack): writes that to flash once it has settled
+// near.c: finding its room by Bluetooth, for one that moves around.
+void near_tick(int tick, bool quiet); // every second (brain.c); quiet: nothing being said or heard
+void near_boot(void);                 // at startup: gives Bluetooth's memory back when it isn't used
+bool near_needs_restart(void);        // it was just switched on, and that memory is gone
+void near_told(void);                 // its room was just told, or set by hand
+const char *near_rooms(void);         // the rooms in the house, one a line
+cJSON *near_info(void);               // for /api/info
 const char *dev_gifs(void);           // GIFs it may show: "g", "pg", "pg-13", "r" (GIPHY's ratings) or "off"
 esp_err_t dev_set_gifs(const char *rating);
 const char *dev_servers(void);        // this board's model server list (JSON), NULL: the pack's servers

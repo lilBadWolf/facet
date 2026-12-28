@@ -214,6 +214,7 @@
     <label>Name <input type="text" id="f-name" maxlength="40" placeholder="Browser"></label>
     <p class="hint">How the other Facets and the tool server know this screen.</p>
     <label>Room <input type="text" id="f-room" maxlength="40" placeholder="Office"></label>
+    <label class="check"><input type="checkbox" id="f-moves"> It moves around: tell it where it is ("you're in the kitchen now")</label>
     <label class="check"><input type="checkbox" id="f-camroom" checked> The camera is in the same room</label>
     <p class="hint" id="f-camnote"></p>
     <label>Town or area <input type="text" id="f-home" maxlength="80" placeholder="for weather and places nearby"></label>
@@ -410,7 +411,7 @@
     if (!fill || !f) return;
     loaded = true;
     const s = f.settings || {};
-    $("f-name").value = s.facetName || ""; $("f-room").value = s.facetRoom || ""; $("f-home").value = s.home || "";
+    $("f-name").value = s.facetName || ""; $("f-room").value = s.facetRoom || ""; $("f-moves").checked = !!s.moves; $("f-home").value = s.home || "";
     $("f-servers").value = urls(s.servers); $("f-fallback").checked = !!s.fallback; $("f-tools").value = urls(s.toolServers);
     const sel = $("f-persona"); sel.replaceChildren(...p.personas.filter(x => x.available).map(x => new Option(x.name, x.id)));
     $("f-shown").replaceChildren(...p.personas.map(x => {
@@ -471,7 +472,7 @@
   for (const b of document.querySelectorAll(".f-save")) b.onclick = async () => {
     msg("Saving…");
     try {
-      const r = await call("/api/face", { facetName: $("f-name").value, facetRoom: $("f-room").value, home: $("f-home").value,
+      const r = await call("/api/face", { facetName: $("f-name").value, facetRoom: $("f-room").value, moves: $("f-moves").checked, home: $("f-home").value,
         servers: $("f-servers").value, fallback: $("f-fallback").checked, toolServers: $("f-tools").value,
         persona: $("f-persona").value, cameraRoom: $("f-camroom").checked });
       msg("Saved: the face is reloading." + (r.note || ""));

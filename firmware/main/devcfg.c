@@ -8,6 +8,7 @@
 #include "freertos/task.h"
 #include "esp_log.h"
 #include "sdkconfig.h"
+#include "esp_timer.h"
 #include "facet.h"
 
 static const char *TAG = "devcfg";
@@ -140,8 +141,8 @@ esp_err_t dev_set_idle(const dev_idle_t *d)
 // On/off choices that otherwise come with the personas (the app's own settings): captions and
 // listening for the answer to a question. -1 until set on this board (Devices page): then the
 // pack's value rules. One u8 each in NVS: 0 or 1.
-static int s_flag[DEV_FLAGS] = { -2, -2, -2 };
-static const char *const FLAG_KEYS[DEV_FLAGS] = { "capt", "follow", "chat" };
+static int s_flag[DEV_FLAGS] = { -2, -2, -2, -2 };
+static const char *const FLAG_KEYS[DEV_FLAGS] = { "capt", "follow", "chat", "moves" };
 
 int dev_flag(dev_flag_t f)
 {
@@ -219,38 +220,77 @@ esp_err_t dev_set_tools_mode(int mode)
 
 // The room it's in ("Kitchen"; "" for none): other Facets and the tool server see it (net.c's
 // announcement, /api/info), so a persona knows where the others are. Same characters as a name.
-static char s_room[DEVICE_NAME_MAX + 1];
-static bool s_room_read;
+// Two buffers, like the name (net.c): one that moves around changes it while others read it.
+static char s_rooms[2][DEVICE_NAME_MAX + 1];
+static volatile int s_room_at = -1;        // which one is live; -1: not read from NVS yet
+static volatile int64_t s_room_changed;    // dev_room_now's, not in NVS yet; 0: nothing to write
+#define ROOM_KEEP_US (30 * 1000000LL)      // it's written once it has stayed in one room this long
 
 const char *dev_room(void)
 {
-    if (!s_room_read) {
+    if (s_room_at < 0) {
         nvs_handle_t h;
-        size_t n = sizeof(s_room);
+        char *room = s_rooms[0];
+        size_t n = sizeof(s_rooms[0]);
+        room[0] = 0;
         if (nvs_open("dev", NVS_READONLY, &h) == ESP_OK) {
-            if (nvs_get_str(h, "room", s_room, &n) != ESP_OK || !net_name_valid(s_room)) s_room[0] = 0;
+            if (nvs_get_str(h, "room", room, &n) != ESP_OK || !net_name_valid(room)) room[0] = 0;
             nvs_close(h);
         }
-        s_room_read = true;
+        s_room_at = 0;
     }
-    return s_room;
+    return s_rooms[s_room_at];
 }
 
-esp_err_t dev_set_room(const char *room)
+static esp_err_t room_write(const char *room)
 {
-    if (strlen(room) > DEVICE_NAME_MAX || (*room && !net_name_valid(room))) return ESP_ERR_INVALID_ARG;
-    if (!strcmp(room, dev_room())) return ESP_OK;
     nvs_handle_t h;
     esp_err_t err = nvs_open("dev", NVS_READWRITE, &h);
     if (err != ESP_OK) return err;
     err = *room ? nvs_set_str(h, "room", room) : nvs_erase_key(h, "room");
+    if (err == ESP_ERR_NVS_NOT_FOUND) err = ESP_OK;
     if (err == ESP_OK) err = nvs_commit(h);
     nvs_close(h);
-    if (err != ESP_OK) return err;
-    strlcpy(s_room, room, sizeof(s_room));
+    return err;
+}
+
+static void room_swap(const char *room)
+{
+    int to = s_room_at == 0;
+    strlcpy(s_rooms[to], room, sizeof(s_rooms[to]));
+    s_room_at = to;
     ESP_LOGI(TAG, "room: %s", *room ? room : "(none)");
     net_announce();
+}
+
+// Set by hand (Devices page).
+esp_err_t dev_set_room(const char *room)
+{
+    if (strlen(room) > DEVICE_NAME_MAX || (*room && !net_name_valid(room))) return ESP_ERR_INVALID_ARG;
+    if (!strcmp(room, dev_room()) && !s_room_changed) return ESP_OK;
+    esp_err_t err = room_write(room);
+    if (err != ESP_OK) return err;
+    s_room_changed = 0;
+    room_swap(room);
+    near_told();
     return ESP_OK;
+}
+
+bool dev_moves(void) { return dev_flag(DEV_MOVES) == 1; }
+
+void dev_room_now(const char *room)
+{
+    if (strlen(room) > DEVICE_NAME_MAX || (*room && !net_name_valid(room)) || !strcmp(room, dev_room())) return;
+    room_swap(room);
+    s_room_changed = esp_timer_get_time();
+}
+
+void dev_room_keep(void)
+{
+    int64_t at = s_room_changed;
+    if (!at || esp_timer_get_time() - at < ROOM_KEEP_US) return;
+    room_write(dev_room());
+    if (s_room_changed == at) s_room_changed = 0;
 }
 
 // Where it is in the world ("Springfield, IL"): set by hand (Devices page), else looked up from

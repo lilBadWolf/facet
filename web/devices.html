@@ -132,6 +132,7 @@
       <input id="l-name" maxlength="40" spellcheck="false" autocomplete="off"></label>
     <label class="f" title="Where it is: personas pass messages and reminders to the Facet in a room">Room
       <input id="l-room" maxlength="40" placeholder="e.g. Office" spellcheck="false" autocomplete="off"></label>
+    <label class="check" title="For one that goes from room to room. Tell it where it is (&quot;you're in the kitchen now&quot;); while it doesn't know, it says so and asks. No small talk then."><input type="checkbox" id="l-moves"> It moves around</label>
     <label class="f" title="The town it's in: for the weather and places nearby, without asking">Where it is
       <input id="l-home" maxlength="60" placeholder="e.g. Springfield, IL" spellcheck="false" autocomplete="off"></label>
     <p class="hint" id="l-home-hint"></p>
@@ -239,6 +240,8 @@
           title="Where this Facet is. Other Facets' personas see it, so one persona can know another is in the kitchen."></label>
       <button class="btn" id="dev-room-set" type="button">Set room</button>
     </div>
+    <label class="check" id="dev-moves-row" hidden title="For one that goes from room to room. Tell it where it is (&quot;you're in the kitchen now&quot;), or let it find out by Bluetooth from the SenseBots, EyeBots and piFacets near it; while it doesn't know, it says so and asks. No small talk then."><input type="checkbox" id="dev-moves"> It moves around</label>
+    <p class="hint" id="dev-near" hidden></p>
     <div class="dev-row" id="dev-place-row" hidden>
       <label class="f">Where it is
         <input id="dev-place" placeholder="e.g. Springfield, IL" maxlength="63" spellcheck="false" autocomplete="off"

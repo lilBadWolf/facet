@@ -65,6 +65,8 @@ Known I2C address: AXP2101 at `0x34`. Others aren't published; the BSP knows the
   under `ram` (free now, lowest so far, largest block, PSRAM free): about 70–90 KB free, lowest
   ~66 KB (measured Dec 18, 2026; it was 12–13 KB before these moves). If Wi-Fi logs "malloc
   buffer fail", something new took internal RAM.
+- **Allocations of 1 KB and more go to PSRAM** (`SPIRAM_MALLOC_ALWAYSINTERNAL`; it was 4 KB). A reply makes many
+  small ones: with Bluetooth on, that took free internal RAM down to 7.5 KB, now 26 KB.
 - **A task with a PSRAM stack must not freeze the cache.** Plain file and NVS reads and writes
   are fine from one, but OTA calls (`esp_ota_*`: the otadata check, writing an update) map
   flash, and that asserts in `esp_cache_freeze_caches_disable_interrupts`

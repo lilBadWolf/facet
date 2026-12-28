@@ -290,11 +290,14 @@ static void set_light(uint8_t pct)
     ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_1);
 }
 
+static volatile bool s_stop, s_stopped;
+
 static void grab_task(void *arg)
 {
     int count = 0;
     int64_t window = esp_timer_get_time();
     for (;;) {
+        if (s_stop) { set_light(0); s_stopped = true; vTaskSuspend(NULL); }
         eye_settings_t s;
         eye_settings(&s);
         int64_t now = esp_timer_get_time();
@@ -334,6 +337,18 @@ static void grab_task(void *arg)
         // Motion alone needs a few frames a second, not the sensor's full rate.
         if (!viewers) vTaskDelay(pdMS_TO_TICKS(150));
     }
+}
+
+// Switches the camera off for good, before a firmware update: it streams into PSRAM all the time, and
+// writing flash meanwhile crashed the board at a random point of the upload. A restart brings it back.
+void eye_stop(void)
+{
+    if (!s_ok) return;
+    s_stop = true;
+    if (s_grabber) xTaskNotifyGive(s_grabber);
+    for (int i = 0; i < 60 && !s_stopped; i++) vTaskDelay(pdMS_TO_TICKS(100));
+    s_ok = false;
+    esp_camera_deinit();
 }
 
 esp_err_t eye_start(void)
