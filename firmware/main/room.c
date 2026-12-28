@@ -44,7 +44,7 @@ static uint32_t s_sent;
 static int64_t s_sent_at;
 
 // The small talk going on.
-EXT_RAM_BSS_ATTR static struct { bool on; char id[24]; mate_t to; int turns, next, n; struct { bool me; char text[300]; } line[LINES]; } s_chat;
+EXT_RAM_BSS_ATTR static struct { bool on; char id[24]; mate_t to; int turns, next, heard, n; struct { bool me; char text[300]; } line[LINES]; } s_chat;
 EXT_RAM_BSS_ATTR static char s_before[3][130];           // how the last ones began
 
 #define LOCK() xSemaphoreTake(s_mux, portMAX_DELAY)
@@ -87,11 +87,12 @@ static void chat_line(bool me, const char *text)
     copy(s_chat.line[s_chat.n++].text, sizeof(s_chat.line[0].text), text);
 }
 
-void room_hear(const cJSON *e)
+room_news_t room_hear(const cJSON *e)
 {
     const char *client = str(e, "client"), *state = str(e, "state"), *text = str(e, "text");
     const char *name = *str(e, "name") ? str(e, "name") : client;
-    if (!*client) return;
+    if (!*client) return ROOM_NEWS;
+    room_news_t news = ROOM_NEWS;
     char st = !strcmp(state, "speaking") ? 's' : !*state || !strcmp(state, "idle") ? 'i' : 'o';
     int64_t now = esp_timer_get_time();
     LOCK();
@@ -108,8 +109,8 @@ void room_hear(const cJSON *e)
     t->music = cJSON_IsTrue(cJSON_GetObjectItem(e, "music"));
     t->open = cJSON_IsTrue(cJSON_GetObjectItem(e, "open"));
     t->at = now;
-    if (st == 'i' && *text) {
-        note(name, text, str(e, "asked"), false);
+    if (st == 'i' && *text) note(name, text, str(e, "asked"), false);
+    if (st != 'o' && *text) {
         // Small talk meant for this one: its line, and whether there's one to say back.
         const char *id = str(e, "chat");
         if (*id && !strcasecmp(str(e, "to"), net_name())) {
@@ -121,14 +122,18 @@ void room_hear(const cJSON *e)
                 s_chat.turns = num(e, "turns") ?: 3;
             }
             copy(s_chat.to.name, sizeof(s_chat.to.name), name);
-            chat_line(false, text);
-            s_chat_at = now;
             int turn = num(e, "turn");
-            if (turn >= s_chat.turns || turn >= 6 || turn < 1) s_chat.on = false;
-            else s_chat.next = turn + 1;
+            if (s_chat.n && !s_chat.line[s_chat.n - 1].me && s_chat.heard == turn) copy(s_chat.line[s_chat.n - 1].text, sizeof(s_chat.line[0].text), text);
+            else chat_line(false, text);                 // not heard as it began (an older Facet)
+            s_chat.heard = turn;
+            s_chat_at = now;
+            bool last = turn >= s_chat.turns || turn >= 6 || turn < 1;
+            if (!last) { s_chat.next = turn + 1; news = st == 's' ? ROOM_AHEAD : ROOM_ANSWER; }
+            else if (st == 'i') s_chat.on = false;
         }
     }
     UNLOCK();
+    return news;
 }
 
 void room_set_mates(const cJSON *mates)
@@ -257,7 +262,7 @@ char *room_tell(const char *state, const char *name, const char *persona, bool o
         if (open) cJSON_AddBoolToObject(o, "open", true);
         if (*text) cJSON_AddStringToObject(o, "text", text);
         if (idle && *text && s_asked[0]) cJSON_AddStringToObject(o, "asked", s_asked);
-        if (idle && *text && s_meta.on) {
+        if (*text && s_meta.on) {                         // as it begins, too: the other one makes its answer ready
             cJSON_AddStringToObject(o, "to", s_meta.to);
             cJSON_AddStringToObject(o, "chat", s_meta.id);
             cJSON_AddNumberToObject(o, "turn", s_meta.turn);
@@ -307,6 +312,13 @@ bool room_chat_partner(void)
 }
 
 int room_chat_turn(void) { LOCK(); int t = s_chat.on ? s_chat.next : 0; UNLOCK(); return t; }
+uint32_t room_chat_key(void)
+{
+    LOCK();
+    uint32_t h = s_chat.on ? mix(mix(5381 + s_chat.next, s_chat.id), s_chat.n ? s_chat.line[s_chat.n - 1].text : "") : 0;
+    UNLOCK();
+    return h;
+}
 void room_chat_drop(void) { LOCK(); s_chat.on = false; UNLOCK(); }
 
 char *room_chat_prompt(int turn, const char *place, const char *time)

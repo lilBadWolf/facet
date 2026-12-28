@@ -132,7 +132,8 @@ don't have most of them. Ours does, and you can download it: [facet-mcp](https:/
   keeps open so the server can reach it (messages, a look through its shared camera, a room's
   news). `POST /facets/room?client=&room=` tells the other Facets in that room, at once, that this
   one is `listening`, `thinking`, `speaking` or `idle`, and what it said (in the waiting request,
-  `room`); nothing is kept. `/facets/claim` answers `mates`, the ones that hear it. See [architecture](architecture.md#facets-in-the-house).
+  `room`); nothing is kept. Small talk also says who it's for (`to`, `chat`, `turn`, `turns`), as the line
+  begins (`speaking`) and once it's said (`idle`). `/facets/claim` answers `mates`, the ones that hear it. See [architecture](architecture.md#facets-in-the-house).
 - **Spoken reminders:** `POST <server origin>/reminders/claim?client=<name>` returning due
   reminders as `[{"text": "…"}]`, each handed out once. Every Facet that's on (desktop app,
   browser, the device) asks every 20 seconds while idle, so whichever asks first says it.

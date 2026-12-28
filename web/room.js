@@ -91,6 +91,17 @@ export class Room {
 
 const short = (t, n) => { const s = String(t).replace(/\s+/g, " ").trim(); return s.length > n ? `${s.slice(0, n)}…` : s; };
 
+// A line of small talk for this one (e: the other's message). It comes twice: as the other begins to say
+// it (state speaking), so the answer can be made ready meanwhile, and once it's said (idle; an older Facet
+// sends only this). Resolves to { chat, turn }: the round it belongs to, and the line to say back (0: none).
+export function chatHeard(chat, e) {
+  if (chat?.id !== e.chat) chat = { id: e.chat, to: { client: e.client, name: e.name || e.client }, turns: e.turns || 3, lines: [] };
+  const last = chat.lines.at(-1);
+  if (last && !last.me && last.turn === e.turn) last.text = e.text;
+  else chat.lines.push({ who: chat.to.name, text: e.text, turn: e.turn });
+  return { chat, turn: !(e.turn >= 1) || e.turn >= chat.turns || e.turn >= 6 ? 0 : e.turn + 1 };
+}
+
 const TOPICS = [
   "something you noticed about them", "a small complaint about your day", "an opinion you hold strongly about something trivial",
   "a question about their habits", "something about living on a screen in this room", "a plan or a scheme of yours",

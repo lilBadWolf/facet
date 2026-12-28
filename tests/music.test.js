@@ -168,6 +168,19 @@ test("the host line: the model's words when they name both songs, else the plain
   assert.deepEqual(b.histories.facet || [], []);
 });
 
+test("a line made live is ready once its first sound is on the way; ready-made speech gives way to it", async () => {
+  const b = brainFor("chat");
+  globalThis.fetch = async () => Response.json({ choices: [{ message: { content: "One thing. Another thing." } }] });
+  let end; const asked = [];
+  b.speech = (t) => { asked.push(t); return asked.length === 1 ? Promise.resolve(new Int16Array(9)) : new Promise((r) => { end = r; }); };
+  b.warmCtl = new AbortController();
+  const segs = await b.hostLine("x", { fallback: "", signal: new AbortController().signal, live: true });
+  assert.ok(segs.length === 2 && asked.length === 2 && end);      // the second isn't made yet
+  assert.ok(b.warmCtl.signal.aborted);
+  b.speech = () => Promise.reject(new Error("no speech"));
+  await assert.rejects(b.hostLine("x", { fallback: "", signal: new AbortController().signal, live: true }));
+});
+
 test("music volume: every step is heard, silent at 0, never past the song's own level", () => {
   for (const main of [0.3, 0.5]) for (let v = 5; v <= 100; v += 5) assert.ok(musicGain(v / 100, main) > musicGain((v - 5) / 100, main));
   assert.equal(musicGain(0, 1), 0); assert.equal(musicGain(1, 1), 1);

@@ -30,9 +30,9 @@
 
 static const char *TAG = "brain";
 
-typedef enum { JOB_VOICE, JOB_TEXT, JOB_GREET, JOB_SAY, JOB_REPLAY, JOB_IDLE, JOB_RELAY, JOB_CHAT } job_kind_t;
+typedef enum { JOB_VOICE, JOB_TEXT, JOB_GREET, JOB_SAY, JOB_REPLAY, JOB_IDLE, JOB_RELAY, JOB_CHAT, JOB_CHAT_AHEAD } job_kind_t;
 typedef struct { job_kind_t kind; int16_t *pcm; size_t samples; char *text; const persona_t *persona; } job_t;
-typedef struct { char *text; const char *expr; uint32_t gen; bool idle; } say_t;   // idle: an idle line
+typedef struct { char *text; const char *expr; uint32_t gen; bool idle, ahead; } say_t;   // idle: an idle line; ahead: only made ready (small talk)
 
 static QueueHandle_t s_jobs, s_says;
 static const persona_t *s_persona;
@@ -527,6 +527,43 @@ static voice_times_t s_voice;             // the last sentence, for /api/info
 voice_times_t brain_voice_times(void) { return s_voice; }
 static void no_live_key(const target_t *t, char *out, size_t n) { snprintf(out, n, "%s %s", t->base, t->model); }
 
+// ---- a line of small talk made ready while the other Facet is still talking ----
+// Its sound is kept here, not played, until the line itself comes up in s_says. If that's before all
+// of it is made, what's here starts playing and the rest follows as it comes. It's kept in s_take, after
+// the last reply (small talk isn't kept for replay): there isn't PSRAM to spare for a buffer of its own.
+#define AHEAD_MIN (AUDIO_RATE * 6)        // samples: with less room than this after the reply, it's not tried
+static struct { int16_t *pcm; size_t n, max; char *text; uint32_t gen; bool making, stop, whole; say_t *up; } s_ahead;   // the speech task's own
+static void say_begin(const say_t *s);
+
+static void ahead_clear(void)
+{
+    free(s_ahead.text);
+    memset(&s_ahead, 0, sizeof(s_ahead));
+}
+
+// Has the line come up? Something else to say, or a line that no longer counts, ends the making.
+static void ahead_check(void)
+{
+    say_t next;
+    if (!s_ahead.making || s_ahead.stop || xQueuePeek(s_says, &next, 0) != pdTRUE) return;
+    if (next.gen != s_ahead.gen || next.ahead || !next.text || strcmp(next.text, s_ahead.text)) { s_ahead.stop = true; return; }
+    xQueueReceive(s_says, s_ahead.up, 0);
+    s_ahead.making = false;                       // from here on it's played as it comes
+    say_begin(s_ahead.up);
+    audio_play(s_ahead.pcm, s_ahead.n);
+}
+
+// The sound of a line, as it comes: to the speaker, or kept for later.
+static void sound_out(const int16_t *pcm, size_t n)
+{
+    ahead_check();
+    if (!s_ahead.making) { audio_play(pcm, n); take_add(pcm, n); return; }
+    if (s_ahead.stop) return;
+    if (s_ahead.n + n > s_ahead.max) { s_ahead.stop = true; return; }
+    memcpy(s_ahead.pcm + s_ahead.n, pcm, n * 2);
+    s_ahead.n += n;
+}
+
 typedef struct {
     uint8_t head[256];                    // the WAV's header, until its sound begins
     size_t nhead;
@@ -579,8 +616,7 @@ static bool live_enough(const live_t *v)
 
 static void live_play(live_t *v, const uint8_t *p, size_t n)   // whole samples, aligned by the caller
 {
-    audio_play((const int16_t *)p, n / 2);
-    take_add((const int16_t *)p, n / 2);
+    sound_out((const int16_t *)p, n / 2);
 }
 
 static void live_flush(live_t *v)
@@ -675,27 +711,28 @@ static bool speak_on(const target_t *t, const char *text, bool live, int *again)
             v.speed = s_persona->speed > 0.1f ? s_persona->speed : 1;
             int64_t began = 0;
             int n;
-            while (gen == s_gen && !v.bad && (n = esp_http_client_read(h, (char *)buf, 2048)) > 0) {
+            while (gen == s_gen && !s_ahead.stop && !v.bad && (n = esp_http_client_read(h, (char *)buf, 2048)) > 0) {
                 live_feed(&v, buf, n);
                 if (v.going && !began) began = esp_timer_get_time();
             }
             if (gen == s_gen && !v.bad) live_flush(&v);
             if (v.bad) *again = 2;
-            if (!v.bad) {
+            if (!v.bad) s_ahead.whole = true;
+            if (!v.bad && !s_ahead.making) {
                 s_voice = (voice_times_t){ .streamed = true, .letters = v.letters, .wait_ms = ((began ? began : esp_timer_get_time()) - asked) / 1000, .sound_ms = v.have * 1000 };
                 ESP_LOGI(TAG, "speech: %d ms of sound, playing after %d ms", s_voice.sound_ms, s_voice.wait_ms);
             }
         } else if (live) {
             if (!down) *again = status == 400 || status == 404 || status == 415 || status == 422 || status == 501 ? 2 : 1;
         } else if (status == 200) {
-            int carry = 0, n;
-            while (gen == s_gen && (n = esp_http_client_read(h, (char *)buf + carry, 4096)) > 0) {
+            int carry = 0, n = 0;
+            while (gen == s_gen && !s_ahead.stop && (n = esp_http_client_read(h, (char *)buf + carry, 4096)) > 0) {
                 n += carry;
                 carry = n & 1;
-                audio_play((const int16_t *)buf, n / 2);
-                take_add((const int16_t *)buf, n / 2);
+                sound_out((const int16_t *)buf, n / 2);
                 if (carry) buf[0] = buf[n - 1];
             }
+            s_ahead.whole = n == 0;
         } else {
             ESP_LOGE(TAG, "TTS failed: HTTP %d", esp_http_client_get_status_code(h));
         }
@@ -732,6 +769,16 @@ static void speak(const char *text)
     }
 }
 
+// Is there a recording of this line on the card?
+static bool ready_has(const char *text)
+{
+    if (!ready_card()) return false;
+    char path[48];
+    ready_path(s_persona->id, text, path, sizeof(path));
+    struct stat st;
+    return stat(path, &st) == 0;
+}
+
 // A line recorded ahead (Studio's ready-made lines, on the microSD card): played from the card,
 // in place of asking for it again. False when there's no card or no recording of this line.
 static bool speak_ready(const char *text)
@@ -758,30 +805,75 @@ static volatile bool s_idle_saying; // an idle line or small talk is being said
 static volatile bool s_chatting;   // working out its next line of small talk
 static volatile bool s_brain_busy; // a turn is still being worked out (e.g. a tool lookup)
 
+// A line is about to be heard: the face, the caption, the others in the room, the volume.
+static void say_begin(const say_t *s)
+{
+    s_tts_busy = true;
+    if (s->expr) face_set_expression(s->expr);
+    // Not over a persona change: wait until the new face is in, lit and still (a
+    // ready-made greeting would otherwise start while it's still fading in).
+    for (int i = 0; i < 160 && !face_settled() && s->gen == s_gen; i++) vTaskDelay(pdMS_TO_TICKS(50));
+    face_set_state(ST_SPEAKING);
+    if (pack_captions()) face_caption(s->text);
+    s_take_skip = s->idle;
+    s_idle_saying = s->idle;
+    room_said(s->text);
+    if (!s->idle) take_sentence(s->text);
+    // An idle line plays at its own share of the volume (Devices page), back up after.
+    if (s->idle && dev_idle_volume() < 100) audio_set_volume(dev_volume() * dev_idle_volume() / 100);
+}
+
+// Makes a line's sound ready. True when the line came up meanwhile (*up): it's said, as far as it goes.
+static bool make_ahead(say_t *s, say_t *up)
+{
+    ahead_clear();
+    if (s->gen != s_gen || ready_has(s->text)) return false;     // on the card already: nothing to make
+    size_t kept = s_take_len;
+    if (!s_take || TAKE_MAX - kept < AHEAD_MIN || !(s_ahead.text = strdup(s->text))) return false;   // made when it comes up, as before
+    s_ahead.pcm = s_take + kept;
+    s_ahead.max = TAKE_MAX - kept;
+    s_ahead.gen = s->gen;
+    s_ahead.up = up;
+    s_ahead.making = true;
+    speak(s->text);
+    bool said = !s_ahead.making, good = s_ahead.whole && !s_ahead.stop && s_ahead.n && s->gen == s_gen;
+    s_ahead.making = s_ahead.stop = false;
+    if (said || !good) ahead_clear();
+    return said;
+}
+
+// The line made ready, if this is it. Either way it's not needed any more.
+static bool speak_ahead(const say_t *s)
+{
+    bool it = s_ahead.text && s_ahead.gen == s->gen && !strcmp(s_ahead.text, s->text);
+    if (it) audio_play(s_ahead.pcm, s_ahead.n);
+    ahead_clear();
+    return it;
+}
+
 static void tts_task(void *arg)
 {
     say_t s;
     bool asked = false;          // the last thing said ended in a question
     for (;;) {
         xQueueReceive(s_says, &s, portMAX_DELAY);
+        bool begun = false;
+        if (s.ahead) {                   // nobody hears this yet
+            say_t up;
+            begun = make_ahead(&s, &up);
+            free(s.text);
+            if (!begun) continue;
+            s = up;
+        }
         s_tts_busy = true;
-        if (s.gen == s_gen) {
-            if (s.expr) face_set_expression(s.expr);
+        if (begun || s.gen == s_gen) {
+            if (s.expr && !(s.text && *s.text)) face_set_expression(s.expr);
             if (s.text && *s.text) {
-                // Not over a persona change: wait until the new face is in, lit and still (a
-                // ready-made greeting would otherwise start while it's still fading in).
-                for (int i = 0; i < 160 && !face_settled() && s.gen == s_gen; i++) vTaskDelay(pdMS_TO_TICKS(50));
-                face_set_state(ST_SPEAKING);
-                if (pack_captions()) face_caption(s.text);
-                s_take_skip = s.idle;
-                s_idle_saying = s.idle;
-                room_said(s.text);
-                if (!s.idle) take_sentence(s.text);
-                // An idle line plays at its own share of the volume (Devices page), back up after.
-                bool quieter = s.idle && dev_idle_volume() < 100;
-                if (quieter) audio_set_volume(dev_volume() * dev_idle_volume() / 100);
-                if (!speak_ready(s.text)) speak(s.text);
-                if (quieter) {
+                if (!begun) {
+                    say_begin(&s);
+                    if (!speak_ahead(&s) && !speak_ready(s.text)) speak(s.text);
+                }
+                if (s.idle && dev_idle_volume() < 100) {
                     while (s.gen == s_gen && audio_is_playing()) vTaskDelay(pdMS_TO_TICKS(20));
                     audio_set_volume(dev_volume());
                 }
@@ -1681,13 +1773,46 @@ static int quiet_state(void);
 static bool small_talk(void) { return dev_flag(DEV_SMALLTALK) != 0 && quiet_state() == 0; }
 
 // The next line of small talk with another Facet in this room (room.c), written by the chat model.
-// Streamed, so a touch or a question stops it at once. Said like an idle line.
-static void small_talk_line(uint32_t gen)
+// Streamed, so a touch or a question stops it at once. Said like an idle line. ahead: the other one is
+// still talking: the words are kept, and their sound made ready (make_ahead), until it's done.
+EXT_RAM_BSS_ATTR static struct { uint32_t key, gen; const persona_t *who; char text[480]; } s_next;
+static volatile bool s_chat_ahead;        // working on that now
+
+static void chat_say(int turn, const char *text, uint32_t gen, bool ahead)
+{
+    const cJSON *rest = cJSON_GetObjectItem(s_persona->face, "rest");
+    if (!ahead) room_chat_say(turn, s_persona->name, text);
+    say_t s = { .text = strdup(text), .gen = gen, .idle = true, .ahead = ahead, .expr = cJSON_IsString(rest) ? rest->valuestring : "neutral" };
+    if (!s.text) return;
+    if (!ahead) s_tts_busy = true;       // until it's picked up: idle for a moment, it would forget whom the line is for (room_tell)
+    xQueueSend(s_says, &s, portMAX_DELAY);
+}
+
+static void small_talk_write(int turn, uint32_t gen, bool ahead);
+static void small_talk_line(uint32_t gen, bool ahead)
 {
     int turn = room_chat_turn();
-    if (!turn) return;
-    if (!small_talk() || !chat_quiet()) { room_chat_drop(); return; }
+    if (ahead) {
+        if (!turn || ui_asleep() || !small_talk() || face_get_state() != ST_IDLE || s_tts_busy || audio_is_playing()) return;
+        if (s_next.key && s_next.key == room_chat_key() && s_next.gen == gen) return;     // told again: done already
+        s_chat_ahead = true;
+        small_talk_write(turn, gen, true);
+        s_chat_ahead = false;
+        return;
+    }
     s_chatting = true;
+    for (int i = 0; i < 10 && uxQueueMessagesWaiting(s_says); i++) vTaskDelay(pdMS_TO_TICKS(10));   // the sound to make ready, just asked for
+    if (!turn) {}
+    else if (!small_talk() || !chat_quiet()) room_chat_drop();
+    else if (s_next.key && s_next.key == room_chat_key() && s_next.gen == gen && s_next.who == s_persona) chat_say(turn, s_next.text, gen, false);
+    else small_talk_write(turn, gen, false);
+    s_next.key = 0;
+    s_chatting = false;
+}
+
+static void small_talk_write(int turn, uint32_t gen, bool ahead)
+{
+    uint32_t key = room_chat_key();
     char now[160] = "";
     now_line(now, sizeof(now));
     char *ask = room_chat_prompt(turn, dev_room(), now), *sys = calloc(1, 1), *reply = calloc(1, 1);
@@ -1728,13 +1853,16 @@ static void small_talk_line(uint32_t gen)
     chunker_flush(&ch, collect, text);
     chunker_free(&ch);
     free(reply);
-    if (n >= 0 && gen == s_gen && chat_quiet() && room_chat_turn() == turn && room_chat_ok(text)) {
-        room_chat_say(turn, s_persona->name, text);
-        const cJSON *rest = cJSON_GetObjectItem(s_persona->face, "rest");
-        say_t s = { .text = strdup(text), .gen = gen, .idle = true, .expr = cJSON_IsString(rest) ? rest->valuestring : "neutral" };
-        xQueueSend(s_says, &s, portMAX_DELAY);
-    } else room_chat_drop();
-    s_chatting = false;
+    bool good = n >= 0 && gen == s_gen && room_chat_turn() == turn && room_chat_ok(text);
+    if (ahead) {                          // no good: written anew when it's due
+        if (!good || key != room_chat_key()) return;
+        s_next.key = key;
+        s_next.gen = gen;
+        s_next.who = s_persona;
+        strlcpy(s_next.text, text, sizeof(s_next.text));
+        chat_say(turn, text, gen, true);
+    } else if (good && chat_quiet()) chat_say(turn, text, gen, false);
+    else room_chat_drop();
 }
 
 static void brain_task(void *arg)
@@ -1755,7 +1883,7 @@ static void brain_task(void *arg)
             }
         }
         uint32_t gen = s_gen;
-        if (job.kind == JOB_CHAT) { small_talk_line(gen); continue; }
+        if (job.kind == JOB_CHAT || job.kind == JOB_CHAT_AHEAD) { small_talk_line(gen, job.kind == JOB_CHAT_AHEAD); continue; }
         room_chat_drop();
         room_turn("", false);
         if (s_forget) {                    // woken after bedtime or a long sleep: a fresh conversation
@@ -1992,7 +2120,7 @@ static void room_task(void *arg)
 // Another Facet in this room began or stopped talking (the tool server, POST /api/room).
 void brain_room(const cJSON *event)
 {
-    room_hear(event);
+    room_news_t news = room_hear(event);
     if (ui_asleep()) { room_chat_drop(); return; }
     // Someone's talking to that one: hush, unless this is an answer.
     const char *state = cJSON_GetStringValue(cJSON_GetObjectItem(event, "state"));
@@ -2000,10 +2128,13 @@ void brain_room(const cJSON *event)
         room_chat_drop();
         brain_abort();
         face_set_state(ST_IDLE);
+    } else if (state && !strcmp(state, "listening")) {    // an answer being made ready isn't needed now
+        room_chat_drop();
+        if (s_chat_ahead) brain_abort();
     }
-    if (room_chat_turn() > 1 && !s_chatting) {            // a line of small talk for this one: its answer
+    if (news != ROOM_NEWS) {              // a line of small talk for this one: its answer, made ready or said
         if (!small_talk()) { room_chat_drop(); return; }
-        job_t j = { .kind = JOB_CHAT };
+        job_t j = { .kind = news == ROOM_AHEAD ? JOB_CHAT_AHEAD : JOB_CHAT };
         xQueueSend(s_jobs, &j, 0);
     }
 }

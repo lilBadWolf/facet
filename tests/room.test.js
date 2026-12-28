@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Room, chatPrompt, chatOk } from "../web/room.js";
+import { Room, chatHeard, chatPrompt, chatOk } from "../web/room.js";
 
 const at = (rand = () => 0.9) => { const c = { t: 1e9 }; return [c, new Room({ now: () => c.t, rand })]; };
 const MIN = 60000;
@@ -77,6 +77,21 @@ test("small talk: with one who does, now and then, and not over music", () => {
   shy.setMates([{ client: "Pi" }]); shy.hear({ client: "Pi", state: "idle", open: true }); d.t += 21 * MIN;
   assert.equal(shy.partner(), null);                   // an ordinary idle line this time
   assert.ok(shy.turns() >= 3 && shy.turns() <= 5);
+});
+
+test("a line of small talk is heard as it begins, and once it's said: one line, one answer", () => {
+  const e = { client: "Pi", name: "Viktor", chat: "a1", turn: 1, turns: 3, text: "Legs or a face?" };
+  let { chat, turn } = chatHeard(null, { ...e, state: "speaking" });
+  assert.equal(turn, 2);
+  assert.deepEqual(chat.to, { client: "Pi", name: "Viktor" });
+  ({ chat, turn } = chatHeard(chat, { ...e, state: "idle" }));
+  assert.equal(turn, 2);
+  assert.deepEqual(chat.lines.map((l) => l.text), ["Legs or a face?"]);
+  chat.lines.push({ me: true, text: "A face." });
+  ({ chat, turn } = chatHeard(chat, { ...e, turn: 3, text: "Fair.", state: "idle" }));   // an older one: only once
+  assert.equal(turn, 0);                               // that was the last
+  assert.equal(chat.lines.length, 3);
+  assert.equal(chatHeard(chat, { ...e, chat: "b2" }).chat.lines.length, 1);              // another round
 });
 
 test("the words asked for", () => {

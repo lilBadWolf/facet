@@ -1,7 +1,7 @@
 // Wires the face, the brain (model servers) and browser audio together.
 
 import "./keys.js";   // first: moves saved data from older key names
-import { Room, SMALLTALK_KEY, chatPrompt, chatOk } from "./room.js";
+import { Room, SMALLTALK_KEY, chatHeard, chatPrompt, chatOk } from "./room.js";
 import { WAKE_KEY, WakeWord, afterName, saysName, wakeSettings } from "./wakeword.js";
 import { PLACE_KEY, LOOKUP_EVERY, lookUpPlace, placeFromTools, placeOf } from "./place.js";
 import { Face, EXPRESSIONS } from "./face.js";
@@ -58,7 +58,7 @@ for (const ev of ["pointerdown", "keydown"]) addEventListener(ev, () => audio.ct
 // ---- the other Facets in this room (room.js) ----
 const room = new Room();
 let autoHearing = false;               // listening on its own, after a question (not because someone tapped or called)
-let chat = null;                       // the small talk going on: { id, to: {client, name}, turns, lines }
+let chat = null;                       // the small talk going on: { id, to: {client, name}, turns, lines, ahead: its next line, being made ready }
 let chatCtl = null;                    // while it thinks of its next line
 let roomSays = { text: [], asked: "", secret: false, chat: null };   // this turn's, for the others
 
@@ -304,55 +304,76 @@ brain.addEventListener("done", () => { if (idleTurn) setTimeout(() => { if (face
 
 // ---- small talk with another Facet in this room (room.js) ----
 // Now and then in place of an idle line: 3 to 5 lines, taking turns. Each line goes to the others
-// with whom it's for; the one it's for answers when it ends. Anyone talking to either ends it. Not
-// part of anybody's conversation, but both know what was said (room.line, in each turn's note).
+// with whom it's for, as it begins: the one it's for writes and voices its answer meanwhile, and says
+// it once the line ends. Anyone talking to either ends it. Not part of anybody's conversation, but both know what was said (room.line, in each turn's note).
 const smallTalk = () => localStorage.getItem(SMALLTALK_KEY) !== "0" && !inQuietHours(idleCfg.quiet_hours, new Date());
-const chatQuiet = () => powered && !waking && !talking && !audio.vad && !audio.recording && !audio.playing && face.state === "idle"
-  && !music.on && !room.taken && !room.music && !dueReminders.length && !relayed.length;
+const selfQuiet = () => powered && !waking && !talking && !audio.vad && !audio.recording && !audio.playing && face.state === "idle"
+  && !music.on && !dueReminders.length && !relayed.length;
+const chatQuiet = () => selfQuiet() && !room.taken && !room.music;
+const CHAT_BEAT = 150;                 // ms between one's last word and the other's first, besides what the news takes
 function startChat(mate) {
+  dropChat();
   chat = { id: Math.random().toString(36).slice(2, 10), to: mate, turns: room.turns(), lines: [] };
   sayChat(1);
 }
 function heardChat(e) {
   if (!smallTalk() || !e.text) return;
-  if (chat?.id !== e.chat) chat = { id: e.chat, to: { client: e.client, name: e.name || e.client }, turns: e.turns || 3, lines: [] };
-  chat.lines.push({ who: chat.to.name, text: e.text });
+  if (chat && chat.id !== e.chat) dropChat();
+  const got = chatHeard(chat, e);
+  chat = got.chat;
   room.chatAt = Date.now();
-  if (e.turn >= chat.turns || e.turn >= 6) { chat = null; return; }
-  setTimeout(() => sayChat(e.turn + 1), 500);
+  if (e.state === "speaking") {                                 // it has only begun: the answer is made ready
+    if (got.turn && selfQuiet()) aheadChat(chat, got.turn);
+    return;
+  }
+  if (!got.turn) { dropChat(); return; }
+  setTimeout(() => sayChat(got.turn), CHAT_BEAT);
+}
+// The words for a line, and their sound on its way: { turn, to: what it answers, who, ctl, segs: Promise }.
+// The one already under way when it's still the right one.
+function aheadChat(c, turn) {
+  const to = c.lines.at(-1)?.text || "", had = c.ahead;
+  if (had && had.turn === turn && had.to === to && had.who === brain.persona && !had.ctl.signal.aborted) return had;
+  had?.ctl.abort();
+  const ctl = new AbortController(), time = `It's ${new Date().toLocaleString("en-US", { weekday: "long", hour: "numeric", minute: "2-digit" })}.`;
+  const segs = brain.hostLine(chatPrompt({ to: c.to.name, room: settings.facetRoom, time, lines: c.lines, turn, turns: c.turns, before: chatBefore }),
+    { ok: (t) => chatOk(t, c.to.name), fallback: "", signal: ctl.signal, live: true });
+  segs.catch(() => {});                 // told when it's to be said (sayChat)
+  return (c.ahead = { turn, to, who: brain.persona, ctl, segs });
 }
 let chatBefore = [];
 async function sayChat(turn) {
   const c = chat;
-  if (!c || chatCtl || !chatQuiet()) { chat = null; return; }
+  if (!c || chatCtl) return;
+  if (!chatQuiet()) { dropChat(); return; }
   room.chatAt = Date.now();
-  const ctl = (chatCtl = new AbortController()), who = brain.persona;
+  const { ctl, who, segs: made } = aheadChat(c, turn);
+  chatCtl = ctl;
   try {
-    const time = `It's ${new Date().toLocaleString("en-US", { weekday: "long", hour: "numeric", minute: "2-digit" })}.`;
-    const segs = await brain.hostLine(chatPrompt({ to: c.to.name, room: settings.facetRoom, time, lines: c.lines, turn, turns: c.turns, before: chatBefore }),
-      { ok: (t) => chatOk(t, c.to.name), fallback: "", signal: ctl.signal });
-    if (!segs.length || ctl.signal.aborted || !chatQuiet() || brain.persona !== who) { chat = null; return; }
+    const segs = await made;
+    if (!segs.length || ctl.signal.aborted || !chatQuiet() || brain.persona !== who) { if (chat === c) dropChat(); return; }
+    c.ahead = null;
     const text = segs.map((s) => s.text).join(" ");
     if (turn === 1) chatBefore = [...chatBefore, text].slice(-4);
     c.lines.push({ me: true, text });
     room.note({ who: who.name, text, me: true });
-    roomSays = { text: [], asked: "", secret: false, chat: { to: c.to.client, chat: c.id, turn, turns: c.turns } };
+    roomSays = { text: [text], asked: "", secret: false, chat: { to: c.to.client, chat: c.id, turn, turns: c.turns } };   // all of it, from the start
     idleTurn = true;                    // nobody's asked anything: no listening after it, nothing to replay
     console.info(`Small talk with ${c.to.name}:`, text);
     await brain.hostSay(segs);
   } catch (e) {
-    chat = null;
+    if (chat === c) chat = null;
     if (!ctl.signal.aborted) console.warn("Small talk:", e.message);
   } finally { if (chatCtl === ctl) chatCtl = null; }
 }
 // Someone's turn begins here: no small talk now.
-function dropChat() { chatCtl?.abort(); chatCtl = null; chat = null; }
+function dropChat() { chatCtl?.abort(); chat?.ahead?.ctl.abort(); chatCtl = null; chat = null; }
 brain.addEventListener("state", (e) => { if (e.detail === "thinking") dropChat(); });
 brain.addEventListener("persona", dropChat);
 
 // ---- telling the others here, and hearing them ----
 brain.addEventListener("turn", (e) => { roomSays = { text: [], ...e.detail, chat: null }; });
-brain.addEventListener("say", (e) => { roomSays.text.push(e.detail); });
+brain.addEventListener("say", (e) => { if (!roomSays.chat) roomSays.text.push(e.detail); });
 let roomPost = Promise.resolve();
 function tellRoom() {
   if (!settings.facetRoom || !room.mates.length) return;
@@ -361,7 +382,8 @@ function tellRoom() {
   const text = roomSays.secret ? "" : roomSays.text.join(" ");
   const mine = { state, text: state === "speaking" || state === "idle" ? text : "", name: brain.persona.name || brain.persona.id,
     persona: brain.persona.id, music: powered && !!(music.now || music.pending) && !music.paused, open: powered && smallTalk() };
-  if (state === "idle" && text) Object.assign(mine, roomSays.secret ? {} : { asked: roomSays.asked }, roomSays.chat || {});
+  if (state === "idle" && text) Object.assign(mine, { asked: roomSays.asked });
+  if (mine.text) Object.assign(mine, roomSays.chat || {});      // small talk: as it begins, too (heardChat)
   const out = room.tell(mine);
   if (state === "idle") {                                       // said and done: once
     roomSays = { text: [], asked: "", secret: false, chat: null };
@@ -381,10 +403,10 @@ function heardRoom(e) {
     audio.cancelListen(); face.setState("idle");
   }
   if (e.state === "listening") {                                // someone's talking to that one: hush, unless it's an answer
-    if (chatCtl) dropChat();
+    if (chatCtl || chat?.ahead) dropChat();
     if (idleTurn && audio.playing) { brain.abort(); audio.stopPlayback(); chat = null; idleTurn = false; face.setState("idle"); }
   }
-  if (e.state === "idle" && e.to && e.to.toLowerCase() === facetName().toLowerCase() && e.chat) heardChat(e);
+  if ((e.state === "idle" || e.state === "speaking") && e.to && e.to.toLowerCase() === facetName().toLowerCase() && e.chat) heardChat(e);
 }
 
 // ---- music, with the persona as the radio host (music.js) ------------------------------------

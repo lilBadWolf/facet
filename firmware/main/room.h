@@ -11,7 +11,10 @@
 #define ROOM_NAME 48
 
 void room_init(void);
-void room_hear(const cJSON *event);          // from the tool server: another Facet here began or stopped
+// From the tool server: another Facet here began or stopped. Small talk for this one comes twice, as the
+// other begins to say it (ROOM_AHEAD: make the answer ready) and once it's said (ROOM_ANSWER: say it).
+typedef enum { ROOM_NEWS, ROOM_AHEAD, ROOM_ANSWER } room_news_t;
+room_news_t room_hear(const cJSON *event);
 void room_set_mates(const cJSON *mates);     // from the check-in: [{client, name}], those that hear this one
 bool room_taken(void);                       // another one is listening to someone, thinking or speaking
 bool room_busy(void);                        // the same, or it only just stopped: what isn't an answer waits
@@ -29,6 +32,7 @@ char *room_tell(const char *state, const char *name, const char *persona, bool o
 // ---- small talk ----
 bool room_chat_partner(void);                // an idle line is due: make small talk instead? Sets it up if so
 int room_chat_turn(void);                    // the line this board is to say next, 0: none (or it's dropped)
+uint32_t room_chat_key(void);                // which line that is, and what it answers: the same number, the same line
 char *room_chat_prompt(int turn, const char *place, const char *time);   // malloc'd
 bool room_chat_ok(const char *text);
 void room_chat_say(int turn, const char *me, const char *text);   // its line is about to be spoken

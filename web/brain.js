@@ -985,8 +985,9 @@ export class Brain extends EventTarget {
 
   // Between two songs: what the persona, as the radio host, says about them, written and spoken
   // ahead of time (nothing plays yet). Resolves to segments for hostSay; ok(text) says whether
-  // the words will do, else fallback is said. Not part of the conversation.
-  async hostLine(prompt, { ok = () => true, fallback, signal }) {
+  // the words will do, else fallback is said. live: resolves once the first sentence's sound is on its
+  // way, not when all of it is made (small talk: it may be said at once). Not part of the conversation.
+  async hostLine(prompt, { ok = () => true, fallback, signal, live = false }) {
     const p = this.persona, exprs = this.pack.settings.expressions;
     let text = "";
     try {
@@ -999,6 +1000,12 @@ export class Brain extends EventTarget {
     const cut = (t) => { const c = new SentenceChunker(exprs); return [...c.feed(t), ...c.flush()].filter((s) => s.text); };
     let segs = cut(text);
     if (!segs.length || !ok(segs.map((s) => s.text).join(" "))) segs = cut(fallback);
+    if (live) {
+      this.warmCtl?.abort();           // the ready-made lines wait (warmSpeech)
+      for (const s of segs) { s.pcm = this.speech(s.text, signal); s.pcm.catch(() => {}); }   // surfaced in play()
+      await segs[0]?.pcm;
+      return segs;
+    }
     for (const s of segs) s.pcm = await this.synth(s.text, signal);
     return segs;
   }
