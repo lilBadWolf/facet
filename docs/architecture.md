@@ -362,10 +362,12 @@ The expected time from releasing the button to hearing a voice is about 1 s plus
 `firmware-eyebot/` is the firmware for ESP32-CAM boards (AI-Thinker pinout: ESP32, OV3660 or
 OV2640, 4 MB PSRAM, 4 MB flash). Build with ESP-IDF 5.5 (`idf.py set-target esp32 && idf.py build`) or `tools/release_firmware.sh`; flash from
 `web/flash.html` (its own manifest, `firmware/eyebot-manifest.json`) or `flash.py eyebot`.
+The same firmware runs on the Waveshare ESP32-S3-CAM, which also has a speaker and microphones: `board.h` has what
+differs, [below](#eyebots-that-hear-and-speak) what it adds.
 
 - **Network**: up to 8 known Wi-Fi networks (NVS), set over USB by the web flasher (Improv on
   UART0), from the dashboard, or built in from `firmware-eyebot/sdkconfig.local`. Unnamed it is
-  "EyeBot XXXX" at `eyebot-xxxx.local` (last MAC bytes); named "Kitchen", `kitchen-eyebot.local`.
+  "EyeBot XXXX" at `eyebot-xxxx.local` (last MAC bytes); named "Kitchen", `kitchen.local`.
 - **Announces** `_facet._tcp` with `kind=camera`, `room`, `desc`, `snap=/capture` and `caps`
   (`camera,stream,rtsp[,motion]`), so the tool server's `camera_list` / `camera_look` pick it up
   with no registering. Also `_http._tcp` and `_rtsp._tcp`.
@@ -390,6 +392,27 @@ OV2640, 4 MB PSRAM, 4 MB flash). Build with ESP-IDF 5.5 (`idf.py set-target esp3
   checks the image is EyeBot firmware (the project name in its header) before writing the other
   OTA slot, so another device's image is refused ("that isn't firmware for this device"), then
   restarts into it. Shared by every device's firmware: `firmware/common/facet_ota.h`.
+
+### EyeBots that hear and speak
+
+The Waveshare ESP32-S3-CAM (ESP32-S3, 16 MB flash, 8 MB PSRAM, OV5640, ES8311 speaker, ES7210 microphones) builds with
+target `esp32s3` into `eyebot-s3.bin`. It announces `speaker,mic` in its `caps`.
+
+- **Speaking** (`sound.c`, `play.c`): `POST /api/say` `{"text", "voice"?}` (made into speech by the server under
+  Announcement voice on its dashboard) or `{"url"}` (MP3, WAV); `POST /api/music` `{"action", "query"?}` plays the tool server's
+  music. A voice turns the music down under it. Both are open on the LAN, like passing a message to a Facet.
+- **Facets through it** (`talk.c`): a WebSocket, `ws://<it>:81/audio`, 24 kHz 16-bit mono both ways; the messages are at the
+  top of that file. A Facet sends its voice; the EyeBot sends what someone near it says, found by the same voice detector as a
+  board's (`firmware/common/vad.c`). It doesn't listen while it speaks.
+- **Listening is off until it's switched on** (Sound on its dashboard, with the PIN), and the board's small light is lit while it's on.
+  The PIN is also needed to connect as a listener. Holding the talk button (BOOT) sends that one utterance even while
+  listening is off, to one Facet: the one it belongs to, else the last that spoke there. PWR tapped: music on or off.
+- **On the Facet** (`web/eyebot.js`; `firmware/main/remote.c` on a board): Devices → **Through an EyeBot**. Every Facet
+  that listens there makes the words out itself and answers only when they're said to it: its persona's name or its own begins
+  the sentence, or ends it after a comma (`calledBy`, `called_by`; the same cases test both, `tests/called.json`), or it asked a question there in
+  the last 10 seconds. Called by the EyeBot's own name, the Facet it belongs to answers. While it's asleep a Facet doesn't listen there.
+- **The tool server** offers `eyebot_use` (answers with a resource, `facet:eyebot`, that the Facet takes as its setting),
+  `eyebot_say` and `eyebot_music`. A check-in's `eyebots` says there is one, and then these three are on the short list of tools too.
 
 ## SenseBot sensor stations
 
@@ -711,7 +734,7 @@ in [face-engine.md](face-engine.md).
 | `firmware/common/facet_near.h`, `firmware/main/near.c` | Bluetooth: which room a Facet that moves around is in |
 | `firmware/common/facet_ota.h` | updating over Wi-Fi (`POST /api/ota`), shared by the device firmwares |
 | `firmware-node/` | ESP32-C3 body node template |
-| `firmware-eyebot/` | EyeBot camera (ESP32-CAM) |
+| `firmware-eyebot/` | EyeBot camera (ESP32-CAM; ESP32-S3-CAM, with sound) |
 | `firmware-sensebot/` | SenseBot sensor station (ESP32-C3 Super Mini) |
 | `pifacet/` | piFacet: the kiosk face, `pieye.py` (camera, climate, GPS), `oled.py`, the services |
 | `pifacet/models/` | piFacet's dashboard (`pistats.py`), its offline models (`modelgate.py`, `modelhub.py`, `setup.sh`) and wake word |

@@ -8,9 +8,13 @@
 //   POST /api/pin      {"pin": "1234"} sets it, "" clears it
 //   POST /api/wifi     {"ssid", "pass"} adds a network; {"forget": "ssid"} drops one
 //   GET  /api/scan     networks in range
+//   POST /api/sound    the speaker's and microphones' settings (partial JSON; the board with sound)
+//   POST /api/say      {"text", "voice"?} an announcement, or {"url"} an MP3 or WAV
+//   POST /api/music    {"action": play|next|pause|resume|stop, "query"?}
 //   POST /api/restart
 //   POST /api/ota       the app image as the body: a firmware update over Wi-Fi (../../firmware/common/facet_ota.h)
-// Watching is open on the LAN (the tool server fetches /capture with no PIN). With a PIN set,
+// Watching is open on the LAN (the tool server fetches /capture with no PIN), and so are /api/say and
+// /api/music, as passing a message to a Facet is. With a PIN set,
 // every change carries it in an X-Facet-Pin header, as on the Facet board; five wrong in a row
 // and it refuses everyone for a minute.
 #include <string.h>
@@ -25,6 +29,8 @@
 #include "esp_wifi.h"
 #include "eyebot.h"
 #include "facet_ota.h"
+#include "board.h"
+#include "sound.h"
 
 static const char *TAG = "http";
 #define MAX_STREAMS 3
@@ -80,26 +86,32 @@ static cJSON *read_json(httpd_req_t *req)
 }
 
 // ---- PIN ----------------------------------------------------------------------------------------
-static esp_err_t pin_guard(httpd_req_t *req)
+pin_result_t pin_try(const char *got)
 {
     static int wrong;
     static int64_t locked_until;
     const char *pin = dev_pin();
-    if (*pin) {
-        int64_t now = esp_timer_get_time();
-        if (now < locked_until)
-            return reply(req, "429 Too Many Requests", "{\"error\":\"too many wrong PINs; try again in a minute\",\"pin\":true}");
+    int64_t now = esp_timer_get_time();
+    if (now < locked_until) return PIN_LOCKED;
+    size_t n = strlen(pin), m = strlen(got);
+    unsigned diff = n ^ m;
+    for (size_t i = 0; i < n; i++) diff |= (unsigned char)pin[i] ^ (unsigned char)(i < m ? got[i] : 0);
+    if (!diff) { wrong = 0; return PIN_OK; }
+    if (m && ++wrong >= PIN_TRIES) { wrong = 0; locked_until = now + PIN_LOCK_US; ESP_LOGW(TAG, "PIN: locked a minute"); }
+    return PIN_WRONG;
+}
+
+static esp_err_t pin_guard(httpd_req_t *req)
+{
+    if (*dev_pin()) {
         char got[PIN_MAX + 2] = "";
-        bool have = httpd_req_get_hdr_value_str(req, "X-Facet-Pin", got, sizeof(got)) == ESP_OK;
-        size_t n = strlen(pin), m = strlen(got);
-        unsigned diff = n ^ m;
-        for (size_t i = 0; i < n; i++) diff |= (unsigned char)pin[i] ^ (unsigned char)(i < m ? got[i] : 0);
-        if (diff) {
-            if (have && ++wrong >= PIN_TRIES) { wrong = 0; locked_until = now + PIN_LOCK_US; ESP_LOGW(TAG, "PIN: locked a minute"); }
-            return reply(req, "401 Unauthorized", have ? "{\"error\":\"wrong PIN\",\"pin\":true}"
+        httpd_req_get_hdr_value_str(req, "X-Facet-Pin", got, sizeof(got));
+        pin_result_t r = pin_try(got);
+        if (r == PIN_LOCKED)
+            return reply(req, "429 Too Many Requests", "{\"error\":\"too many wrong PINs; try again in a minute\",\"pin\":true}");
+        if (r != PIN_OK)
+            return reply(req, "401 Unauthorized", *got ? "{\"error\":\"wrong PIN\",\"pin\":true}"
                                                        : "{\"error\":\"this EyeBot has a PIN\",\"pin\":true}");
-        }
-        wrong = 0;
     }
     return ((esp_err_t (*)(httpd_req_t *))req->user_ctx)(req);
 }
@@ -198,6 +210,9 @@ static esp_err_t on_info(httpd_req_t *req)
     cJSON_AddNumberToObject(o, "psram", heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     cJSON_AddItemToObject(o, "camera", eye_json());
     cJSON_AddItemToObject(o, "motion", motion_json());
+#if HAS_SOUND
+    cJSON_AddItemToObject(o, "sound", sound_json());
+#endif
     cJSON_AddItemToObject(o, "wifi", net_wifi_json());
     return reply_json(req, o);
 }
@@ -273,6 +288,41 @@ static esp_err_t on_scan(httpd_req_t *req)
     return reply_json(req, o);
 }
 
+#if HAS_SOUND
+static esp_err_t on_sound(httpd_req_t *req)
+{
+    cJSON *j = read_json(req);
+    esp_err_t err = j ? sound_apply(j) : ESP_ERR_INVALID_ARG;
+    cJSON_Delete(j);
+    if (err != ESP_OK) return reply(req, "400 Bad Request", "{\"error\":\"a setting is out of range\"}");
+    return reply_json(req, sound_json());
+}
+
+static esp_err_t on_say(httpd_req_t *req)
+{
+    cJSON *j = read_json(req);
+    const char *url = str_or_null(j, "url");
+    esp_err_t err = url ? play_url(url) : play_say(str_or_null(j, "text"), str_or_null(j, "voice"));
+    cJSON_Delete(j);
+    if (err == ESP_ERR_NOT_FOUND) return reply(req, "409 Conflict", "{\"error\":\"no speech server set on this EyeBot\"}");
+    if (err == ESP_ERR_NO_MEM) return reply(req, "503 Service Unavailable", "{\"error\":\"too many announcements waiting\"}");
+    if (err != ESP_OK) return reply(req, "400 Bad Request", "{\"error\":\"give text (600 letters at most) or url\"}");
+    return reply(req, "200 OK", "{\"ok\":true}");
+}
+
+static esp_err_t on_music(httpd_req_t *req)
+{
+    cJSON *j = read_json(req);
+    char why[64] = "actions: play, next, pause, resume, stop";
+    esp_err_t err = radio(str_or_null(j, "action"), str_or_null(j, "query"), why, sizeof(why));
+    cJSON_Delete(j);
+    if (err == ESP_OK) return reply_json(req, radio_json());
+    char out[100];
+    snprintf(out, sizeof(out), "{\"error\":\"%s\"}", why);
+    return reply(req, err == ESP_ERR_INVALID_ARG ? "400 Bad Request" : "409 Conflict", out);
+}
+#endif
+
 static void restart_later(void *arg) { vTaskDelay(pdMS_TO_TICKS(500)); esp_restart(); }
 
 static esp_err_t on_restart(httpd_req_t *req)
@@ -284,7 +334,11 @@ static esp_err_t on_restart(httpd_req_t *req)
 static esp_err_t on_ota(httpd_req_t *req)
 {
     eye_stop();
-    esp_err_t r = facet_ota(req, "eyebot", reply);
+#if HAS_SOUND
+    char why[8];
+    radio("stop", "", why, sizeof(why));
+#endif
+    esp_err_t r = facet_ota(req, BOARD_PROJECT, reply);
     xTaskCreate(restart_later, "restart", 4096, NULL, 5, NULL);   // also when it failed: the camera is off
     return r;
 }
@@ -299,10 +353,10 @@ static esp_err_t on_options(httpd_req_t *req)
 void server_start(void)
 {
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
-    cfg.max_uri_handlers = 16;
+    cfg.max_uri_handlers = 18;
     cfg.max_open_sockets = 8;
     cfg.lru_purge_enable = true;
-    cfg.stack_size = 6144;
+    cfg.stack_size = HAS_SOUND ? 8192 : 6144;
     cfg.uri_match_fn = httpd_uri_match_wildcard;
     httpd_handle_t h;
     if (httpd_start(&h, &cfg) != ESP_OK) { ESP_LOGE(TAG, "couldn't start the web server"); return; }
@@ -311,11 +365,18 @@ void server_start(void)
         { .uri = "/capture", .method = HTTP_GET, .handler = on_capture },
         { .uri = "/stream", .method = HTTP_GET, .handler = on_stream },
         { .uri = "/api/info", .method = HTTP_GET, .handler = on_info },
+#if HAS_SOUND
+        { .uri = "/api/say", .method = HTTP_POST, .handler = on_say },
+        { .uri = "/api/music", .method = HTTP_POST, .handler = on_music },
+#endif
         { .uri = "/*", .method = HTTP_OPTIONS, .handler = on_options },
     };
     for (size_t i = 0; i < sizeof(open) / sizeof(*open); i++) httpd_register_uri_handler(h, &open[i]);
     const httpd_uri_t guarded[] = {
         { .uri = "/api/camera", .method = HTTP_POST, .handler = pin_guard, .user_ctx = on_camera },
+#if HAS_SOUND
+        { .uri = "/api/sound", .method = HTTP_POST, .handler = pin_guard, .user_ctx = on_sound },
+#endif
         { .uri = "/api/device", .method = HTTP_POST, .handler = pin_guard, .user_ctx = on_device },
         { .uri = "/api/pin", .method = HTTP_POST, .handler = pin_guard, .user_ctx = on_pin },
         { .uri = "/api/wifi", .method = HTTP_POST, .handler = pin_guard, .user_ctx = on_wifi },

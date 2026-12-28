@@ -509,3 +509,125 @@ bool told_room(const char *text, const char *rooms, char *out, size_t n)
     }
     return false;
 }
+
+// ---- was that for me? (web/eyebot.js calledBy; tests/called.json for both) ----------------------
+#define CALL_WORDS 48
+#define CALL_KEY 48
+static void plain_word(const char *w, size_t n, char *out)
+{
+    size_t k = 0;
+    for (size_t i = 0; i < n && k < CALL_KEY - 1; i++) if (isalnum((unsigned char)w[i])) out[k++] = tolower((unsigned char)w[i]);
+    out[k] = 0;
+    if (!strcmp(out, "mister")) strcpy(out, "mr");
+    else if (!strcmp(out, "missus")) strcpy(out, "mrs");
+    else if (!strcmp(out, "doctor")) strcpy(out, "dr");
+}
+// As it sounds: "Viktor" and "Victor" are one, and so are "ED-E" and "Eddie".
+static void sound_of(const char *s, char *out)
+{
+    size_t k = 0;
+    for (; *s; s++) {
+        char c = *s == 'k' || *s == 'q' ? 'c' : *s;
+        if (c == 'p' && s[1] == 'h') { c = 'f'; s++; }
+        if (!k || out[k - 1] != c) out[k++] = c;
+    }
+    size_t e = k;
+    while (e && strchr("iey", out[e - 1])) e--;
+    if (e < k) out[e++] = 'i';
+    out[e] = 0;
+}
+static bool near_name(const char *a, const char *b)       // the same, or one letter off in a long name
+{
+    char sa[CALL_KEY * 2], sb[CALL_KEY * 2];
+    sound_of(a, sa);
+    sound_of(b, sb);
+    if (!strcmp(sa, sb)) return true;
+    int la = strlen(a), lb = strlen(b), i = 0, j = 0, off = 0;
+    if ((la < lb ? la : lb) < 7 || abs(la - lb) > 1) return false;
+    while (i < la && j < lb) {
+        if (a[i] == b[j]) { i++; j++; continue; }
+        if (++off > 1) return false;
+        if (la >= lb) i++;
+        if (lb >= la) j++;
+    }
+    return off + (la - i) + (lb - j) <= 1;
+}
+typedef struct { char key[CALL_KEY]; int n; bool first; } way_t;
+static bool said_name(char (*w)[CALL_KEY], int from, int len, int n, const way_t *ways, int nw, bool last)
+{
+    if (from < 0 || from + len > n) return false;
+    char all[CALL_KEY] = "";
+    for (int i = 0; i < len; i++) strlcat(all, w[from + i], sizeof(all));
+    for (int i = 0; i < nw; i++) if (!(last && ways[i].first) && len <= ways[i].n + 1 && near_name(all, ways[i].key)) return true;
+    return false;
+}
+
+char *called_by(const char *text, const char *const *names, int nn)
+{
+    static const char *const LEAD[] = { "hey", "hay", "hi", "ok", "okay", "yo", "hello", "so", "um", "uh", "oh", "well", "excuse",
+                                        "me", "alright", "good", "morning", "afternoon", "evening" };
+    static const char *const TITLE[] = { "mr", "mrs", "ms", "miss", "dr", "the" };
+    struct { char w[CALL_WORDS][CALL_KEY]; const char *at[CALL_WORDS], *end[CALL_WORDS]; way_t ways[24]; } *t = calloc(1, sizeof(*t));
+    if (!t) return NULL;
+    int n = 0, nw = 0, most = 1;
+    for (const char *p = text; *p; ) {
+        while (*p && isspace((unsigned char)*p)) p++;
+        const char *e = p;
+        while (*e && !isspace((unsigned char)*e)) e++;
+        if (e == p) break;
+        int k = n < CALL_WORDS ? n : CALL_WORDS - 1;
+        if (n == CALL_WORDS) {                // a long one: its start and its end count
+            memmove(t->w[CALL_WORDS / 2], t->w[CALL_WORDS / 2 + 1], (CALL_WORDS / 2 - 1) * CALL_KEY);
+            memmove(t->at + CALL_WORDS / 2, t->at + CALL_WORDS / 2 + 1, (CALL_WORDS / 2 - 1) * sizeof(*t->at));
+            memmove(t->end + CALL_WORDS / 2, t->end + CALL_WORDS / 2 + 1, (CALL_WORDS / 2 - 1) * sizeof(*t->end));
+        }
+        plain_word(p, e - p, t->w[k]);
+        if (t->w[k][0]) { t->at[k] = p; t->end[k] = e; n = k + 1; }
+        else if (n == CALL_WORDS) n--;
+        p = e;
+    }
+    for (int i = 0; i < nn; i++) {
+        char w[6][CALL_KEY];
+        int k = 0;
+        for (const char *p = names[i] ? names[i] : ""; *p && k < 6; ) {
+            while (*p && isspace((unsigned char)*p)) p++;
+            const char *e = p;
+            while (*e && !isspace((unsigned char)*e)) e++;
+            if (e == p) break;
+            plain_word(p, e - p, w[k]);
+            if (w[k][0]) k++;
+            p = e;
+        }
+        if (!k) continue;
+        bool title = false;
+        for (size_t x = 0; x < sizeof(TITLE) / sizeof(*TITLE); x++) title |= !strcmp(w[0], TITLE[x]);
+        for (int from = 0; from <= (k > 1 && title) && nw < 24; from++) {      // "Mr. House", "House, …"
+            way_t *y = &t->ways[nw++];
+            for (int x = from; x < k; x++) strlcat(y->key, w[x], CALL_KEY);
+            y->n = k - from;
+            y->first = from > 0;
+        }
+        if (k + 1 > most) most = k + 1;
+    }
+    char *out = NULL;
+    for (int i = 0; i <= 3 && i < n && !out; i++) {
+        for (int len = most; len > 0 && !out; len--) if (said_name(t->w, i, len, n, t->ways, nw, false)) {
+            const char *p = t->end[i + len - 1];
+            while (*p && !(*p & 0x80) && !isalnum((unsigned char)*p)) p++;
+            out = strdup(p);
+        }
+        bool lead = false;
+        for (size_t x = 0; x < sizeof(LEAD) / sizeof(*LEAD); x++) lead |= !strcmp(t->w[i], LEAD[x]);
+        if (!lead) break;
+    }
+    // At the end, set off by a comma: not "paint the house".
+    for (int len = most < n - 1 ? most : n - 1; len > 0 && !out; len--) {
+        const char *b = t->end[n - len - 1];
+        if (!strchr(",;:-", b[-1]) || !said_name(t->w, n - len, len, n, t->ways, nw, true)) continue;
+        while (b > text && strchr(" ,;:-", b[-1])) b--;
+        out = strndup(text, b - text);
+    }
+    free(t);
+    if (out) for (size_t e = strlen(out); e && isspace((unsigned char)out[e - 1]); ) out[--e] = 0;
+    return out;
+}

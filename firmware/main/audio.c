@@ -13,6 +13,7 @@
 #include "freertos/task.h"
 #include "freertos/ringbuf.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "esp_heap_caps.h"
 #include "esp_codec_dev.h"
 #include "bsp/esp-bsp.h"
@@ -37,6 +38,7 @@ static int16_t *s_rec;
 static volatile size_t s_rec_len;
 static volatile float s_level, s_bright, s_mic_level, s_mic_db = -100;
 static float s_gain = BOOST;
+static volatile int64_t s_here_at;      // this speaker last said something
 static vad_t s_vad;
 static volatile bool s_listening;
 static volatile listen_result_t s_listen = LISTEN_IDLE;
@@ -70,6 +72,14 @@ static void player_task(void *arg)
         float b, target = envelope(mono, n, &b);
         s_level += (target - s_level) * (target > s_level ? 0.6f : 0.25f);   // same feel as the web
         s_bright += (b - s_bright) * 0.2f;
+        if (remote_takes(brain_there())) {               // out of an EyeBot, at this same pace; silence here
+            remote_play(mono, n);
+            vRingbufferReturnItem(s_play, mono);
+            memset(stereo, 0, n * 4);
+            esp_codec_dev_write(s_spk, stereo, n * 4);
+            continue;
+        }
+        s_here_at = esp_timer_get_time();
         int peak = 1;
         for (int i = 0; i < n; i++) { int a = abs(mono[i]); if (a > peak) peak = a; }
         float want = fminf(BOOST, CEILING / peak);
@@ -196,11 +206,14 @@ void audio_play(const int16_t *pcm, size_t samples)
 
 void audio_stop_playback(void)
 {
+    remote_hush();
     s_flush = true;                    // player drops whatever is still queued
     size_t got;
     void *item;
     while ((item = xRingbufferReceiveUpTo(s_play, &got, 0, PLAY_BUF_BYTES))) vRingbufferReturnItem(s_play, item);
 }
+
+bool audio_here_within(int ms) { return s_here_at && esp_timer_get_time() - s_here_at < ms * 1000LL; }
 
 bool audio_is_playing(void)
 {

@@ -245,6 +245,12 @@ without the programmer board, use a USB-to-serial adapter:
 
 The adapter's signals must be 3.3 V. The white light is on GPIO4 and the red one on GPIO33, both on the board.
 
+## EyeBot with sound: Waveshare ESP32-S3-CAM
+
+Everything is on the board, so it only needs USB-C (either flashes it) and its speaker plugged in. BOOT is the talk button (hold it);
+PWR switches the music on or off with a tap, and the board off when held. **Check a battery's polarity before plugging it in**:
+only boards marked V1.1 survive a reversed one.
+
 ## Facet board, and camera station
 
 The Waveshare AMOLED unit needs only USB-C: its screen, microphones, speaker, motion sensor and card slot are

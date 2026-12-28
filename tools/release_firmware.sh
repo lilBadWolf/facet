@@ -61,3 +61,20 @@ cat > "$ROOT/web/firmware/eyebot-manifest.json" <<EOF
 }
 EOF
 echo "Published web/firmware/eyebot.bin ($VERSION)"
+
+# The EyeBot with a speaker and microphones (Waveshare ESP32-S3-CAM), built apart from the other's.
+S3="-B build-s3 -D SDKCONFIG=build-s3/sdkconfig -D IDF_TARGET=esp32s3"
+IDF_TARGET=esp32s3 idf.py $S3 build
+IDF_TARGET=esp32s3 idf.py $S3 merge-bin -o eyebot-s3-merged.bin
+cp build-s3/eyebot-s3-merged.bin "$ROOT/web/firmware/eyebot-s3.bin"
+cat > "$ROOT/web/firmware/eyebot-s3-manifest.json" <<EOF
+{
+  "name": "EyeBot (with sound)",
+  "version": "$VERSION",
+  "new_install_prompt_erase": true,
+  "builds": [
+    { "chipFamily": "ESP32-S3", "parts": [ { "path": "eyebot-s3.bin", "offset": 0 } ] }
+  ]
+}
+EOF
+echo "Published web/firmware/eyebot-s3.bin ($VERSION)"

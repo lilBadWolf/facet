@@ -13,6 +13,7 @@
 #include "esp_wifi.h"
 #include "mdns.h"
 #include "nvs.h"
+#include "board.h"
 #include "eyebot.h"
 
 static const char *TAG = "net";
@@ -85,8 +86,7 @@ void dev_host(char *out, size_t len)
     while (k && slug[k - 1] == '-') k--;
     slug[k] = 0;
     if (!k) strlcpy(out, s_default_host, len);
-    else if (strstr(slug, "eyebot")) strlcpy(out, slug, len);   // "EyeBot 8008" -> eyebot-8008
-    else snprintf(out, len, "%s-eyebot", slug);
+    else strlcpy(out, slug, len);                 // "ED-E" -> ed-e
 }
 
 static void trimmed(char *dst, size_t len, const char *src)
@@ -142,7 +142,8 @@ void net_announce(void)
     static bool added;
     eye_settings_t cs;
     eye_settings(&cs);
-    const char *caps = cs.motion ? "camera,stream,rtsp,motion" : "camera,stream,rtsp";
+    const char *caps = HAS_SOUND ? (cs.motion ? "camera,stream,rtsp,motion,speaker,mic" : "camera,stream,rtsp,speaker,mic")
+                                 : (cs.motion ? "camera,stream,rtsp,motion" : "camera,stream,rtsp");
     mdns_txt_item_t txt[] = {
         { "kind", "camera" }, { "room", s_room }, { "caps", caps }, { "desc", s_desc },
         { "snap", "/capture" }, { "api", "1" }, { "facet", cs.facet },   // whom it belongs to

@@ -23,6 +23,7 @@ int16_t *audio_record_stop(size_t *samples);
 void audio_play(const int16_t *pcm, size_t samples);
 void audio_stop_playback(void);
 bool audio_is_playing(void);
+bool audio_here_within(int ms);  // this speaker (not an EyeBot's) was talking this lately
 float audio_level(void);        // 0..1 envelope of what is playing now (lip-sync)
 float audio_brightness(void);   // 0..1 spectral brightness proxy (ee vs oo)
 float audio_mic_level(void);    // 0..1 while recording
@@ -119,6 +120,10 @@ typedef enum { ST_IDLE, ST_LISTENING, ST_THINKING, ST_SPEAKING, ST_OFFLINE } fac
 
 esp_err_t brain_init(void);
 void brain_voice_turn(int16_t *pcm, size_t samples);   // takes ownership of pcm
+// Something said at the EyeBot (remote.c); takes pcm. button: its talk button was held. main: it's this
+// Facet that answers when the EyeBot itself is called.
+void brain_there_turn(int16_t *pcm, size_t samples, bool button, bool main);
+bool brain_there(void);               // what's being said answers someone at the EyeBot
 // Can the board reach its model servers ({servers: [{jobs, url, status?, ms?, error?}]}), or the
 // one given ({checked: {…}})? Blocks up to ~10 s a server, and needs a stack fit for TLS.
 cJSON *brain_check(const char *base_url, const char *api_key);
@@ -143,6 +148,9 @@ void ui_wake(void);                    // main.c: wake up and greet
 void ui_wake_quiet(void);              // main.c: wake up without a greeting (something else is about to be said)
 void ui_follow_up(void);               // main.c: a reply ended in a question; listen for the answer
 bool ends_with_question(const char *text);   // text.c
+// "Hey House, what's the time?" -> "what's the time?", the name alone -> "", not said to any of
+// these names -> NULL (malloc'd). Like web/eyebot.js calledBy.
+char *called_by(const char *text, const char *const *names, int nn);
 
 // ---- face (face.c) ---------------------------------------------------------------
 esp_err_t face_init(void);
@@ -206,6 +214,19 @@ const char *dev_gifs(void);           // GIFs it may show: "g", "pg", "pg-13", "
 esp_err_t dev_set_gifs(const char *rating);
 const char *dev_servers(void);        // this board's model server list (JSON), NULL: the pack's servers
 esp_err_t dev_set_servers(const char *json);   // NULL or "" clears it
+const char *dev_eyebot(void);         // the EyeBot it listens and speaks through (JSON, remote.c), NULL: none
+esp_err_t dev_set_eyebot(const char *json);    // NULL clears it; an internal stack only
+// remote.c: listening and speaking through an EyeBot, like web/eyebot.js.
+void remote_start(void);
+esp_err_t remote_set(const cJSON *j);  // {"name", "url", "pin", "listen", "speak"}, any of them, or null for none; any task
+void remote_keep(void);               // main.c's button task (internal stack): writes that to flash
+cJSON *remote_info(void);             // for /api/info
+char *remote_use(const char *json);   // the tool eyebot_use chose: what the persona should know besides (malloc'd), or NULL
+const char *remote_name(void);        // the EyeBot's
+bool remote_connected(void);
+bool remote_takes(bool there);        // what's said now goes out there, not here. there: it answers someone there
+void remote_play(const int16_t *pcm, size_t samples);
+void remote_hush(void);
 const char *dev_tool_servers(void);   // this board's tool server list (JSON), NULL: the pack's tool server
 esp_err_t dev_set_tool_servers(const char *json);   // NULL or "" clears it
 #define DEV_PIN_MIN 4

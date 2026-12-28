@@ -2,12 +2,13 @@
 
 import "./keys.js";   // first: moves saved data from older key names
 import { Room, SMALLTALK_KEY, chatHeard, chatPrompt, chatOk } from "./room.js";
+import { EYEBOT_KEY, EyeBotLink, calledBy, eyebotSettings, setEyebot } from "./eyebot.js";
 import { WAKE_KEY, WakeWord, afterName, saysName, wakeSettings } from "./wakeword.js";
 import { PLACE_KEY, LOOKUP_EVERY, lookUpPlace, placeFromTools, placeOf } from "./place.js";
 import { Face, EXPRESSIONS } from "./face.js";
 import { Brain } from "./brain.js";
 import { toolLabel } from "./mcp.js";
-import { AudioIO } from "./audio.js";
+import { AudioIO, encodeWav } from "./audio.js";
 import { loadPack, onlyAvailable, loadSettings, saveSettings, adoptLegacyPicks } from "./store.js";
 import { sharedServers } from "./share.js";
 import { TTS_LABEL, modelFor, clones, noModelMessage } from "./voices.js";
@@ -151,7 +152,7 @@ brain.addEventListener("say", (e) => { endLookup(); if (showCaptions) caption(e.
 brain.addEventListener("stt", (e) => e.detail && status(`${brain.speaker || "You"}: “${e.detail}”`));
 // Idle lines play at their own share of the volume (Devices page), answers at the full volume.
 const idleShare = () => Math.min(1, Math.max(0, Number(localStorage.getItem("facet.idleVolume") ?? 1)));
-brain.addEventListener("audio", (e) => powered && audio.play(e.detail, pack.settings.tts.sample_rate, idleTurn && !hosting ? idleShare() : 1));
+brain.addEventListener("audio", (e) => powered && (toEyebot(), audio.play(e.detail, pack.settings.tts.sample_rate, idleTurn && !hosting ? idleShare() : 1)));
 brain.addEventListener("error", (e) => { status(e.detail, true); face.pulseGlitch(1); });
 brain.addEventListener("done", () => { endLookup(); idleWhenQuiet(); warmSoon(); });
 // Ready-made speech (greetings, idle lines, lookup lines): made a few seconds after things go
@@ -187,6 +188,10 @@ brain.addEventListener("say", (e) => { lastSaid = e.detail; });
 function followUp() {
   if (music.pending) { idleTurn = false; return; }   // it just introduced a song: the song comes next
   if (idleTurn) { idleTurn = false; return; }      // an idle line asks nobody in particular
+  if (answeringThere()) {                         // it was asked at the EyeBot: the answer comes from there
+    if (autoListen && endsWithQuestion(lastSaid)) thereUntil = Date.now() + 10000;
+    return;
+  }
   if (greetingCall || !autoListen || !powered || !audio.mic || typedLast || talking || !endsWithQuestion(lastSaid)) return;
   lastSaid = "";
   setTimeout(async () => {           // let the room go quiet after the last word
@@ -258,6 +263,51 @@ async function answerCall({ names, heard }) {
   }
   if (reply !== "cancel" && face.state === "listening") face.setState("idle");
 }
+
+// ---- through an EyeBot (eyebot.js) ---------------------------------------------------------------
+// One with a microphone and speaker: said to this Facet there (by its name, or with the talk button
+// held), it's answered there. Only while this Facet is awake.
+let thereTurn = null, thereUntil = 0, thereBegan = null;
+const eyebot = new EyeBotLink({ name: () => facetName(), onHeard: heardThere, onStart: (button) => {
+  if (button && audio.away && audio.playing) { brain.abort(); audio.stopPlayback(); }   // held while it speaks there: it stops
+  thereBegan = brain.abortCtl;
+} });
+const applyEyebot = () => eyebot.use(powered ? eyebotSettings() : null);
+const answeringThere = () => !!thereTurn && brain.abortCtl === thereTurn && eyebot.connected;
+function toEyebot() {
+  const speak = eyebotSettings()?.speak;
+  audio.away = eyebot.connected && (speak === "always" || (speak === "heard" && answeringThere())) ? (pcm, rate) => eyebot.say(pcm, rate) : null;
+}
+audio.onStop = () => eyebot.quiet();
+async function heardThere({ pcm, button, main }) {
+  if (!powered || talking || audio.vad) return;               // busy with someone here
+  const began = thereBegan, answer = !button && Date.now() < thereUntil + pcm.length / 24;
+  const wav = encodeWav(pcm, 24000), names = [brain.persona.name, brain.persona.id, ...(brain.persona.aliases || []), facetName()];
+  if (main) names.push(eyebotSettings()?.name);
+  let words;
+  try { words = await brain.transcribe(wav); } catch { return; }
+  if (!words || !powered || talking || audio.vad || brain.abortCtl !== began) return;   // or this microphone heard it as well
+  const rest = calledBy(words, names);
+  if (!button && !answer && (rest === null || names.some((n) => (audio.playing && !audio.away && saysName(lastSaid, n)) || saysName(room.words, n)))) return;
+  idleTimer.activity();
+  thereUntil = 0;
+  typedLast = idleTurn = greetingCall = false;
+  brain.abort(); audio.stopPlayback();
+  const said = rest === "" ? brain.greet(brain.persona.id) : brain.voiceTurn(wav, { words: rest ?? words });
+  thereTurn = brain.abortCtl;
+  await said;
+}
+// Changed by a tool (eyebot_use). Answers what the persona should know: it isn't always allowed to listen.
+brain.eyebotChange = async (d) => {
+  setEyebot(d);
+  applyEyebot();
+  if (!d || !eyebotSettings()?.listen) return "";
+  for (let i = 0; i < 30 && !eyebot.connected; i++) await new Promise((r) => setTimeout(r, 100));
+  return !eyebot.connected ? "It doesn't answer right now; it's tried again by itself."
+    : eyebot.why === "off" ? "But listening is switched off on that EyeBot: the user can switch it on at its dashboard (Sound)."
+    : eyebot.why === "pin" ? "But that EyeBot has a PIN: the user can enter it once on this Facet's Devices page (Listen through)."
+    : "";
+};
 
 // ---- replay: say the last reply (or greeting) again -----------------------------
 // Keeps the audio as it arrives, so a replay is instant and costs the model server nothing.
@@ -619,6 +669,7 @@ async function pollReminders() {
     if (r.ok) {
       const got = await r.json();
       brain.others = Array.isArray(got.others) ? got.others : [];
+      brain.eyebots = Array.isArray(got.eyebots) ? got.eyebots : [];
       room.setMates(got.mates);
       peopleElsewhere = Array.isArray(got.people) ? got.people : [];
       relayed.push(...(got.messages || []).filter((m) => m?.message));
@@ -663,6 +714,7 @@ function replay() {
   face.setState("speaking");
   if (last.expr) face.setExpression(last.expr);
   if (showCaptions) caption(last.text.join(" "), 8000);
+  toEyebot();
   for (const pcm of last.pcm) audio.play(pcm, pack.settings.tts.sample_rate);
   idleWhenQuiet();
 }
@@ -758,6 +810,7 @@ async function powerOn() {
     return;
   }
   powered = true;
+  applyEyebot();
   if (sleptAt && (bedtimeSleep || Date.now() - sleptAt > FRESH_AFTER)) brain.forgetConversation();
   sleptAt = 0;
   $("sleep").hidden = false;
@@ -799,6 +852,7 @@ function sleep(bedtime = false) {
   sleptAtBedtime = bedtime === true;
   sleptAt = Date.now();
   bedtimeSleep = sleptAtBedtime;
+  applyEyebot(); thereTurn = null; thereUntil = 0;
   talking = false; $("talk").classList.remove("on");
   brain.abort(); audio.stopPlayback(); audio.cancelListen(); audio.recording = false;
   if (!wakeWanted()) audio.disableMic();          // a name can wake it: the mic stays on for that
@@ -1261,6 +1315,7 @@ face.switchFx = localStorage.getItem("facet.switch") === "fade" ? "fade" : "swip
 face.reveal();             // the first sight of it fades up too
 const LOCAL = {
   [WAKE_KEY]: () => { wakeCfg = wakeSettings(); applyWake(); },   // the Pi's dashboard, Wake word
+  [EYEBOT_KEY]: () => applyEyebot(),
   "facet.volume": () => audio.setVolume(Number(localStorage.getItem("facet.volume") ?? 1)),
   [MUSIC_KEY]: () => { musicCfg = musicSettings(); deck.vol = musicCfg.volume; },
   "facet.captions": () => {

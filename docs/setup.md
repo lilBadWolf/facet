@@ -409,7 +409,7 @@ Later updates go over Wi-Fi, no USB:
 ```bash
 curl -X POST -H "X-Facet-Pin: <pin>" --data-binary @build/sensebot.bin http://sensebot-xxxx.local/api/ota
 ```
-The same works for an EyeBot (`build/eyebot.bin`, `/api/ota`); each refuses the other's image.
+The same works for an EyeBot (`build/eyebot.bin`, or `eyebot-s3.bin` for the one with sound, `/api/ota`); each refuses the other's image.
 An EyeBot from before Wi-Fi updates needs one last USB flash (`flash.py eyebot --app` keeps its
 Wi-Fi, PIN and name).
 

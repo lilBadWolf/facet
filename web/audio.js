@@ -30,6 +30,8 @@ export class AudioIO {
     this.bright = 0.5;
     // 0..1 slider position, shared by every page (face, Studio, gallery) via localStorage.
     this.volume = Number(localStorage.getItem("facet.volume") ?? 1);
+    this.away = null;             // (Int16Array, rate) => what's played now goes elsewhere (an EyeBot), silent here
+    this.onStop = null;           // playback was cut off
     this.lineShare = 1;           // the share of the volume the line playing now gets (idle lines: less)
   }
 
@@ -181,6 +183,7 @@ export class AudioIO {
   // Queue Int16 PCM for gapless playback. share: this chunk's share of the volume (0..1), set on
   // the volume gain for when it starts, so lip-sync (before the volume) still sees the full signal.
   play(int16, rate, share = 1) {
+    if (this.away) { this.away(int16, rate); share = 0; }
     const f = new Float32Array(int16.length);
     for (let i = 0; i < int16.length; i++) f[i] = int16[i] / 32768;
     const buf = this.ctx.createBuffer(1, f.length, rate);
@@ -197,6 +200,7 @@ export class AudioIO {
   }
 
   stopPlayback() {
+    this.onStop?.();
     for (const s of this.sources) { try { s.stop(); } catch { /* already stopped */ } }
     this.sources.clear();
     this.playhead = 0;

@@ -311,6 +311,7 @@ static void button_task(void *arg)
         was = down;
         if (KEY3 < 0) sleep_deep();
         net_keep();
+        remote_keep();
         dev_room_keep();                      // here for the internal stack: it writes flash
         vTaskDelay(pdMS_TO_TICKS(15));
     }
@@ -378,6 +379,7 @@ void app_main(void)
     tzset();
     esp_sntp_config_t sntp = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
     esp_netif_sntp_init(&sntp);
+    remote_start();   // the EyeBot it listens and speaks through, if one was chosen
     server_start();   // Studio's "Send to device"
     mark_good();
     wyoming_start();  // Home Assistant: an Assist device it can send announcements to

@@ -208,6 +208,27 @@
     </div>
   </section>
 
+  <section class="card" id="sec-eyebot" data-id="eyebot" data-w="4" data-min="3" hidden aria-labelledby="eyebot-title">
+    <h2 id="eyebot-title">Through an EyeBot</h2>
+    <p class="hint">Talk with this Facet in another room, through an EyeBot that has microphones and a speaker. You can also ask for it: "listen in the kitchen".</p>
+    <label class="f">Listen and speak through <select data-eb="pick"></select></label>
+    <p class="hint" data-eb="none" hidden>No EyeBot with a microphone and speaker is on the network (the tool server finds them).</p>
+    <div data-eb="more" hidden>
+      <label class="check"><input type="checkbox" data-eb="listen"> Listen through it</label>
+      <label class="f">Speak through it <select data-eb="speak">
+        <option value="heard">Only to answer someone there</option>
+        <option value="always">Always: everything it says</option>
+        <option value="never">Never: answer from here</option>
+      </select></label>
+      <div class="dev-row" data-eb="pinrow" hidden>
+        <label class="f">The EyeBot's PIN <input type="password" data-eb="pin" inputmode="numeric" maxlength="8" autocomplete="off"></label>
+        <button class="btn" type="button" data-eb="pinset">Set</button>
+      </div>
+      <p class="hint" data-eb="note"></p>
+      <div class="buttons"><button class="btn" type="button" data-eb="open">Its dashboard</button></div>
+    </div>
+  </section>
+
   <section class="card" id="sec-send" data-id="send" data-w="4" data-min="3" hidden aria-labelledby="send-title">
     <h2 id="send-title">Send personas</h2>
     <p class="hint">Puts the personas you tick on this Facet over Wi-Fi: faces, cloned voices, personalities, and this computer's

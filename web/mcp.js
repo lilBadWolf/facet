@@ -43,7 +43,10 @@ export class McpClient {
   // The text, and any pictures as data URLs (camera_look answers with one).
   async callToolParts(name, args, signal) {
     const r = await this.request("tools/call", { name, arguments: args || {} }, signal);
-    const parts = r.content || [];
+    // Changes to how this Facet itself works (eyebot_use: which EyeBot it speaks and listens through).
+    const own = (c) => c.type === "resource" && c.resource?.uri === "facet:eyebot";
+    const eyebot = (r.content || []).filter(own).map((c) => { try { return JSON.parse(c.resource.text); } catch { return undefined; } })[0];
+    const parts = (r.content || []).filter((c) => !own(c));
     const text = parts
       .map((c) => (c.type === "text" ? unwrapJsonString(c.text) : c.type === "image" ? "" : `[${c.type} content omitted]`))
       .filter((t, i) => t || parts[i].type !== "image")
@@ -51,7 +54,7 @@ export class McpClient {
     if (r.isError) throw new Error(text || `${name} failed`);
     const images = parts.filter((c) => c.type === "image" && c.data)
       .map((c) => `data:${c.mimeType || "image/jpeg"};base64,${c.data}`);
-    return { text, images };
+    return eyebot === undefined ? { text, images } : { text, images, eyebot };
   }
 
   close() {

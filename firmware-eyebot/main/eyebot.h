@@ -24,13 +24,15 @@ cJSON *net_wifi_json(void);
 void net_ip(char *out, size_t len);                             // "" when offline
 
 const char *dev_name(void);         // "EyeBot 1A2B" until named
-void dev_host(char *out, size_t len);   // eyebot-1a2b, or kitchen-eyebot
+void dev_host(char *out, size_t len);   // eyebot-1a2b, or kitchen for one named "Kitchen"
 const char *dev_room(void);
 const char *dev_desc(void);
 esp_err_t dev_set(const char *name, const char *room, const char *desc);   // NULL: unchanged
 const char *dev_pin(void);
 esp_err_t dev_set_pin(const char *pin);
 bool dev_text_ok(const char *s, size_t max, bool name);
+typedef enum { PIN_OK, PIN_WRONG, PIN_LOCKED } pin_result_t;
+pin_result_t pin_try(const char *got);   // server.c: five wrong in a row and it refuses everyone for a minute
 void net_announce(void);            // refresh the mDNS TXT records
 
 // ---- improv.c: Wi-Fi setup over the USB serial port (the web flasher) ----------------------
@@ -76,6 +78,7 @@ esp_err_t eye_apply(const cJSON *j);                   // partial update from th
 cJSON *eye_json(void);
 cJSON *motion_json(void);
 void motion_start(void);
+void resolve_local(const char *base, char *out, size_t len);   // http://x.local:1 -> http://<ip>:1
 
 // ---- server.c / rtsp.c ------------------------------------------------------------------------
 void server_start(void);

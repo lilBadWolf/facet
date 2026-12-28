@@ -1,6 +1,6 @@
 // Voice activity detection for "listen for the answer": after a reply that ends in a question,
 // the face listens without the button, waits for you to start talking, and stops once you've
-// gone quiet. firmware/main/vad.c is the same logic in C (keep the two in step).
+// gone quiet. firmware/common/vad.c is the same logic in C (keep the two in step).
 //
 // Feed it one 20 ms frame's loudness (dBFS) at a time. It learns the room's noise floor
 // while it waits, so it works with quiet and noisy rooms and any mic gain:

@@ -11,7 +11,9 @@ import { pageCards } from "./pagecards.js";
 import "./keys.js";   // first: moves saved data from older key names
 import { hostOf, deviceSettings, boardServers, sameServers, toolsMode, TOOLS_MODE_KEY } from "./servers.js";
 import { PLACE_KEY } from "./place.js";
-import { boardTools, sameTools } from "./toolservers.js";
+import { boardTools, sameTools, originOf, primaryTool } from "./toolservers.js";
+import { eyebotSettings, setEyebot } from "./eyebot.js";
+import { eyebotPicker } from "./eyebotpick.js";
 import { loadPack, loadSettings, saveSettings } from "./store.js";
 import { sharedServers } from "./share.js";
 import { Brain } from "./brain.js";
@@ -26,7 +28,7 @@ import { devicePicker } from "./devicepick.js";
 const $ = (id) => document.getElementById(id);
 const addr = () => $("dev-addr").value.trim();
 function say(text, err = false) { $("dev-msg").textContent = text; $("dev-msg").classList.toggle("err", err); }
-const SECTIONS = ["sec-servers", "sec-tools", "sec-send", "sec-name", "sec-levels", "sec-pin", "sec-fw", "sec-wifi", "sec-sd"];
+const SECTIONS = ["sec-eyebot", "sec-servers", "sec-tools", "sec-send", "sec-name", "sec-levels", "sec-pin", "sec-fw", "sec-wifi", "sec-sd"];
 
 const pack = await loadPack();
 const settings = loadSettings(pack);                         // the same settings as the face page
@@ -680,7 +682,19 @@ const toolChoice = serverChoice({
   hub: () => brain.toolServers, board: boardTools, same: sameTools,
   order: "toolOrder", fallback: "toolFallback", list: "tools", index: "tool",
 });
-function showChoices(info) { modelChoice.show(info); toolChoice.show(info); showToolsMode(info); }
+function showChoices(info) { modelChoice.show(info); toolChoice.show(info); showToolsMode(info); showEyebot(info); }
+
+// Listening and speaking through an EyeBot (eyebotpick.js): this computer keeps it here, a board on the board.
+const eyebotCard = eyebotPicker($("sec-eyebot"), { origin: () => originOf(primaryTool(settings)?.url), say, openUrl: (u) => openUrl(u) });
+function showEyebot(info) {
+  if (!info) { eyebotCard(eyebotSettings(), async (c) => setEyebot(c)); return; }
+  const a = addr();
+  eyebotCard(info.eyebot, async (c) => {              // undefined: firmware from before it
+    await deviceLevels(a, { eyebot: c });
+    if (c) await new Promise((r) => setTimeout(r, 1500));   // it connects: then it can say whether it may listen
+    return (await deviceInfo(a)).eyebot;
+  });
+}
 
 // Which tools the chat model gets on this device: all, the short list, or none. This computer
 // keeps it here (the face page takes it at once); a board keeps its own, set at once.
@@ -737,7 +751,7 @@ else { pickLocal(); if (canFind) picker.find(false).then(() => local && picker.c
 // its tab lists them (found on the Wi-Fi by the desktop app, or added by address) and opens that.
 const TAB_KEY = "facet.devices.tab", NODES_KEY = "facet.devices.nodes";
 const NODE_WORDS = {
-  eyebot: { title: "Your EyeBots", one: "EyeBot", hint: "ESP32-CAM cameras. Each one's dashboard has its live view, its room, which Facet it belongs to, its Wi-Fi and its firmware." },
+  eyebot: { title: "Your EyeBots", one: "EyeBot", hint: "Cameras: the ESP32-CAM, and the ESP32-S3-CAM, which also hears and speaks. Each one's dashboard has its live view, its room, which Facet it belongs to, its Wi-Fi and its firmware." },
   sensebot: { title: "Your SenseBots", one: "SenseBot", hint: "Sensor stations (radar, distance, climate, GPS). Each one's dashboard has its readings, its room, which Facet or EyeBot it belongs to, its Wi-Fi and its firmware." },
 };
 let nodeTab = "eyebot", nodesFound = [];

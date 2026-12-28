@@ -432,7 +432,7 @@ esp_err_t dev_set_pin(const char *pin)
 // as one string ("srv", "tsrv"). NULL when there's none: then the pack's servers.
 #define SRV_JSON_MAX 3000
 typedef struct { const char *key; char *json; bool read; } kept_t;
-static kept_t s_srv = { .key = "srv" }, s_tsrv = { .key = "tsrv" };
+static kept_t s_srv = { .key = "srv" }, s_tsrv = { .key = "tsrv" }, s_eyebot = { .key = "eyebot" };
 
 static const char *kept(kept_t *k)
 {
@@ -468,5 +468,7 @@ static esp_err_t keep(kept_t *k, const char *json)
 
 const char *dev_servers(void) { return kept(&s_srv); }
 esp_err_t dev_set_servers(const char *json) { return keep(&s_srv, json); }
+const char *dev_eyebot(void) { return kept(&s_eyebot); }
+esp_err_t dev_set_eyebot(const char *json) { return keep(&s_eyebot, json); }
 const char *dev_tool_servers(void) { return kept(&s_tsrv); }
 esp_err_t dev_set_tool_servers(const char *json) { return keep(&s_tsrv, json); }

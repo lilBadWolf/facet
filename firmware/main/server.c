@@ -183,6 +183,7 @@ static esp_err_t on_info(httpd_req_t *req)
     if (dev_rotation() < 0) cJSON_AddStringToObject(o, "rotation", "auto");    // which way the face is turned
     else cJSON_AddNumberToObject(o, "rotation", dev_rotation() * 90);
     cJSON_AddNumberToObject(o, "turned", face_turned_deg());
+    cJSON_AddItemToObject(o, "eyebot", remote_info());
     brain_servers_info(o);
     mcp_servers_info(o);
     // Why it last started (a surprise restart shows here: "panic", "brownout", "watchdog").
@@ -618,9 +619,9 @@ static esp_err_t on_device(httpd_req_t *req)
                 *il = cJSON_GetObjectItem(j, "idle"), *cp = cJSON_GetObjectItem(j, "captions"),
                 *fu = cJSON_GetObjectItem(j, "follow_up"), *sv = cJSON_GetObjectItem(j, "servers"),
                 *st = cJSON_GetObjectItem(j, "small_talk"), *mv = cJSON_GetObjectItem(j, "moves"), *tl = cJSON_GetObjectItem(j, "tools"), *tm = cJSON_GetObjectItem(j, "tools_mode"),
-                *ro = cJSON_GetObjectItem(j, "rotation");
+                *ro = cJSON_GetObjectItem(j, "rotation"), *eb = cJSON_GetObjectItem(j, "eyebot");
     int fade = !t ? -1 : !cJSON_IsString(t) ? 2 : !strcmp(t->valuestring, "fade") ? 1 : !strcmp(t->valuestring, "swipe") ? 0 : 2;
-    esp_err_t err = !j || (!cJSON_IsNumber(v) && !cJSON_IsNumber(b) && !t && !rm && !lc && !gf && !iv && !il && !cp && !fu && !st && !mv && !sv && !tl && !tm && !ro) ? ESP_ERR_INVALID_ARG
+    esp_err_t err = !j || (!cJSON_IsNumber(v) && !cJSON_IsNumber(b) && !t && !rm && !lc && !gf && !iv && !il && !cp && !fu && !st && !mv && !sv && !tl && !tm && !ro && !eb) ? ESP_ERR_INVALID_ARG
         : (cJSON_IsNumber(v) || cJSON_IsNumber(b) || t) ? dev_set(cJSON_IsNumber(v) ? v->valueint : -1, cJSON_IsNumber(b) ? b->valueint : -1, fade)
         : ESP_OK;
     if (err == ESP_OK && rm) err = cJSON_IsString(rm) ? dev_set_room(rm->valuestring) : ESP_ERR_INVALID_ARG;
@@ -632,6 +633,7 @@ static esp_err_t on_device(httpd_req_t *req)
     if (err == ESP_OK && fu) err = cJSON_IsBool(fu) ? dev_set_flag(DEV_FOLLOW_UP, cJSON_IsTrue(fu)) : ESP_ERR_INVALID_ARG;
     if (err == ESP_OK && st) err = cJSON_IsBool(st) ? dev_set_flag(DEV_SMALLTALK, cJSON_IsTrue(st)) : ESP_ERR_INVALID_ARG;
     if (err == ESP_OK && mv) err = cJSON_IsBool(mv) ? dev_set_flag(DEV_MOVES, cJSON_IsTrue(mv)) : ESP_ERR_INVALID_ARG;
+    if (err == ESP_OK && eb) err = remote_set(eb);
     if (err == ESP_OK && sv) err = brain_set_servers(sv);
     if (err == ESP_OK && tl) err = mcp_set_servers(tl);
     if (err == ESP_OK && tm) {
@@ -646,7 +648,7 @@ static esp_err_t on_device(httpd_req_t *req)
     bool mv_on = err == ESP_OK && cJSON_IsTrue(mv);
     cJSON_Delete(j);
     if (err == ESP_ERR_INVALID_ARG)
-        return reply(req, "400 Bad Request", "{\"error\":\"volume and idle_volume are 0..100, brightness 10..100, transition swipe or fade, room up to 24 letters, digits, spaces and . _ ' -, location up to 63 characters, gifs g, pg, pg-13, r or off, idle lines every 1..240 minutes with quiet hours as HH:MM, captions, follow_up, small_talk and moves true or false, servers up to 4 of {url: http(s)://…, key, chat, stt, tts}, tools up to 4 of {url: http(s)://…, key}, tools_mode all, few or none, rotation auto, 0, 90, 180 or 270\"}");
+        return reply(req, "400 Bad Request", "{\"error\":\"volume and idle_volume are 0..100, brightness 10..100, transition swipe or fade, room up to 24 letters, digits, spaces and . _ ' -, location up to 63 characters, gifs g, pg, pg-13, r or off, idle lines every 1..240 minutes with quiet hours as HH:MM, captions, follow_up, small_talk and moves true or false, servers up to 4 of {url: http(s)://…, key, chat, stt, tts}, tools up to 4 of {url: http(s)://…, key}, tools_mode all, few or none, rotation auto, 0, 90, 180 or 270, eyebot null or {name, url: http://…, pin, listen, speak: heard, always or never}\"}");
     if (err != ESP_OK) return reply(req, "500 Internal Server Error", "{\"error\":\"couldn't save it\"}");
     char out[224];
     snprintf(out, sizeof(out), "{\"volume\":%d,\"idle_volume\":%d,\"brightness\":%d,\"transition\":\"%s\",\"room\":\"%s\",\"gifs\":\"%s\"}",

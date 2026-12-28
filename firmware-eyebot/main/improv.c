@@ -1,14 +1,20 @@
 // Wi-Fi setup over USB: the Improv serial protocol (https://www.improv-wifi.com/serial/), the
 // same as the Facet board. After flashing, the browser flasher (ESP Web Tools) asks for a network
-// and sends it here over the board's USB-serial adapter (UART0, 115200, shared with the log).
+// and sends it here over the board's USB-serial adapter (UART0, 115200, shared with the log), or the
+// ESP32-S3's own USB.
 // The camera tries the network first and keeps it only once it has joined.
 //
 // Packet: "IMPROV" | version 1 | type | length | data… | checksum (sum of all bytes before it).
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "board.h"
+#if HAS_SOUND
+#include "driver/usb_serial_jtag.h"
+#else
 #include "driver/uart.h"
 #include "driver/uart_vfs.h"
+#endif
 #include "esp_app_desc.h"
 #include "esp_log.h"
 #include "esp_wifi.h"
@@ -34,7 +40,11 @@ static void send(uint8_t type, const uint8_t *data, uint8_t len)
     for (int i = 0; i < 9 + len; i++) sum += p[i];
     p[9 + len] = sum;
     p[10 + len] = '\n';
+#if HAS_SOUND
+    usb_serial_jtag_write_bytes(p, 11 + len, pdMS_TO_TICKS(100));
+#else
     uart_write_bytes(PORT, p, 11 + len);   // whole packets: the log can't land inside one
+#endif
 }
 
 static void send_byte(uint8_t type, uint8_t v) { send(type, &v, 1); }
@@ -114,7 +124,7 @@ static void rpc(const uint8_t *d, uint8_t len)
         break;
     case C_INFO: {
         const esp_app_desc_t *app = esp_app_get_description();
-        const char *s[] = { "EyeBot", app->version, "ESP32", dev_name() };
+        const char *s[] = { "EyeBot", app->version, BOARD_CHIP, dev_name() };
         send_result(C_INFO, s, 4);
         break;
     }
@@ -132,7 +142,11 @@ static void improv_task(void *arg)
     int n = 0;
     for (;;) {
         uint8_t c;
+#if HAS_SOUND
+        if (usb_serial_jtag_read_bytes(&c, 1, portMAX_DELAY) != 1) continue;
+#else
         if (uart_read_bytes(PORT, &c, 1, portMAX_DELAY) != 1) continue;
+#endif
         if (n < 6) {
             if (c == "IMPROV"[n]) buf[n++] = c;
             else n = (c == 'I') ? (buf[0] = c, 1) : 0;
@@ -152,6 +166,13 @@ static void improv_task(void *arg)
 
 void improv_start(void)
 {
+#if HAS_SOUND
+    usb_serial_jtag_driver_config_t cfg = { .rx_buffer_size = 512, .tx_buffer_size = 512 };
+    if (usb_serial_jtag_driver_install(&cfg) != ESP_OK) {
+        ESP_LOGW(TAG, "USB unavailable: no Wi-Fi setup over USB");
+        return;
+    }
+#else
     // The console's UART, driven by the driver from now on, so log lines and Improv packets
     // each go out whole.
     if (uart_driver_install(PORT, 512, 1024, 0, NULL, 0) != ESP_OK) {
@@ -159,5 +180,6 @@ void improv_start(void)
         return;
     }
     uart_vfs_dev_use_driver(PORT);
+#endif
     xTaskCreate(improv_task, "improv", 3584, NULL, 3, NULL);
 }

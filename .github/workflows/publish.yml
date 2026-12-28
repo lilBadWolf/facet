@@ -140,6 +140,37 @@ jobs:
             ]
           }
           EOF
+      # The EyeBot with a speaker and microphones (Waveshare ESP32-S3-CAM): the same firmware, its own build.
+      - uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v5.5.2
+          target: esp32s3
+          path: firmware-eyebot
+          command: idf.py -B build-s3 -D SDKCONFIG=build-s3/sdkconfig build && idf.py -B build-s3 -D SDKCONFIG=build-s3/sdkconfig merge-bin -o eyebot-s3-merged.bin
+      - name: EyeBot (with sound) image and flasher manifest
+        run: |
+          VERSION="$(cat firmware/version.txt)"
+          B=firmware-eyebot/build-s3
+          cp $B/eyebot-s3-merged.bin out/eyebot-s3.bin
+          cp $B/bootloader/bootloader.bin out/eyebot-s3-bootloader.bin
+          cp $B/partition_table/partition-table.bin out/eyebot-s3-partition-table.bin
+          cp $B/ota_data_initial.bin out/eyebot-s3-ota_data_initial.bin
+          cp $B/eyebot-s3.bin out/eyebot-s3-app.bin
+          cat > out/eyebot-s3-manifest.json <<EOF
+          {
+            "name": "EyeBot (with sound)",
+            "version": "$VERSION",
+            "new_install_prompt_erase": true,
+            "builds": [
+              { "chipFamily": "ESP32-S3", "parts": [
+                { "path": "eyebot-s3-bootloader.bin", "offset": 0 },
+                { "path": "eyebot-s3-partition-table.bin", "offset": 32768 },
+                { "path": "eyebot-s3-ota_data_initial.bin", "offset": 61440 },
+                { "path": "eyebot-s3-app.bin", "offset": 131072 }
+              ] }
+            ]
+          }
+          EOF
       # The SenseBot sensor stations (ESP32-C3 Super Mini): their image and flasher manifest.
       - uses: espressif/esp-idf-ci-action@v1
         with:
@@ -266,8 +297,9 @@ jobs:
           TAG="app-v$(node -p "require('./desktop/src-tauri/tauri.conf.json').version")"
           cp firmware-out/facet.bin "firmware-out/facet-esp32s3-${TAG#app-}.bin"
           cp firmware-out/eyebot.bin "firmware-out/eyebot-esp32cam-${TAG#app-}.bin"
+          cp firmware-out/eyebot-s3.bin "firmware-out/eyebot-esp32s3-${TAG#app-}.bin"
           cp firmware-out/sensebot.bin "firmware-out/sensebot-esp32c3-${TAG#app-}.bin"
           cp firmware-out/facet-round.bin "firmware-out/facet-round-esp32s3-${TAG#app-}.bin"
           gh release upload "$TAG" "firmware-out/facet-esp32s3-${TAG#app-}.bin" "firmware-out/facet-round-esp32s3-${TAG#app-}.bin" "firmware-out/eyebot-esp32cam-${TAG#app-}.bin" \
-            "firmware-out/sensebot-esp32c3-${TAG#app-}.bin" \
+            "firmware-out/eyebot-esp32s3-${TAG#app-}.bin" "firmware-out/sensebot-esp32c3-${TAG#app-}.bin" \
             --repo "$GITHUB_REPOSITORY" --clobber

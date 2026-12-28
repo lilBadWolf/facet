@@ -164,6 +164,22 @@
     <p class="muted" id="motionInfo"></p>
   </section>
 
+  <section class="card" id="s-sound" data-id="sound" data-w="4" data-min="3" hidden>
+    <h2>Sound <span class="note" id="soundNote"></span></h2>
+    <label class="check"><input type="checkbox" data-snd="listen"> Let Facets listen here</label>
+    <p class="muted" style="margin-top:-4px">Off until you switch it on. While it's on the small light on the board is lit, and
+      what's said in this room goes to the Facets named below. Each one answers only when it's called by name, or while the talk button (BOOT) is held.</p>
+    <div class="meter"><div id="micMeter"></div></div>
+    <p class="muted" id="soundFacets"></p>
+    <label class="range">Speaker <output data-sndfor="volume"></output><input type="range" min="0" max="100" step="5" data-snd="volume"></label>
+    <label class="range">Music, as a share of that <output data-sndfor="music_volume"></output><input type="range" min="0" max="100" step="5" data-snd="music_volume"></label>
+    <label>Play music <input id="musicQuery" maxlength="80" placeholder="an artist, a song, or empty for anything"></label>
+    <div class="row"><button class="btn main" id="musPlay">Play</button><button class="btn" id="musPause">Pause</button><button class="btn" id="musNext">Next</button><button class="btn" id="musStop">Stop</button></div>
+    <p class="muted" id="musicNow"></p>
+    <label>Say something <input id="sayText" maxlength="400" placeholder="Dinner's ready"></label>
+    <div class="row"><button class="btn main" id="sayBtn">Say it</button></div>
+  </section>
+
   <section class="card" id="s-links" data-id="links" data-w="4" data-min="3">
     <h2>Watch it elsewhere</h2>
     <div class="kv">
@@ -209,6 +225,15 @@
     <p class="muted">The room decides which Facets hear about movement here.</p>
   </details>
 
+  <details class="sec" id="d-speech" hidden>
+    <summary><h2>Announcement voice</h2></summary>
+    <label>Speech server <input type="url" data-snd="speech" maxlength="120" placeholder="http://192.168.1.10:8880"></label>
+    <label>Model <input data-snd="speech_model" maxlength="63"></label>
+    <label>Voice <input data-snd="speech_voice" maxlength="47"></label>
+    <label>Key, if it needs one <input type="password" data-snd="speech_key" maxlength="127" autocomplete="off"></label>
+    <p class="muted">For what's typed under Sound and what the tool server announces here. Facets that speak through this EyeBot use their own voices.</p>
+  </details>
+
   <details class="sec" id="d-wifi">
     <summary><h2>Wi-Fi</h2><span class="note" id="wifiNote"></span></summary>
     <div class="kv" id="wifiNow"></div>
@@ -234,7 +259,7 @@
 
 <script>
 const $ = id => document.getElementById(id);
-let info = null, playing = false, editing = false;
+let cards = null, info = null, playing = false, editing = false;
 document.documentElement.classList.toggle('embed', new URLSearchParams(location.search).has('embed'));
 
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2500); }
@@ -326,6 +351,26 @@ function fillCam(c) {
   $('facetRow').hidden = !('facet' in c);   // nor a Facet of its own
 }
 
+// The board with a speaker and microphones; the others have no Sound card.
+function fillSound(s) {
+  if ($('s-sound').hidden === !!s) { $('s-sound').hidden = $('d-speech').hidden = !s; cards?.pack(); }
+  if (!s) return;
+  for (const el of document.querySelectorAll('[data-snd]')) {
+    const key = el.dataset.snd;
+    if (key === 'speech_key') el.placeholder = s.speech_has_key ? 'saved' : '';
+    else if (el !== document.activeElement) { if (el.type === 'checkbox') el.checked = !!s[key]; else el.value = s[key]; }
+  }
+  for (const o of document.querySelectorAll('[data-sndfor]')) o.textContent = document.querySelector(`[data-snd="${o.dataset.sndfor}"]`).value + '%';
+  const m = s.music || {};
+  $('soundNote').textContent = !s.ok ? 'not working' : s.speaking ? 'speaking' : s.listen ? (s.hearing ? 'hears someone' : 'listening') : 'not listening';
+  $('micMeter').style.width = s.listen ? Math.max(0, Math.min(100, (s.mic_db + 75) * 1.7)) + '%' : '0';
+  $('soundFacets').textContent = s.facets.length ? 'Connected: ' + s.facets.map(f => f.name + (f.listens ? '' : ' (speaks only)')).join(', ') + '.'
+    : 'No Facet uses it yet. Choose it on a Facet\u2019s Devices page, or ask one to listen here.';
+  $('musicNow').textContent = !m.on ? 'No music.' : (m.paused ? 'Paused: ' : 'Playing: ') + [m.title, m.artist].filter(Boolean).join(' by ');
+  $('musPause').textContent = m.paused ? 'Resume' : 'Pause';
+  for (const b of ['musPause', 'musNext', 'musStop']) $(b).disabled = !m.on;
+}
+
 function ago(s) { return s < 0 ? 'never' : s < 60 ? `${s} s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`; }
 function since(s) { return ago(s).replace(' ago', ''); }
 
@@ -340,6 +385,7 @@ function render() {
   $('mjpegUrl').textContent = `http://${location.host}/stream`;
   $('snapUrl').textContent = `http://${location.host}/capture`;
   fillCam(i.camera);
+  fillSound(i.sound);
   if (!i.camera.ok) $('fps').textContent = 'The camera isn\'t working: check its ribbon cable and power, then restart.';
   const m = i.motion, b = $('motionBadge');
   const state = !m.enabled ? 'off' : m.moving ? 'Movement' : m.occupied ? 'Someone was here' : 'Still';
@@ -395,6 +441,21 @@ for (const el of document.querySelectorAll('[data-cam]')) {
     catch (e) { toast(e.message); refresh(); }
   });
 }
+for (const el of document.querySelectorAll('[data-snd]')) {
+  const key = el.dataset.snd, out = document.querySelector(`[data-sndfor="${key}"]`);
+  if (out) el.addEventListener('input', () => { out.textContent = el.value + '%'; });
+  el.addEventListener('change', () => api('/api/sound', { [key]: el.type === 'checkbox' ? el.checked : el.type === 'range' ? Number(el.value) : el.value })
+    .then(s => { if (s.facets) fillSound(info.sound = s); if (key === 'speech_key') el.value = ''; toast('Saved'); }).catch(e => { toast(e.message); refresh(); }));
+}
+const music = (action, query) => api('/api/music', { action, ...(query ? { query } : {}) })
+  .then(() => setTimeout(refresh, 600)).catch(e => toast(e.message));
+$('musPlay').onclick = () => music('play', $('musicQuery').value.trim());
+$('musicQuery').addEventListener('keydown', e => { if (e.key === 'Enter') $('musPlay').click(); });
+$('musPause').onclick = () => music(info.sound.music.paused ? 'resume' : 'pause');
+$('musNext').onclick = () => music('next');
+$('musStop').onclick = () => music('stop');
+$('sayBtn').onclick = () => { const text = $('sayText').value.trim(); if (text) api('/api/say', { text }).then(() => { $('sayText').value = ''; }).catch(e => toast(e.message)); };
+$('sayText').addEventListener('keydown', e => { if (e.key === 'Enter') $('sayBtn').click(); });
 for (const id of ['devName', 'devRoom', 'devDesc']) $(id).addEventListener('input', () => editing = true);
 $('saveDev').onclick = () => api('/api/device', { name: $('devName').value, room: $('devRoom').value, desc: $('devDesc').value })
   .then(() => { editing = false; toast('Saved'); refresh(); }).catch(e => toast(e.message));
@@ -576,9 +637,10 @@ function cardLayout(key, onChange, sums = {}, grid = null) {
   return { pack: quiet, reset };
 }
 /* end cards.js */
-cardLayout('eyebot.layout', () => { if (playing && $('s-live').classList.contains('folded')) setPlaying(false); }, {
+cards = cardLayout('eyebot.layout', () => { if (playing && $('s-live').classList.contains('folded')) setPlaying(false); }, {
   live: () => [playing ? 'live' : sumText('idle'), sumText('fps')],
   motion: () => [sumText('motionNote'), info && `last ${ago(info.motion.since_s)}`],
+  sound: () => [sumText('soundNote'), info?.sound?.music.on && sumText('musicNow')],
   links: () => [sumText('rtspUrl')],
 });
 // piFacet's Camera tab has the Reset layout button in its own header

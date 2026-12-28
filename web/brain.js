@@ -45,6 +45,8 @@ export class Brain extends EventTarget {
     this.show = null;                  // ({what, name, url, caption}) => Promise<text>: a picture on the screen (app.js)
     this.music = null;                 // ({action, query, volume}) => Promise<text>: music on this speaker, when there is some (app.js)
     this.quick = null;                 // (words) => true when that was a music command, done already (app.js)
+    this.eyebots = [];                 // EyeBots with a speaker and microphones, from the tool server
+    this.eyebotChange = null;          // (settings or null) => Promise<note>: eyebot_use chose what to speak and listen through (app.js)
     this.lastPicture = null;           // the last picture a look or a tool brought in
     this.others = [];                  // the other Facets on now ("Ada, in the Kitchen"), from the tool server
     this.speechCache = new SpeechCache();
@@ -215,14 +217,15 @@ export class Brain extends EventTarget {
     // Who's asking, and where: the server picks a camera in this room.
     // Only the persona's own secrets can be its own, whatever name the model wrote.
     if (name === "memory_forget" || (name === "memory_remember" && (args.persona || isPrivate(said.at(-1))))) args = { ...args, persona: this.persona.id };
-    if (name === "camera_look") args = { ...args, facet: this.facetName?.() || "", room: here?.room || "" };
+    if (name === "camera_look" || name.startsWith("eyebot_")) args = { ...args, facet: this.facetName?.() || "", room: here?.room || "" };
     if (!this.mcp) return `Tool error: no tool server for ${name}`;
     try {
-      const { text: out, images: pics } = this.mcp.callToolParts
+      const { text: out, images: pics, eyebot } = this.mcp.callToolParts
         ? await this.mcp.callToolParts(name, args, signal) : { text: await this.mcp.callTool(name, args, signal), images: [] };
       console.debug(`MCP ${name}`, args, "->", out, pics.length ? `+${pics.length} picture(s)` : "");
       const max = cfg.max_result_chars || 20000;
       let text = out.length > max ? out.slice(0, max) + "\n[truncated]" : out;
+      if (eyebot !== undefined && this.eyebotChange) text = `${text} ${await this.eyebotChange(eyebot)}`.trim();
       if (pics.length && images && this.servers.vision(this.chatModel()) !== false) {
         for (const url of pics) images.push({ url, text: `(The picture from ${name}.)` });
         text += "\nThe picture follows.";
@@ -449,8 +452,8 @@ export class Brain extends EventTarget {
   // Emits: state(idle|thinking|speaking), stt(text), face(expr), say(text), audio(Int16Array), error(msg),
   // sleep (the whole utterance was "go to sleep": the app puts the face to sleep)
   // after: what's left of the words once a wake word is taken off; with nothing left this answers
-  // nobody and resolves "name".
-  async voiceTurn(wavBlob, { after } = {}) {
+  // nobody and resolves "name". words: what it says, when that's known already.
+  async voiceTurn(wavBlob, { after, words } = {}) {
     this.abort();
     const ctl = (this.abortCtl = new AbortController());
     this.emit("state", "thinking");
@@ -458,7 +461,7 @@ export class Brain extends EventTarget {
       // Who's speaking, by voice (the app's identifyVoice), alongside the speech-to-text: waited
       // for at most VOICE_WAIT once the words are in, so it never holds up the reply for long.
       const who = this.identifyVoice ? this.identifyVoice(wavBlob).catch(() => null) : Promise.resolve(null);
-      let text = await this.transcribe(wavBlob, ctl.signal);
+      let text = words ?? await this.transcribe(wavBlob, ctl.signal);
       if (after && !(text = after(text)) && !ctl.signal.aborted) { this.emit("state", "idle"); return "name"; }
       const speaker = text ? await Promise.race([who, new Promise((r) => setTimeout(() => r(null), VOICE_WAIT))]) : null;
       if (ctl.signal.aborted) return;             // another turn has begun: its speaker stays
@@ -530,6 +533,7 @@ export class Brain extends EventTarget {
     // Looking is on the short list too, for a chat model that takes pictures.
     const few = cfg.few?.length && this.servers.vision(this.chatModel()) !== false ? [...cfg.few, "look", "camera_look"] : [...(cfg.few || [])];
     if (few.length && !few.includes(MUSIC_TOOL.function.name)) few.push(MUSIC_TOOL.function.name);
+    if (few.length && this.eyebots.length) few.push("eyebot_use", "eyebot_say", "eyebot_music");   // there's one to use
     tools = toolsFor(toolsMode(this.pack.settings), tools, few);
     see &&= tools.some((t) => t.function.name === "look");
     // What changes every turn, the time and the facts from memory, comes as a note with the new

@@ -1,4 +1,4 @@
-// The camera (AI-Thinker ESP32-CAM pinout), its settings (NVS "cam"/"cfg", JSON), the frames
+// The camera (its pins: board.h), its settings (NVS "cam"/"cfg", JSON), the frames
 // every viewer shares, the flash LED, and motion detection.
 //
 // Frames: one grabber task pulls JPEGs from the sensor while anyone wants them (a viewer asked in
@@ -28,27 +28,11 @@
 #include "mdns.h"
 #include "nvs.h"
 #include "sdkconfig.h"
+#include "board.h"
 #include "eyebot.h"
 
 static const char *TAG = "cam";
 
-// AI-Thinker ESP32-CAM
-#define PIN_PWDN 32
-#define PIN_XCLK 0
-#define PIN_SIOD 26
-#define PIN_SIOC 27
-#define PIN_D7 35
-#define PIN_D6 34
-#define PIN_D5 39
-#define PIN_D4 36
-#define PIN_D3 21
-#define PIN_D2 19
-#define PIN_D1 18
-#define PIN_D0 5
-#define PIN_VSYNC 25
-#define PIN_HREF 23
-#define PIN_PCLK 22
-#define PIN_FLASH 4                 // the white LED (LEDC timer 1; the camera's clock has timer 0)
 #define FLASH_MAX_DUTY 170          // of 255: the LED gets hot at full power
 
 const eye_size_t eye_sizes[] = {
@@ -61,7 +45,7 @@ const int eye_nsizes = sizeof(eye_sizes) / sizeof(*eye_sizes);
 
 static eye_settings_t s_set = {
     .framesize = 2, .quality = 12, .brightness = 1, .contrast = 0, .saturation = -2,
-    .hmirror = false, .vflip = true, .light = 0, .motion = true, .sensitivity = 2, .quiet_min = 5, .tools = CONFIG_FACET_TOOLS_URL,
+    .hmirror = false, .vflip = !HAS_SOUND, .light = 0, .motion = true, .sensitivity = 2, .quiet_min = 5, .tools = CONFIG_FACET_TOOLS_URL,
 };
 static bool s_loaded, s_ok;
 static char s_sensor[16] = "none";
@@ -86,7 +70,9 @@ static cJSON *settings_json(const eye_settings_t *s)
     cJSON_AddNumberToObject(o, "saturation", s->saturation);
     cJSON_AddBoolToObject(o, "hmirror", s->hmirror);
     cJSON_AddBoolToObject(o, "vflip", s->vflip);
+#ifdef PIN_FLASH
     cJSON_AddNumberToObject(o, "light", s->light);
+#endif
     cJSON_AddBoolToObject(o, "motion", s->motion);
     cJSON_AddNumberToObject(o, "sensitivity", s->sensitivity);
     cJSON_AddNumberToObject(o, "quiet_min", s->quiet_min);
@@ -299,6 +285,9 @@ frame_t *eye_frame_lit(int timeout_ms)
     int64_t start = esp_timer_get_time();
     s_lit_until = start + 4000000;
     frame_t *f = NULL;
+#ifndef PIN_FLASH
+    start -= LIT_SETTLE_US;            // no light to wait for
+#endif
     do {
         eye_release(f);
         f = eye_frame(eye_seq(), timeout_ms);
@@ -309,6 +298,7 @@ frame_t *eye_frame_lit(int timeout_ms)
 
 static void set_light(uint8_t pct)
 {
+#ifdef PIN_FLASH
     static int last = -1;
     int duty = pct * FLASH_MAX_DUTY / 100;
     if (duty == last) return;
@@ -316,6 +306,7 @@ static void set_light(uint8_t pct)
     last = duty;
     ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_1, duty);
     ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_1);
+#endif
 }
 
 static volatile bool s_stop, s_stopped;
@@ -388,16 +379,19 @@ void eye_stop(void)
 esp_err_t eye_start(void)
 {
     load_settings();
+#ifdef PIN_FLASH
     ledc_timer_config_t t = { .speed_mode = LEDC_LOW_SPEED_MODE, .duty_resolution = LEDC_TIMER_8_BIT,
                               .timer_num = LEDC_TIMER_1, .freq_hz = 5000, .clk_cfg = LEDC_AUTO_CLK };
     ledc_timer_config(&t);
     ledc_channel_config_t c = { .gpio_num = PIN_FLASH, .speed_mode = LEDC_LOW_SPEED_MODE, .channel = LEDC_CHANNEL_1,
                                 .timer_sel = LEDC_TIMER_1, .duty = 0 };
     ledc_channel_config(&c);
+#endif
+    board_cam_power(true);
 
     camera_config_t cfg = {
-        .pin_pwdn = PIN_PWDN, .pin_reset = -1, .pin_xclk = PIN_XCLK,
-        .pin_sccb_sda = PIN_SIOD, .pin_sccb_scl = PIN_SIOC,
+        .pin_pwdn = -1, .pin_reset = -1, .pin_xclk = PIN_XCLK,
+        .pin_sccb_sda = PIN_SIOD, .pin_sccb_scl = PIN_SIOC, .sccb_i2c_port = BOARD_I2C_PORT,
         .pin_d7 = PIN_D7, .pin_d6 = PIN_D6, .pin_d5 = PIN_D5, .pin_d4 = PIN_D4,
         .pin_d3 = PIN_D3, .pin_d2 = PIN_D2, .pin_d1 = PIN_D1, .pin_d0 = PIN_D0,
         .pin_vsync = PIN_VSYNC, .pin_href = PIN_HREF, .pin_pclk = PIN_PCLK,
@@ -413,11 +407,9 @@ esp_err_t eye_start(void)
     for (int attempt = 0; attempt < 4 && err != ESP_OK; attempt++) {
         if (attempt) {
             esp_camera_deinit();
-            gpio_reset_pin(PIN_PWDN);
-            gpio_set_direction(PIN_PWDN, GPIO_MODE_OUTPUT);
-            gpio_set_level(PIN_PWDN, 1);
+            board_cam_power(false);
             vTaskDelay(pdMS_TO_TICKS(200));
-            gpio_set_level(PIN_PWDN, 0);
+            board_cam_power(true);
             vTaskDelay(pdMS_TO_TICKS(200));
             cfg.xclk_freq_hz = 10000000;
             ESP_LOGW(TAG, "camera setup failed; again at 10 MHz (try %d)", attempt + 1);
@@ -484,7 +476,7 @@ static void url_encode(char *out, size_t len, const char *in)
 }
 
 // http://toolbox.local:8282 -> http://192.168.1.10:8282: lwIP doesn't look up .local names.
-static void resolve_local(const char *base, char *out, size_t len)
+void resolve_local(const char *base, char *out, size_t len)
 {
     strlcpy(out, base, len);
     const char *h = strstr(base, "://");

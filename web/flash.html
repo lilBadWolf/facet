@@ -72,6 +72,24 @@
       Power it from a USB port or 5 V supply that gives at least 500 mA: on weak power the camera misses its setup.</p>
   </section>
 
+  <section class="card" data-id="eyebot-s3" data-w="4" data-min="4">
+    <h2>EyeBot with sound</h2>
+    <p class="muted">For the <strong>Waveshare ESP32-S3-CAM</strong> (OV5640), which also has a speaker and microphones.</p>
+    <ol>
+      <li>Plug in its speaker, then the board with a USB <em>data</em> cable.</li>
+      <li>Click <strong>Install</strong> and pick its serial port.</li>
+      <li>When it's done, choose <strong>Connect to Wi-Fi</strong> and enter your network.</li>
+      <li>Choose <strong>Visit device</strong> for its dashboard. It's a camera like any EyeBot, and under Sound it plays music and announcements.
+        Listening is off until you switch it on there; then pick it on a Facet's Devices page, under <strong>Through an EyeBot</strong>.</li>
+    </ol>
+    <esp-web-install-button manifest="firmware/eyebot-s3-manifest.json">
+      <button slot="activate">Install EyeBot firmware</button>
+      <span slot="unsupported">Your browser can't flash devices. Use Chrome or Edge on a desktop.</span>
+      <span slot="not-allowed">Flashing needs https:// or http://localhost.</span>
+    </esp-web-install-button>
+    <p class="muted">If it won't connect: hold <strong>BOOT</strong>, tap <strong>RST</strong>, release BOOT, and try again.</p>
+  </section>
+
   <section class="card" data-id="sensebot" data-w="4" data-min="4">
     <h2>SenseBot sensor station</h2>
     <p class="muted">For an <strong>ESP32-C3 Super Mini</strong> with any of: a DHT22, a VL53L1X laser rangefinder, an LD2410C radar, an ATGM336H GPS.

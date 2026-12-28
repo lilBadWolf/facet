@@ -31,8 +31,8 @@
 
 static const char *TAG = "brain";
 
-typedef enum { JOB_VOICE, JOB_TEXT, JOB_GREET, JOB_SAY, JOB_REPLAY, JOB_IDLE, JOB_RELAY, JOB_CHAT, JOB_CHAT_AHEAD } job_kind_t;
-typedef struct { job_kind_t kind; int16_t *pcm; size_t samples; char *text; const persona_t *persona; } job_t;
+typedef enum { JOB_VOICE, JOB_THERE, JOB_TEXT, JOB_GREET, JOB_SAY, JOB_REPLAY, JOB_IDLE, JOB_RELAY, JOB_CHAT, JOB_CHAT_AHEAD } job_kind_t;
+typedef struct { job_kind_t kind; int16_t *pcm; size_t samples; char *text; const persona_t *persona; bool button, main; int64_t at; } job_t;   // the last three: JOB_THERE
 typedef struct { char *text; const char *expr; uint32_t gen; bool idle, ahead; } say_t;   // idle: an idle line; ahead: only made ready (small talk)
 
 static QueueHandle_t s_jobs, s_says;
@@ -107,6 +107,18 @@ static char *show_picture(const char *args)
     return strdup(said);
 }
 static volatile uint32_t s_gen;          // bumped on abort: stale work checks and bails
+static volatile bool s_eyebots;          // there's an EyeBot with sound: its tools are offered (from the tool server)
+// The turn that answers someone at the EyeBot (remote.c), and until when they needn't say its name.
+static volatile bool s_there, s_there_name;    // s_there_name: only its name was said, so it greets and listens
+static volatile uint32_t s_there_gen;
+static volatile int64_t s_there_until;
+bool brain_there(void) { return s_there && s_there_gen == s_gen; }
+static void follow_up(bool asked)              // it's done speaking. asked: with a question
+{
+    if (!brain_there() || !remote_connected()) { if (asked) ui_follow_up(); return; }
+    if ((asked && dev_follow_up()) || s_there_name) s_there_until = esp_timer_get_time() + 10000000;
+    s_there_name = false;
+}
 static bool s_relaying;                  // a relayed message: said as is, no tools (it isn't a request)
 
 // The other Facets on now, from the last check-in ("Ada, in the Kitchen; …"), for each
@@ -893,10 +905,36 @@ static void tts_task(void *arg)
                 bool asked = s_asked;
                 s_asked = false;
                 face_set_state(ST_IDLE);
-                if (asked) ui_follow_up();   // listen for the answer
+                follow_up(asked);   // listen for the answer
             }
         }
     }
+}
+
+// ---- said at the EyeBot (remote.c) ----
+// What was said to this Facet there: its name taken off ("" when that's all), or NULL: not for it.
+static char *there_words(const job_t *j)
+{
+    int ms = j->samples * 1000 / AUDIO_RATE;
+    int64_t now = esp_timer_get_time();
+    if (ui_asleep() || face_get_state() == ST_LISTENING || now - j->at > 8000000) return NULL;   // busy with someone here, or old
+    // This Facet's own voice, or another's in the room, may be what the EyeBot heard.
+    if (!j->button && (audio_here_within(ms + 800) || room_spoke_within(900))) return NULL;
+    bool answer = j->button || j->at - ms * 1000LL < s_there_until;
+    char *text = transcribe(j->pcm, j->samples), *rest = NULL;
+    if (text && *text) {
+        const char *names[16] = { s_persona->name, s_persona->id, net_name() };
+        int n = 3;
+        if (j->main) names[n++] = remote_name();
+        const cJSON *a;
+        cJSON_ArrayForEach(a, s_persona->aliases) if (n < 16 && cJSON_IsString(a)) names[n++] = a->valuestring;
+        rest = called_by(text, names, n);
+        if (!rest && answer) rest = strdup(text);
+    }
+    ESP_LOGI(TAG, "at %s: %s%s", remote_name(), text ? text : "(nothing)", rest ? "" : " (not for me)");
+    free(text);
+    if (rest) s_there_until = 0;
+    return rest;
 }
 
 static void on_segment(const char *text, const char *expr, void *ctx)
@@ -1423,7 +1461,7 @@ static cJSON *turn_tools(bool *see)
     cJSON *tools = cJSON_CreateArray();
     cJSON_ArrayForEach(t, all) {
         const char *nm = cJSON_GetStringValue(cJSON_GetObjectItem(cJSON_GetObjectItem(t, "function"), "name"));
-        if (nm && !told_already(nm) && (mode == 2 || in_list(few, nm) || (*see && !strcmp(nm, "camera_look")))) cJSON_AddItemToArray(tools, cJSON_Duplicate(t, true));
+        if (nm && !told_already(nm) && (mode == 2 || in_list(few, nm) || (*see && !strcmp(nm, "camera_look")) || (s_eyebots && !strncmp(nm, "eyebot_", 7)))) cJSON_AddItemToArray(tools, cJSON_Duplicate(t, true));
     }
     if (all && (mode == 2 || in_list(few, "show_picture"))) cJSON_AddItemToArray(tools, cJSON_Parse(SHOW_TOOL));
     return tools;
@@ -1898,6 +1936,16 @@ static void brain_task(void *arg)
             }
         }
         uint32_t gen = s_gen;
+        char *there = NULL;                // what was said to it at the EyeBot
+        if (job.kind == JOB_THERE) {
+            if (!(there = there_words(&job))) { free(job.pcm); continue; }
+            if (audio_is_playing() || uxQueueMessagesWaiting(s_says)) brain_abort();
+            gen = s_there_gen = s_gen;
+            s_there_name = !*there;
+            if (*there) job.kind = JOB_VOICE;
+            else { free(there); there = NULL; free(job.pcm); job.kind = JOB_GREET; job.persona = s_persona; }
+            s_there = true;
+        } else s_there = false;
         if (job.kind == JOB_CHAT || job.kind == JOB_CHAT_AHEAD) { small_talk_line(gen, job.kind == JOB_CHAT_AHEAD); continue; }
         room_chat_drop();
         room_turn("", false);
@@ -1927,7 +1975,7 @@ static void brain_task(void *arg)
             // Who's speaking, by voice, alongside the words: waited for at most 1.5 s once they're in.
             // Not when another Facet's voice may be in it: it would be kept as somebody unknown.
             voice_job_t *vj = room_spoke_within(job.samples * 1000 / AUDIO_RATE + 2000) ? NULL : voice_start(job.pcm, job.samples);
-            char *text = transcribe(job.pcm, job.samples);
+            char *text = there ? there : transcribe(job.pcm, job.samples);
             s_speaker[0] = 0;
             if (vj) {
                 if (text && *text && xSemaphoreTake(vj->done, pdMS_TO_TICKS(1500)) == pdTRUE) strlcpy(s_speaker, vj->who, sizeof(s_speaker));
@@ -1978,7 +2026,7 @@ static void brain_task(void *arg)
             bool asked = s_asked;
             s_asked = false;
             face_set_state(ST_IDLE);
-            if (asked) ui_follow_up();
+            follow_up(asked);
         }
     }
 }
@@ -2101,6 +2149,7 @@ static bool check_in(char *resp, size_t cap)
         size_t l = strlen(list);
         if (cJSON_IsString(o) && l < sizeof(list) - 1) snprintf(list + l, sizeof(list) - l, "%s%s", l ? "; " : "", o->valuestring);
     }
+    s_eyebots = cJSON_GetArraySize(cJSON_GetObjectItem(j, "eyebots")) > 0;
     room_set_mates(cJSON_GetObjectItem(j, "mates"));
     cJSON_Delete(j);
     char was[sizeof(s_others)];
@@ -2472,6 +2521,12 @@ void brain_voice_turn(int16_t *pcm, size_t samples)
 {
     job_t j = { .kind = JOB_VOICE, .pcm = pcm, .samples = samples };
     if (xQueueSend(s_jobs, &j, 0) != pdTRUE) free(pcm);
+}
+
+void brain_there_turn(int16_t *pcm, size_t samples, bool button, bool main)
+{
+    job_t j = { .kind = JOB_THERE, .pcm = pcm, .samples = samples, .button = button, .main = main, .at = esp_timer_get_time() };
+    if (!s_jobs || xQueueSend(s_jobs, &j, 0) != pdTRUE) free(pcm);
 }
 
 // A message another Facet's persona asked this one to pass on ("I'll let Ada tell them"):

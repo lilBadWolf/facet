@@ -478,7 +478,7 @@ char *mcp_call_seen(const char *name, const char *args_json, cJSON *pictures)
 {
     cJSON *args = cJSON_Parse(args_json && *args_json ? args_json : "{}");
     if (!cJSON_IsObject(args)) { cJSON_Delete(args); args = cJSON_CreateObject(); }   // model sent junk
-    if (!strcmp(name, "camera_look")) {   // who's asking, and where: the server picks a camera in this room
+    if (!strcmp(name, "camera_look") || !strncmp(name, "eyebot_", 7)) {   // who's asking, and where: the server picks a camera in this room
         cJSON_DeleteItemFromObject(args, "facet");
         cJSON_DeleteItemFromObject(args, "room");
         cJSON_AddStringToObject(args, "facet", net_name());
@@ -500,11 +500,18 @@ char *mcp_call_seen(const char *name, const char *args_json, cJSON *pictures)
     char *text = calloc(1, 1);
     const cJSON *c;
     int seen = 0;
+    char *through = NULL;       // eyebot_use: which EyeBot this Facet speaks and listens through now
     cJSON_ArrayForEach(c, cJSON_GetObjectItem(res, "content")) {
         const char *type = cJSON_GetStringValue(cJSON_GetObjectItem(c, "type"));
         if (pictures && type && !strcmp(type, "image")) {   // a camera_look picture: for the model to see
             char *u = picture_of(c);
             if (u) { cJSON_AddItemToArray(pictures, cJSON_CreateString(u)); free(u); seen++; continue; }
+        }
+        const cJSON *own = cJSON_GetObjectItem(c, "resource");
+        if (type && !strcmp(type, "resource") && !strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(own, "uri")) ?: "", "facet:eyebot")) {
+            free(through);
+            through = strdup(cJSON_GetStringValue(cJSON_GetObjectItem(own, "text")) ?: "");
+            continue;
         }
         char *piece = (type && !strcmp(type, "text"))
             ? unwrap(strdup(cJSON_GetStringValue(cJSON_GetObjectItem(c, "text")) ?: ""))
@@ -523,6 +530,13 @@ char *mcp_call_seen(const char *name, const char *args_json, cJSON *pictures)
     }
     bool is_error = cJSON_IsTrue(cJSON_GetObjectItem(res, "isError"));
     cJSON_Delete(res);
+    char *note = through ? remote_use(through) : NULL;
+    free(through);
+    if (note) {
+        char *t = realloc(text, len + strlen(note) + 2);
+        if (t) { text = t; len += sprintf(text + len, "%s%s", len ? " " : "", note); }
+        free(note);
+    }
     if (seen) {   // like web/brain.js runTool
         const char *follows = len ? "\nThe picture follows." : "The picture follows.";
         size_t fl = strlen(follows);
