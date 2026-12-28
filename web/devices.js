@@ -262,7 +262,7 @@ async function showFirmware(info) {
 }
 $("dev-update").onclick = async () => {
   const b = $("dev-update");
-  const bytes = await bundledFirmwareImage();
+  const bytes = await bundledFirmwareImage(await deviceInfo(addr()).catch(() => null));
   if (!bytes) { say("This app doesn't carry a firmware image to send.", true); return; }
   b.disabled = true;
   try {
@@ -361,6 +361,7 @@ function showCard(info) {
   $("dev-sd-format").hidden = !sd?.card && !sd?.unreadable;
   $("sd-note").textContent = !sd ? "This Facet's firmware doesn't use a card yet: update it first."
     : sd.unreadable ? "There's a card, but it isn't FAT32 (most cards over 32 GB come as exFAT). Format it to use it."
+    : sd.slot === false ? "This Facet has no microSD card slot: it makes its lines as it needs them."
     : !sd.card ? "No microSD card in this Facet. With one (FAT32), Send to device can put ready-made lines on it."
     : `A card with ${(sd.free / 1e9).toFixed(1)} GB free, for ready-made lines.`;
 }
@@ -505,6 +506,7 @@ function showReady(info) {
   box.checked = !box.disabled && localStorage.getItem("facet.sendReady") !== "0";
   $("dev-ready-note").textContent = !sd ? "This Facet's firmware can't take them yet: update it first."
     : sd.unreadable ? "This Facet has a card, but it isn't FAT32 (most cards over 32 GB come as exFAT). Format it below."
+    : sd.slot === false ? "This Facet has no microSD card slot to keep them on."
     : !sd.card ? "No microSD card found in this Facet. It needs one, formatted FAT32 (most cards over 32 GB come as exFAT)."
     : `${READY_NOTE.replace(/ Needs a microSD card.*$/s, "")} Its card has ${(sd.free / 1e9).toFixed(1)} GB free.`;
 }

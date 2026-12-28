@@ -39,7 +39,8 @@ static uint8_t *load_qoi(const char *name, int *w, int *h)
         out[i] = ((c[0] & 0xF8) << 8) | ((c[1] & 0xFC) << 3) | (c[2] >> 3);
     }
     *w = d.width; *h = d.height;
-    return px;   // still the decoder's allocation (free() it), now holding w*h*2 bytes
+    uint8_t *fit = realloc(px, (size_t)d.width * d.height * 2);   // the third it doesn't need any more (230 KB of a whole face)
+    return fit ? fit : px;
 }
 
 static void make_dsc(lv_image_dsc_t *dsc, const uint8_t *px, int w, int h)

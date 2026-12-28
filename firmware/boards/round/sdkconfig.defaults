@@ -1,0 +1,4 @@
+# On top of ../../sdkconfig.defaults, for the round board: 32 MB of flash.
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=n
+CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="boards/round/partitions.csv"

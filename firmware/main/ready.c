@@ -5,13 +5,14 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#include "bsp/esp-bsp.h"
+#include "board.h"
 #include "esp_log.h"
 #include "esp_vfs_fat.h"
 
 static const char *TAG = "ready";
 static bool s_card, s_unreadable;
 
+#if BSP_CAPS_SDCARD
 // As bsp_sdcard_mount: 1-bit SDMMC on the board's pins.
 static const sdmmc_slot_config_t SLOT = {
     .clk = BSP_SD_CLK, .cmd = BSP_SD_CMD, .d0 = BSP_SD_D0,
@@ -38,9 +39,6 @@ void ready_init(void)
     ready_usage(&free_b, &total);
     ESP_LOGI(TAG, "microSD card: %llu MB free of %llu MB", free_b >> 20, total >> 20);
 }
-
-bool ready_card(void) { return s_card; }
-bool ready_unreadable(void) { return s_unreadable; }
 
 esp_err_t ready_format(void)
 {
@@ -70,6 +68,16 @@ void ready_usage(uint64_t *free_bytes, uint64_t *total_bytes)
     *free_bytes = *total_bytes = 0;
     if (s_card) esp_vfs_fat_info(BSP_SD_MOUNT_POINT, total_bytes, free_bytes);
 }
+
+#else                                // no card slot: lines are made as they're needed
+void ready_init(void) { }
+esp_err_t ready_format(void) { return ESP_ERR_NOT_SUPPORTED; }
+void ready_usage(uint64_t *free_bytes, uint64_t *total_bytes) { *free_bytes = *total_bytes = 0; }
+#endif
+
+bool ready_slot(void) { return BSP_CAPS_SDCARD; }
+bool ready_card(void) { return s_card; }
+bool ready_unreadable(void) { return s_unreadable; }
 
 void ready_path(const char *persona_id, const char *text, char *out, size_t n)
 {

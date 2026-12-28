@@ -26,6 +26,24 @@ cat > "$ROOT/web/firmware/manifest.json" <<EOF
 EOF
 echo "Published web/firmware/facet.bin ($VERSION)"
 
+# The same firmware for the round board (1.75C), built apart from the square one's.
+export FACET_BOARD=round
+idf.py -B build-round -D SDKCONFIG=build-round/sdkconfig build
+idf.py -B build-round -D SDKCONFIG=build-round/sdkconfig merge-bin -o facet-round-merged.bin
+unset FACET_BOARD
+cp build-round/facet-round-merged.bin "$ROOT/web/firmware/facet-round.bin"
+cat > "$ROOT/web/firmware/facet-round-manifest.json" <<EOF
+{
+  "name": "Facet (round)",
+  "version": "$VERSION",
+  "new_install_prompt_erase": true,
+  "builds": [
+    { "chipFamily": "ESP32-S3", "parts": [ { "path": "facet-round.bin", "offset": 0 } ] }
+  ]
+}
+EOF
+echo "Published web/firmware/facet-round.bin ($VERSION)"
+
 # The EyeBot cameras (ESP32-CAM): their own image and manifest beside the face's.
 cd "$ROOT/firmware-eyebot"
 idf.py set-target esp32 >/dev/null 2>&1 || true

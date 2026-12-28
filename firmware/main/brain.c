@@ -17,6 +17,7 @@
 #include "esp_crt_bundle.h"   // https:// servers: certificates checked against the public CAs
 #include "esp_tls_errors.h"
 #include "esp_heap_caps.h"
+#include "board.h"
 #include <stdio.h>
 #include <time.h>
 #include <strings.h>
@@ -54,7 +55,7 @@ static const char SHOW_TOOL[] =
     "show, in a few words\"},\"url\":{\"type\":\"string\",\"description\":\"For web: the picture's https "
     "address\"}},"
     "\"required\":[\"what\"]}}}";
-#define PIC_MAX 460                      // inside the screen's rounded corners
+#define PIC_MAX (BOARD_ROUND ? 400 : 460)   // inside the screen's rounded corners; a round one shows it smaller (face.c)
 
 // show_picture: get it from the tool server, put it up for 12 s. Answers what happened (malloc'd).
 static char *show_picture(const char *args)

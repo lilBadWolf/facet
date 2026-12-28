@@ -12,6 +12,7 @@
 #include "esp_app_format.h"
 #include "esp_ota_ops.h"
 #include "esp_heap_caps.h"
+#include "board.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "esp_system.h"
@@ -150,6 +151,8 @@ static esp_err_t on_info(httpd_req_t *req)
 {
     cJSON *o = cJSON_CreateObject(), *list = cJSON_AddArrayToObject(o, "personas");
     cJSON_AddStringToObject(o, "device", "facet");
+    cJSON_AddStringToObject(o, "screen", BOARD_SCREEN);          // square or round: which firmware it takes
+    cJSON_AddStringToObject(o, "model", BOARD_MODEL);
     char host[DEVICE_NAME_MAX + 8];
     net_host(host, sizeof(host));
     cJSON_AddStringToObject(o, "name", net_name());
@@ -178,7 +181,7 @@ static esp_err_t on_info(httpd_req_t *req)
     cJSON_AddBoolToObject(o, "pin", *dev_pin() != 0);
     if (dev_rotation() < 0) cJSON_AddStringToObject(o, "rotation", "auto");    // which way the face is turned
     else cJSON_AddNumberToObject(o, "rotation", dev_rotation() * 90);
-    cJSON_AddNumberToObject(o, "turned", face_rotation() * 90);
+    cJSON_AddNumberToObject(o, "turned", face_turned_deg());
     brain_servers_info(o);
     mcp_servers_info(o);
     // Why it last started (a surprise restart shows here: "panic", "brownout", "watchdog").
@@ -216,6 +219,7 @@ static esp_err_t on_info(httpd_req_t *req)
     // The microSD card, for ready-made lines: Studio only offers to send them when there's one.
     cJSON *sd = cJSON_AddObjectToObject(o, "sd");
     cJSON_AddBoolToObject(sd, "card", ready_card());
+    if (!ready_slot()) cJSON_AddBoolToObject(sd, "slot", false);             // nowhere to put one
     if (ready_unreadable()) cJSON_AddBoolToObject(sd, "unreadable", true);   // there, but not FAT32
     if (ready_card()) {
         uint64_t free_b, total;
@@ -248,7 +252,7 @@ static esp_err_t on_sensors(httpd_req_t *req)
     if (m) {
         float d = face_down_deg();   // where gravity points in the screen's plane, and the face's turn
         if (!isnan(d)) cJSON_AddNumberToObject(m, "down_deg", roundf(d));
-        cJSON_AddNumberToObject(m, "turned", face_rotation() * 90);
+        cJSON_AddNumberToObject(m, "turned", face_turned_deg());
         cJSON_AddItemToObject(o, "imu", m);
     }
     cJSON *snd = cJSON_AddObjectToObject(o, "sound");

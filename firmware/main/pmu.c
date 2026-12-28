@@ -94,6 +94,34 @@ cJSON *pmu_json(void)
     return o;
 }
 
+// ---- the PWR button: the chip latches each press and release ----
+#define REG_KEY_TIMES 0x27   // bits 3:2: how long PWR is held to power off: 4, 6, 8, 10 s
+#define REG_INT_EN2   0x41   // bit 1 PWR pressed, bit 0 PWR released
+#define REG_INT_ST2   0x49   // the same bits, latched; writing 1 clears
+
+void pmu_key_init(void)
+{
+    if (!s_dev) return;
+    int t = rd(REG_KEY_TIMES), en = rd(REG_INT_EN2);
+    if (t >= 0) wr(REG_KEY_TIMES, t | 0x0C);
+    if (en >= 0) wr(REG_INT_EN2, en | 0x03);
+    wr(REG_INT_ST2, 0x03);
+}
+
+bool pmu_key_down(void)
+{
+    static bool down;
+    static int gone;                   // pressed and released between two looks: down for one of them
+    if (!s_dev) return false;
+    if (gone && !--gone) down = false;
+    int st = rd(REG_INT_ST2);
+    if (st <= 0 || !(st & 0x03)) return down;
+    wr(REG_INT_ST2, st & 0x03);
+    if ((st & 0x03) == 0x03) { down = !down; if (down) gone = 4; else gone = 0; }   // both: a quick tap, or let go and pressed again
+    else { down = st & 0x02; gone = 0; }
+    return down;
+}
+
 esp_err_t pmu_init(void)
 {
     ESP_RETURN_ON_ERROR(bsp_i2c_init(), TAG, "i2c");

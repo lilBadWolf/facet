@@ -8,7 +8,7 @@ It runs in two places, with the same personas and the same face engine:
 
 | | Web face | Waveshare device |
 |---|---|---|
-| Hardware | any computer or tablet with a browser | ESP32-S3-Touch-AMOLED-2.16 |
+| Hardware | any computer or tablet with a browser | ESP32-S3-Touch-AMOLED-2.16, or the round 1.75C |
 | Install | the desktop app, or open a page | flash once from the app, then send personas over Wi-Fi |
 | Talk | hold Space, the button, or the face | hold the screen |
 | Fullscreen | kiosk mode (press F) | always |

@@ -22,12 +22,13 @@
 #include "pmu.h"
 #include "imu.h"
 #include "server.h"
+#include "board.h"
 #include "storage.h"
 #include "ready.h"
 #include "wyoming.h"
 
 static const char *TAG = "main";
-#define KEY3 GPIO_NUM_18            // "Key3" user button, active low (10k pull-up on board)
+#define KEY3 BOARD_KEY3             // "Key3" user button; on a board without one, the PWR button
 #define BOOT_KEY GPIO_NUM_0         // BOOT: only a strapping pin at reset; after that a free button
 #define LISTEN_MS 250               // BOOT held this long starts listening; shorter is a tap
 #define HOLD_MS 1000                // a press this long is "hold": sleep or wake
@@ -198,7 +199,7 @@ static void follow_task(void *arg)
     }
 }
 
-// Key3: tap = replay (or wake), hold = sleep (or wake). Hold acts at 1 s, without waiting
+// Key3 (PWR where there's no Key3): tap = replay (or wake), hold = sleep (or wake). Hold acts at 1 s, without waiting
 // for the release, so you know when to let go.
 // BOOT: tap = next persona (or wake); hold LISTEN_MS = listen, hands free: let go and talk, and
 // it ends when you go quiet (asleep, the hold just wakes it). While it listens, a press of BOOT
@@ -208,16 +209,17 @@ static void follow_task(void *arg)
 // neither does anything else (listening BOOT started is cancelled) until both are let go.
 static void button_task(void *arg)
 {
-    gpio_config_t io = { .pin_bit_mask = (1ULL << KEY3) | (1ULL << BOOT_KEY), .mode = GPIO_MODE_INPUT,
+    gpio_config_t io = { .pin_bit_mask = (KEY3 >= 0 ? 1ULL << (KEY3 & 63) : 0) | (1ULL << BOOT_KEY), .mode = GPIO_MODE_INPUT,
                          .pull_up_en = GPIO_PULLUP_ENABLE };
     gpio_config(&io);
+    if (KEY3 < 0) pmu_key_init();
     bool was = false, held = false, k_used = false;
     bool b_was = false, b_held = false, b_used = false;
     bool both_was = false, cleared = false;
     TickType_t t0 = 0, b_t0 = 0, both_t0 = 0;
     for (;;) {
         TickType_t now = xTaskGetTickCount();
-        bool b_down = gpio_get_level(BOOT_KEY) == 0, down = gpio_get_level(KEY3) == 0;
+        bool b_down = gpio_get_level(BOOT_KEY) == 0, down = KEY3 < 0 ? pmu_key_down() : gpio_get_level(KEY3) == 0;
         if (b_down && !b_was) {
             b_t0 = now; b_held = false; b_used = false;
             if (ui_listening()) { follow_stop(); face_set_state(ST_IDLE); b_used = true; }   // cancel

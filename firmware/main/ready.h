@@ -10,6 +10,7 @@
 #define READY_DIR "/sdcard/speech"
 
 void ready_init(void);                  // mounts the card if there is one (never formats it)
+bool ready_slot(void);                  // this board has a card slot
 bool ready_card(void);                  // a card is mounted
 bool ready_unreadable(void);            // a card answered, but has no FAT on it (exFAT, say)
 // Erases the card and makes it FAT32 (a new partition table, one partition), then mounts it.

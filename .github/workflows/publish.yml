@@ -76,6 +76,37 @@ jobs:
             ]
           }
           EOF
+      # The same firmware for the round board (1.75C): its own packages, flash size and image.
+      - uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v5.5.2
+          target: esp32s3
+          path: firmware
+          command: export FACET_BOARD=round && idf.py -B build-round -D SDKCONFIG=build-round/sdkconfig build && idf.py -B build-round -D SDKCONFIG=build-round/sdkconfig merge-bin -o facet-round-merged.bin
+      - name: round image and flasher manifest
+        run: |
+          VERSION="$(cat firmware/version.txt)"
+          B=firmware/build-round
+          cp $B/facet-round-merged.bin out/facet-round.bin
+          cp $B/bootloader/bootloader.bin out/facet-round-bootloader.bin
+          cp $B/partition_table/partition-table.bin out/facet-round-partition-table.bin
+          cp $B/ota_data_initial.bin out/facet-round-ota_data_initial.bin
+          cp $B/facet-round.bin out/facet-round-app.bin
+          cat > out/facet-round-manifest.json <<EOF
+          {
+            "name": "Facet (round)",
+            "version": "$VERSION",
+            "new_install_prompt_erase": true,
+            "builds": [
+              { "chipFamily": "ESP32-S3", "parts": [
+                { "path": "facet-round-bootloader.bin", "offset": 0 },
+                { "path": "facet-round-partition-table.bin", "offset": 32768 },
+                { "path": "facet-round-ota_data_initial.bin", "offset": 61440 },
+                { "path": "facet-round-app.bin", "offset": 131072 }
+              ] }
+            ]
+          }
+          EOF
       # The EyeBot cameras (ESP32-CAM): their image and flasher manifest beside the face's.
       - uses: espressif/esp-idf-ci-action@v1
         with:
@@ -236,6 +267,7 @@ jobs:
           cp firmware-out/facet.bin "firmware-out/facet-esp32s3-${TAG#app-}.bin"
           cp firmware-out/eyebot.bin "firmware-out/eyebot-esp32cam-${TAG#app-}.bin"
           cp firmware-out/sensebot.bin "firmware-out/sensebot-esp32c3-${TAG#app-}.bin"
-          gh release upload "$TAG" "firmware-out/facet-esp32s3-${TAG#app-}.bin" "firmware-out/eyebot-esp32cam-${TAG#app-}.bin" \
+          cp firmware-out/facet-round.bin "firmware-out/facet-round-esp32s3-${TAG#app-}.bin"
+          gh release upload "$TAG" "firmware-out/facet-esp32s3-${TAG#app-}.bin" "firmware-out/facet-round-esp32s3-${TAG#app-}.bin" "firmware-out/eyebot-esp32cam-${TAG#app-}.bin" \
             "firmware-out/sensebot-esp32c3-${TAG#app-}.bin" \
             --repo "$GITHUB_REPOSITORY" --clobber

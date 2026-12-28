@@ -232,6 +232,9 @@ npm run desktop:build                        # app + installer (~3 min the first
 If the port won't connect: hold **BOOT**, tap **RESET**, release BOOT, then flash again.
 The full image (`facet.bin` at 0x0) also overwrites NVS; the app alone goes to 0x20000.
 
+For the **round** 1.75C board: `FACET_BOARD=round idf.py -B build-round -D SDKCONFIG=build-round/sdkconfig build`
+(the image is `build-round/facet-round.bin`; the released one is `facet-round.bin`).
+
 ### Build without installing ESP-IDF (Docker)
 Espressif's image has everything (`espressif/idf:v5.5.2`, about 8 GB). From `firmware/`:
 ```bash

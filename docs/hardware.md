@@ -45,6 +45,26 @@ A shallow clone of the examples is in `vendor/waveshare-examples` (gitignored).
 
 Known I2C address: AXP2101 at `0x34`. Others aren't published; the BSP knows them.
 
+## The round board: ESP32-S3-Touch-AMOLED-1.75C
+
+Waveshare's round board in an aluminium case ([docs](https://docs.waveshare.com/ESP32-S3-Touch-AMOLED-1.75C)) runs the
+same firmware, built for it (`firmware/boards/round/`, `FACET_BOARD=round`). The chips are the same; what differs:
+
+| | 2.16 (square) | 1.75C (round) |
+|---|---|---|
+| Screen | 480×480 | 466×466, a circle |
+| Flash | 16 MB (9.9 MB for personas) | 32 MB (25.9 MB for personas) |
+| microSD | yes | no slot: lines are made as they're needed |
+| Buttons | BOOT, Key3, PWR | BOOT, PWR. PWR does Key3's job: tap to hear it again, hold 1 s to sleep; held 10 s it switches off |
+| Display RESET / touch RESET / I2S MCLK | 39 / 40 / 42 | 1 / 2 / 16 |
+| Turning the face | quarter turns | any angle, smoothly (`round.c`) |
+
+- **Turning.** LVGL turns only in quarters, so the finished picture is kept in PSRAM (0.44 MB) and turned on its way to
+  the screen: about 26 ms for a whole frame, so some 30 a second while it turns. Otherwise only the changed part is sent.
+- **Updates.** Each board refuses the other's firmware (the image's project name: `facet` or `facet-round`), and the
+  Devices page sends the right one.
+- **Battery.** An MX1.25 2-pin plug for a 3.7 V lithium cell, with room in the case. Check the plug's polarity first.
+
 ## Constraints that shaped the design
 
 - **One I2S clock for mic and speaker.** ES8311 and ES7210 share MCLK/BCLK/LRCK, so record

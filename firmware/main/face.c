@@ -15,10 +15,11 @@
 #include "lvgl.h"
 #include "lvgl_private.h"   // the display's flush_cb and draw buffers, to turn what it sends
 #include "esp_heap_caps.h"
-#include "bsp/esp-bsp.h"
+#include "board.h"
 #include "bsp/display.h"
 #include "bsp/touch.h"
 #include "facet.h"
+#include "round.h"
 #include "sprites.h"
 #include "storage.h"
 #include "imu.h"
@@ -31,8 +32,12 @@ static const char *TAG = "face";
 void ui_ptt(bool down);          // main.c
 void ui_next_persona(int dir);   // main.c
 
+// The face is laid out on 480x480. A round 466x466 screen shows the middle of it: the corners and a
+// 7 px rim are cut off, so what must be seen whole is kept nearer the middle there (BOARD_ROUND).
 #define W 480
 #define H 480
+#define OFF_X ((BSP_LCD_H_RES - W) / 2)
+#define OFF_Y ((BSP_LCD_V_RES - H) / 2)
 
 typedef struct { float x, v, target, k, zeta; } spring_t;
 static float spring_step(spring_t *s, float dt)
@@ -280,6 +285,7 @@ static void apply_persona(const persona_t *p, bool slide)
     lv_obj_set_style_border_color(s_mouth_open, s_primary, 0);
     for (int i = 0; i < 4; i++) {
         lv_obj_set_style_bg_color(s_edge[i], s_primary, 0);
+        lv_obj_set_style_border_color(s_edge[i], s_primary, 0);   // a round screen's rings
         lv_obj_set_style_bg_grad_color(s_edge[i], s_primary, 0);
     }
     for (int i = 0; i < 3; i++) lv_obj_set_style_bg_color(s_dots[i], s_primary, 0);
@@ -424,6 +430,20 @@ static void render_decorations(void)
         float breath = .5f + .5f * sinf(s_t * 2.4f);
         int depth = (int)(14 + 8 * breath + 46 * s_edge_lvl);
         lv_opa_t opa = (lv_opa_t)fminf(255, 120 + 50 * breath + 135 * s_edge_lvl);
+#if BOARD_ROUND
+        // Rings inside one another, fainter inward. A ring's change redraws the whole screen, so
+        // they follow in steps, at most 15 times a second.
+        static float drawn_at;
+        if (s_t - drawn_at < 1 / 15.f) opa = 0;
+        else drawn_at = s_t;
+        for (int i = 0; opa && i < 4; i++) {
+            int step = depth / 4, in = 7 + i * step;
+            lv_obj_set_pos(s_edge[i], in, in);
+            lv_obj_set_size(s_edge[i], W - 2 * in, H - 2 * in);
+            lv_obj_set_style_border_width(s_edge[i], step, 0);
+            lv_obj_set_style_border_opa(s_edge[i], opa * (4 - i) / 4, 0);
+        }
+#else
         lv_obj_set_size(s_edge[EDGE_TOP], W, depth);
         lv_obj_set_size(s_edge[EDGE_BOTTOM], W, depth);
         lv_obj_set_y(s_edge[EDGE_BOTTOM], H - depth);
@@ -436,6 +456,7 @@ static void render_decorations(void)
             lv_obj_set_style_bg_main_opa(s_edge[i], outer_first ? opa : 0, 0);
             lv_obj_set_style_bg_grad_opa(s_edge[i], outer_first ? 0 : opa, 0);
         }
+#endif
     }
     for (int i = 0; i < 3; i++) {
         bool on = s_state == ST_THINKING;
@@ -626,7 +647,8 @@ static bool screens_update(float dt, const char *banner)
     static const char *said;
     if (banner != said) { said = banner; lv_label_set_text(s_sig_text, banner); }
     // A slow wander over the middle of the screen (periods of ~1.5 and ~2 minutes).
-    lv_obj_align(s_sig, LV_ALIGN_CENTER, (int)(46.f * sinf(s_t * .07f)), (int)(130.f * sinf(s_t * .05f + 1.f)));
+    lv_obj_align(s_sig, LV_ALIGN_CENTER, (int)((BOARD_ROUND ? 12.f : 46.f) * sinf(s_t * .07f)),
+                 (int)((BOARD_ROUND ? 60.f : 130.f) * sinf(s_t * .05f + 1.f)));
     if (flick) lv_obj_set_style_opa(s_sig, 222 + esp_random() % 34, 0);
     return true;
 }
@@ -708,8 +730,25 @@ static void tick(lv_timer_t *t)
                        : (s_state == ST_OFFLINE || (s_booted && !net_connected())) ? "NO SIGNAL" : NULL;
     bool covered = screens_update(dt, banner);
     update_targets(dt);
-    for (int i = 0; i < NP; i++) spring_step(&P[i], dt);
+    // In small steps: over a slow frame (a round screen turning) the stiff ones, the eyelids first,
+    // would overshoot further each time, and the eyes flutter.
+    int steps = (int)ceilf(dt * 120);
+    for (int k = 0; k < steps; k++)
+        for (int i = 0; i < NP; i++) spring_step(&P[i], dt / steps);
     if (!covered) render();
+#if BOARD_ROUND
+    round_step(dt);
+#endif
+}
+
+// The scale at which a picture shows whole: inside the rounded corners, or the round screen's circle.
+static float whole_fit(int w, int h)
+{
+#if BOARD_ROUND
+    return 462.f / sqrtf((float)w * w + (float)h * h);
+#else
+    return fminf(460.f / w, 460.f / h);
+#endif
 }
 
 // Puts up a picture that came in, or takes it down (tapped, its time up, or asleep). LVGL timer.
@@ -728,7 +767,7 @@ static void picture_update(void)
         lv_gif_set_src(s_pic_gif, s_pic_gif_path);
         if (lv_gif_is_loaded(s_pic_gif)) {
             int gw = lv_image_get_src_width(s_pic_gif), gh = lv_image_get_src_height(s_pic_gif);
-            if (gw > 0 && gh > 0) lv_image_set_scale(s_pic_gif, (uint32_t)(fminf(460.f / gw, 460.f / gh) * 256));
+            if (gw > 0 && gh > 0) lv_image_set_scale(s_pic_gif, (uint32_t)(whole_fit(gw, gh) * 256));
             lv_obj_center(s_pic_gif);
             lv_gif_resume(s_pic_gif);
             lv_image_set_src(s_pic_img, NULL);
@@ -759,6 +798,7 @@ static void picture_update(void)
         s_pic_dsc.data = (const uint8_t *)px;
         s_pic_dsc.data_size = (uint32_t)w * h * 2;
         lv_image_set_src(s_pic_img, &s_pic_dsc);
+        lv_image_set_scale(s_pic_img, (uint32_t)(fminf(1, whole_fit(w, h)) * 256));
         free(s_pic_px);                           // the one before, no longer drawn
         s_pic_px = px;
         lv_obj_set_hidden(s_pic, false);
@@ -808,6 +848,13 @@ static void on_touch(lv_event_t *e)
     } else if (code == LV_EVENT_GESTURE) {
         if (talking) return;           // drifted while talking: not a swipe
         lv_dir_t d = lv_indev_get_gesture_dir(in);
+#if BOARD_ROUND
+        lv_point_t p;                  // across the face, however it's turned
+        lv_indev_get_point(in, &p);
+        float r = round_deg() * (float)M_PI / 180, mx = p.x - at.x, my = p.y - at.y;
+        float ax = mx * cosf(r) + my * sinf(r), ay = my * cosf(r) - mx * sinf(r);
+        d = fabsf(ax) < fabsf(ay) ? LV_DIR_NONE : ax < 0 ? LV_DIR_LEFT : LV_DIR_RIGHT;
+#endif
         if (d == LV_DIR_LEFT) ui_next_persona(1);
         else if (d == LV_DIR_RIGHT) ui_next_persona(-1);
     }
@@ -856,9 +903,12 @@ static lv_display_t *display_start(void)
     lv_display_t *disp = esp_lv_adapter_register_display(&disp_cfg);
     if (!disp) return NULL;
     lv_display_add_event_cb(disp, round_to_even, LV_EVENT_INVALIDATE_AREA, NULL);
+#if BOARD_ROUND
+    ESP_ERROR_CHECK(round_init(disp, panel, io));
+#endif
 
     const bsp_display_cfg_t touch_cfg = {
-        .touch_flags = {.swap_xy = 1, .mirror_x = 0, .mirror_y = 1},   // as bsp_display_start()
+        .touch_flags = BOARD_TOUCH_FLAGS,
     };
     esp_lcd_touch_handle_t tp;
     ESP_ERROR_CHECK(bsp_touch_new(&touch_cfg, &tp));
@@ -874,13 +924,39 @@ static lv_display_t *display_start(void)
 // LVGL draws turned (lv_display_set_rotation, which also turns touches to match) and each strip it
 // sends is turned here before the adapter's own flush gets it. The CO5300's MADCTL can't do it: once
 // its row/column exchange is set, clearing it doesn't bring the picture back.
-static int s_rot_now;                       // quarter turns clockwise showing now
+// A round screen turns by any angle instead (round.c).
 static float s_down = NAN;                  // gravity's angle in the screen's plane, degrees
+float face_down_deg(void) { return s_down; }
+
+#if BOARD_ROUND
+int face_turned_deg(void) { return (int)lroundf(round_deg()) % 360; }
+
+// Gravity's angle when the board hangs the usual way up (lanyard at the top, USB-C at the bottom),
+// measured on the board. Turning it clockwise adds to the angle, so the face turns back by as much.
+#define ROT_DOWN0 0.0f
+static void orient_task(void *arg)
+{
+    float f[3] = {0};
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(25));
+        float g[3];
+        if (!imu_gravity(g)) continue;
+        float all = sqrtf(g[0] * g[0] + g[1] * g[1] + g[2] * g[2]);
+        if (all > 0.7f && all < 1.4f)                            // knocked or shaken: that's not gravity
+            for (int i = 0; i < 3; i++) f[i] += (g[i] - f[i]) * .25f;
+        int fixed = dev_rotation();
+        float flat = sqrtf(f[0] * f[0] + f[1] * f[1]);
+        s_down = flat < 0.35f ? NAN : atan2f(f[1], f[0]) * 180 / (float)M_PI;   // lying down: leave it
+        if (fixed >= 0) round_want(fixed * 90);
+        else if (!isnan(s_down)) round_want(ROT_DOWN0 - s_down);
+    }
+}
+#else
+static int s_rot_now;                       // quarter turns clockwise showing now
 static lv_display_flush_cb_t s_flush;       // the adapter's
 static uint8_t *s_turned[2];                // one per draw buffer: LVGL doesn't reuse one until it's sent
 
-int face_rotation(void) { return s_rot_now; }
-float face_down_deg(void) { return s_down; }
+int face_turned_deg(void) { return s_rot_now * 90; }
 
 static void turned_flush(lv_display_t *disp, const lv_area_t *area, uint8_t *px)
 {
@@ -956,6 +1032,8 @@ static void orient_task(void *arg)
     }
 }
 
+#endif
+
 esp_err_t face_init(void)
 {
     if (!display_start()) return ESP_FAIL;
@@ -965,6 +1043,10 @@ esp_err_t face_init(void)
     lv_obj_set_scrollable(scr, false);
     lv_obj_set_clickable(scr, true);
     lv_obj_add_event_cb(scr, on_touch, LV_EVENT_ALL, NULL);
+    if (OFF_X || OFF_Y) {
+        scr = plain(scr, W, H);          // everything below goes on this, centred on the screen
+        lv_obj_set_pos(scr, OFF_X, OFF_Y);
+    }
 
     // Sprite layers first, so the listening glow, dots and caption draw over them.
     s_img_base = lv_image_create(scr);
@@ -1005,9 +1087,14 @@ esp_err_t face_init(void)
         s_edge[i] = lv_obj_create(scr);
         lv_obj_remove_style_all(s_edge[i]);
         lv_obj_set_pos(s_edge[i], 0, 0);
+#if BOARD_ROUND
+        lv_obj_set_style_radius(s_edge[i], LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_border_color(s_edge[i], s_primary, 0);
+#else
         lv_obj_set_style_bg_opa(s_edge[i], LV_OPA_COVER, 0);
         lv_obj_set_style_bg_grad_color(s_edge[i], s_primary, 0);
         lv_obj_set_style_bg_grad_dir(s_edge[i], i < EDGE_LEFT ? LV_GRAD_DIR_VER : LV_GRAD_DIR_HOR, 0);
+#endif
         lv_obj_set_clickable(s_edge[i], false);
         lv_obj_set_hidden(s_edge[i], true);
     }
@@ -1028,13 +1115,13 @@ esp_err_t face_init(void)
     }
     screens_create(scr);   // over the face, under the caption
     s_caption = lv_label_create(scr);
-    lv_obj_set_width(s_caption, 400);
+    lv_obj_set_width(s_caption, BOARD_ROUND ? 300 : 400);
     lv_obj_set_style_text_color(s_caption, lv_color_white(), 0);
     lv_obj_set_style_text_font(s_caption, &lv_font_montserrat_16, 0);
     lv_obj_set_style_text_align(s_caption, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(s_caption, LV_LABEL_LONG_WRAP);
     lv_label_set_text(s_caption, "");
-    lv_obj_align(s_caption, LV_ALIGN_BOTTOM_MID, 0, -40);
+    lv_obj_align(s_caption, LV_ALIGN_BOTTOM_MID, 0, BOARD_ROUND ? -62 : -40);
 
     // The picture: over everything, black around it; a tap closes it.
     s_pic = lv_obj_create(scr);
@@ -1068,9 +1155,13 @@ esp_err_t face_init(void)
 
     s_rig = rig_for("facet");
     lv_timer_create(tick, 16, NULL);
+#if BOARD_ROUND
+    bsp_display_unlock();
+#else
     turning_ready(lv_display_get_default());   // at boot, while there's internal RAM for it
     bsp_display_unlock();
     if (dev_rotation() > 0) apply_rotation(dev_rotation());
+#endif
     xTaskCreatePinnedToCoreWithCaps(orient_task, "orient", 3072, NULL, 2, NULL, tskNO_AFFINITY, MALLOC_CAP_SPIRAM);
     return ESP_OK;
 }

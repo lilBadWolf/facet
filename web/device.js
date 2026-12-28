@@ -372,9 +372,11 @@ export async function deviceUpdate(address, bytes, onStep = () => {}) {
 }
 
 // The app-only firmware image the app carries, for updates over Wi-Fi (null when it has none).
-export async function bundledFirmwareImage() {
+// info: the device's own (deviceInfo). The round board takes its own build, and refuses the other.
+export const firmwareFile = (info) => (info?.screen === "round" ? "facet-round-app.bin" : "facet-app.bin");
+export async function bundledFirmwareImage(info) {
   try {
-    const r = await fetch("firmware/facet-app.bin", { signal: AbortSignal.timeout(10000) });
+    const r = await fetch(`firmware/${firmwareFile(info)}`, { signal: AbortSignal.timeout(10000) });
     return r.ok ? new Uint8Array(await r.arrayBuffer()) : null;
   } catch { return null; }
 }

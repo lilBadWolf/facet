@@ -93,3 +93,10 @@ test("PIN: every call to a device carries it, and a 401 says a PIN is needed", a
   assert.equal(pinFor("10.0.0.6"), "");                              // not kept when refused
   await assert.rejects(devicePin("10.0.0.5", "12"), /4 to 8 digits/);
 });
+
+test("firmware: the round board gets its own build, any other the square one's", async () => {
+  const { firmwareFile } = await import("../web/device.js");
+  assert.equal(firmwareFile({ screen: "round" }), "facet-round-app.bin");
+  assert.equal(firmwareFile({ screen: "square" }), "facet-app.bin");
+  assert.equal(firmwareFile(null), "facet-app.bin");      // firmware from before it said
+});

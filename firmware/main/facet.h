@@ -177,7 +177,7 @@ esp_err_t dev_set_flag(dev_flag_t f, bool on);
 bool dev_follow_up(void);             // main.c: listen for the answer to a question (this board's, else the pack's)
 int dev_rotation(void);               // -1: turned by the IMU; 0..3 quarter turns clockwise, fixed
 esp_err_t dev_set_rotation(int r);
-int face_rotation(void);              // face.c: the quarter turns it's showing now
+int face_turned_deg(void);              // face.c: the how far clockwise it's turned, degrees
 float face_down_deg(void);            // face.c: where gravity points in the screen's plane (NAN: lying flat)
 int dev_tools_mode(void);             // tools the chat model gets: 2 all, 1 the short list, 0 none, -1 not set on this board
 esp_err_t dev_set_tools_mode(int mode);

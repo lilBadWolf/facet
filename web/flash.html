@@ -31,7 +31,8 @@
   <div class="grid">
   <section class="card" data-id="facet" data-w="4" data-min="4">
     <h2>Facet face</h2>
-    <p class="muted">For the <strong>ESP32-S3-Touch-AMOLED-2.16</strong>.</p>
+    <p class="muted">For Waveshare's <strong>ESP32-S3-Touch-AMOLED-2.16</strong> (square) and <strong>1.75C</strong> (round, in an
+      aluminium case). Pick the button for yours: the wrong one leaves the screen dark until you install the right one.</p>
     <ol>
       <li>Plug the board in with a USB-C <em>data</em> cable.</li>
       <li>Click <strong>Install</strong> and pick the board's serial port.</li>
@@ -40,9 +41,14 @@
       <li>The face appears and talks to your model server. Then send it your personas from Studio → Send to device.</li>
     </ol>
     <esp-web-install-button manifest="firmware/manifest.json">
-      <button slot="activate">Install Facet firmware</button>
+      <button slot="activate">Install on the square board</button>
       <span slot="unsupported">Your browser can't flash devices. Use Chrome or Edge on a desktop.</span>
       <span slot="not-allowed">Flashing needs https:// or http://localhost.</span>
+    </esp-web-install-button>
+    <esp-web-install-button manifest="firmware/facet-round-manifest.json">
+      <button slot="activate">Install on the round board</button>
+      <span slot="unsupported"></span>
+      <span slot="not-allowed"></span>
     </esp-web-install-button>
     <p class="muted">If the port doesn't show up: hold <strong>BOOT</strong>, tap <strong>RESET/PWR</strong>, release BOOT, and try again.</p>
   </section>

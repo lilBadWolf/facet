@@ -11,6 +11,7 @@ __pycache__/
 
 # ESP-IDF
 firmware/build/
+firmware/build-round/
 firmware/managed_components/
 firmware/sdkconfig
 firmware/sdkconfig.local
