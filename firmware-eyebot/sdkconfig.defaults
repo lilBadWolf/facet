@@ -20,6 +20,9 @@ CONFIG_OV3660_SUPPORT=y
 CONFIG_OV2640_SUPPORT=y
 CONFIG_OV5640_SUPPORT=y
 CONFIG_SCCB_HARDWARE_I2C_PORT1=y
+# The older I2C driver: when a write to the sensor is lost, the newer one's clean-up can hang the
+# chip in its interrupt (a watchdog crash while starting).
+CONFIG_SCCB_HARDWARE_I2C_DRIVER_LEGACY=y
 
 # Network: a few viewers at once (dashboard streams, RTSP, snapshots for the tool server).
 CONFIG_LWIP_MAX_SOCKETS=16
