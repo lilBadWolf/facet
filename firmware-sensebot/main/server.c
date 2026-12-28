@@ -265,7 +265,7 @@ static void restart_later(void *arg) { vTaskDelay(pdMS_TO_TICKS(500)); esp_resta
 
 static esp_err_t on_restart(httpd_req_t *req)
 {
-    xTaskCreate(restart_later, "restart", 2048, NULL, 5, NULL);
+    xTaskCreate(restart_later, "restart", 4096, NULL, 5, NULL);
     return reply(req, "200 OK", "{\"ok\":true}");
 }
 

@@ -643,7 +643,7 @@ static esp_err_t on_device(httpd_req_t *req)
     snprintf(out, sizeof(out), "{\"volume\":%d,\"idle_volume\":%d,\"brightness\":%d,\"transition\":\"%s\",\"room\":\"%s\",\"gifs\":\"%s\"}",
              dev_volume(), dev_idle_volume(), dev_brightness(), dev_fade() ? "fade" : "swipe", dev_room(), dev_gifs());
     esp_err_t sent = reply(req, "200 OK", out);
-    if (mv_on && near_needs_restart()) xTaskCreate(restart_soon, "restart", 2048, NULL, 5, NULL);   // for Bluetooth's memory
+    if (mv_on && near_needs_restart()) xTaskCreate(restart_soon, "restart", 4096, NULL, 5, NULL);   // for Bluetooth's memory
     return sent;
 }
 
@@ -735,7 +735,7 @@ static esp_err_t on_ota(httpd_req_t *req)
     char out[96];
     snprintf(out, sizeof(out), "{\"ok\":true,\"version\":\"%s\"}", version);
     esp_err_t r = reply(req, "200 OK", out);
-    xTaskCreate(restart_soon, "restart", 2048, NULL, 5, NULL);
+    xTaskCreate(restart_soon, "restart", 4096, NULL, 5, NULL);
     return r;
 }
 
@@ -761,7 +761,7 @@ static esp_err_t on_restart(httpd_req_t *req)
 {
     face_caption("Loading the new personas...");
     esp_err_t r = reply(req, "200 OK", "{\"ok\":true}");
-    xTaskCreate(restart_soon, "restart", 2048, NULL, 5, NULL);
+    xTaskCreate(restart_soon, "restart", 4096, NULL, 5, NULL);
     return r;
 }
 

@@ -174,6 +174,34 @@ void eye_settings(eye_settings_t *out)
     xSemaphoreGive(s_lock);
 }
 
+// The driver sets a sensor up with hundreds of register writes and gives up at the first one that's
+// lost, which happens at random on these boards: that one is sent again (linked in with --wrap, see
+// CMakeLists.txt).
+#define WRITE_TRIES 5
+static int s_rewrites;
+int __real_SCCB_Write16(uint8_t addr, uint16_t reg, uint8_t data);
+int __real_SCCB_Write(uint8_t addr, uint8_t reg, uint8_t data);
+int __wrap_SCCB_Write16(uint8_t addr, uint16_t reg, uint8_t data)
+{
+    int err = __real_SCCB_Write16(addr, reg, data);
+    for (int i = 1; err && i < WRITE_TRIES; i++) {
+        s_rewrites++;
+        vTaskDelay(pdMS_TO_TICKS(10));
+        err = __real_SCCB_Write16(addr, reg, data);
+    }
+    return err;
+}
+int __wrap_SCCB_Write(uint8_t addr, uint8_t reg, uint8_t data)
+{
+    int err = __real_SCCB_Write(addr, reg, data);
+    for (int i = 1; err && i < WRITE_TRIES; i++) {
+        s_rewrites++;
+        vTaskDelay(pdMS_TO_TICKS(10));
+        err = __real_SCCB_Write(addr, reg, data);
+    }
+    return err;
+}
+
 static void apply_sensor(const eye_settings_t *s)
 {
     sensor_t *x = s_ok ? esp_camera_sensor_get() : NULL;
@@ -407,7 +435,7 @@ esp_err_t eye_start(void)
     eye_settings_t s;
     eye_settings(&s);
     apply_sensor(&s);
-    ESP_LOGI(TAG, "%s camera, %s", s_sensor, eye_sizes[s.framesize].label);
+    ESP_LOGI(TAG, "%s camera, %s (%d writes sent again)", s_sensor, eye_sizes[s.framesize].label, s_rewrites);
     xTaskCreatePinnedToCore(grab_task, "grab", 4096, NULL, 5, &s_grabber, 1);
     return ESP_OK;
 }
