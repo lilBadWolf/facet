@@ -16,6 +16,7 @@ void room_init(void);
 typedef enum { ROOM_NEWS, ROOM_AHEAD, ROOM_ANSWER } room_news_t;
 room_news_t room_hear(const cJSON *event);
 void room_set_mates(const cJSON *mates);     // from the check-in: [{client, name}], those that hear this one
+bool room_ready(void);                       // started: the microphone is on before it is
 bool room_taken(void);                       // another one is listening to someone, thinking or speaking
 bool room_busy(void);                        // the same, or it only just stopped: what isn't an answer waits
 bool room_speaking(void);

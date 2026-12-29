@@ -94,6 +94,9 @@ writes and voices its answer, so there's hardly a pause between them. Both need 
 **Devices** page, and the same tool server. *Small talk with other Facets in the same room* there
 (or on a piFacet's dashboard) turns it off.
 
+They listen first: when a microphone has heard people talking in the last 30 seconds, small talk and idle
+lines wait. It goes by loudness, so a TV or a radio counts too. Nothing it hears this way is kept or sent.
+
 ## A Facet that moves around
 
 One on a battery or on wheels has no steady room. *It moves around* on the **Devices** page (or a piFacet's

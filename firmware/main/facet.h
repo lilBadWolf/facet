@@ -21,12 +21,18 @@ void audio_record_start(void);
 int16_t *audio_record_stop(size_t *samples);
 // Queue speech PCM (mono s16le @ AUDIO_RATE) for playback. Blocks when the buffer is full.
 void audio_play(const int16_t *pcm, size_t samples);
+// More of this line is on its way: if the sound runs dry meanwhile, the player waits until there's a
+// fair piece of it again: one pause, not a stutter. False once all of it has come.
+void audio_more(bool on);
+typedef struct { int n, ms; } audio_gaps_t;
+audio_gaps_t audio_gaps(void);   // how often that happened since the start, and how long it took in all
 void audio_stop_playback(void);
 bool audio_is_playing(void);
 bool audio_here_within(int ms);  // this speaker (not an EyeBot's) was talking this lately
 float audio_level(void);        // 0..1 envelope of what is playing now (lip-sync)
 float audio_brightness(void);   // 0..1 spectral brightness proxy (ee vs oo)
 float audio_mic_level(void);    // 0..1 while recording
+bool audio_people_within(int ms);   // people were heard talking in this room (ears.h), this lately
 float audio_mic_db(void);       // the room's sound level now, dBFS (about -90 quiet .. 0 loudest)
 // Hands-free recording ended by the voice detector: waits up to wait_ms for speech, then
 // stops silence_ms after it. Poll the result; on LISTEN_END take the words with audio_record_stop().
@@ -133,7 +139,8 @@ void brain_text_turn(const char *text);
 bool client_url(const char *path, char *out, size_t n);   // the tool server's, with ?client=<this board's name>
 void brain_relay(const char *from, const char *message);   // another Facet's persona asks this one to pass a message on
 void brain_presence(const char *event, const char *names, int strangers, bool alone, bool greet);   // the tool server: someone came into this room, or it's empty
-typedef struct { bool streamed; int letters, wait_ms, sound_ms; } voice_times_t;
+typedef struct { bool streamed; int letters, wait_ms, sound_ms, sent_ms, gaps, gap_ms; float pace; } voice_times_t;   // sent_ms: until it was asked; pace: how much
+                                       // faster than it's said it came; gaps: times it ran dry
 voice_times_t brain_voice_times(void);  // the last sentence: how long until its sound began
 void brain_room(const cJSON *event);   // the tool server: another Facet in this room began or stopped talking
 void brain_set_persona(const persona_t *p, bool greet);

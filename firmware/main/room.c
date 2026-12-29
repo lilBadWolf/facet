@@ -167,6 +167,7 @@ static bool any(bool speaking, bool music)
     return yes;
 }
 static bool since(const int64_t *at, int64_t us) { LOCK(); int64_t t = *at; UNLOCK(); return esp_timer_get_time() - t < us; }
+bool room_ready(void) { return s_mux != NULL; }
 bool room_taken(void) { return any(false, false); }
 bool room_speaking(void) { return any(true, false); }
 bool room_music(void) { return any(false, true); }

@@ -2,6 +2,9 @@
 // with a live envelope for lip-sync. listen() records hands-free until you stop talking (vad.js).
 
 import { Vad, FRAME_MS, frameDb } from "./vad.js";
+import { Ears, PEOPLE_MS } from "./ears.js";
+
+const REFILL = 0.5;                    // seconds: a line that ran dry waits this long, once, instead of stuttering
 
 const CAPTURE_WORKLET = `
 class Capture extends AudioWorkletProcessor {
@@ -32,6 +35,10 @@ export class AudioIO {
     this.volume = Number(localStorage.getItem("facet.volume") ?? 1);
     this.away = null;             // (Int16Array, rate) => what's played now goes elsewhere (an EyeBot), silent here
     this.onStop = null;           // playback was cut off
+    this.gaps = { n: 0, ms: 0 };  // times a line ran dry
+    this.ears = new Ears(); this.earSum = 0; this.earLen = 0;
+    this.peopleAt = -Infinity;    // people were last heard talking here
+    this.ours = null;             // () => true while another Facet here is making the sound
     this.lineShare = 1;           // the share of the volume the line playing now gets (idle lines: less)
   }
 
@@ -91,6 +98,7 @@ export class AudioIO {
       for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
       const db = 10 * Math.log10(sum / buf.length + 1e-10);
       this.micLevel = Math.max(0, Math.min(1, (db + 55) / 40));
+      this.listenIn(buf.length, sum);
       if (this.recording) this.chunks.push(buf);
       if (this.tap) { this.tap(buf); this.remember(buf, sum); }
       if (this.vad) this.feedVad(buf);
@@ -115,6 +123,18 @@ export class AudioIO {
     this.mic = null;
     this.micLevel = 0;
   }
+
+  // Anyone talking here? (ears.js) Not while a Facet is: this one, or another in the room.
+  listenIn(n, sum) {
+    this.earSum += sum; this.earLen += n;
+    if (this.earLen < this.ctx.sampleRate * FRAME_MS / 1000) return;
+    const db = 10 * Math.log10(this.earSum / this.earLen + 1e-10), now = performance.now();
+    this.earSum = this.earLen = 0;
+    if (this.playing) this.playedAt = now;
+    if (now - (this.playedAt ?? -Infinity) < 1500 || this.ours?.()) this.ears.skip();
+    else if (this.ears.feed(db)) this.peopleAt = now;
+  }
+  get people() { return performance.now() - this.peopleAt < PEOPLE_MS; }
 
   // While tapped: the last second (a name is known half a second after it's said: the question may have begun), and the room's
   // noise floor, which falls quickly and rises slowly, so talking barely moves it.
@@ -191,7 +211,9 @@ export class AudioIO {
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
     src.connect(this.out);
-    const t = Math.max(this.ctx.currentTime + 0.03, this.playhead);
+    const now = this.ctx.currentTime, dry = int16.more && this.playhead > 0 && now > this.playhead;
+    if (dry) { this.gaps.n++; this.gaps.ms += Math.round((now - this.playhead + REFILL) * 1000); }
+    const t = Math.max(now + (dry ? REFILL : 0.03), this.playhead);
     if (share !== this.lineShare) { this.lineShare = share; this.vol.gain.setValueAtTime((this.volume * share) ** 2, t); }
     src.start(t);
     this.playhead = t + buf.duration;

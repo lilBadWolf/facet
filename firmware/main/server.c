@@ -22,6 +22,7 @@
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 #include "facet.h"
+#include "ears.h"
 #include "storage.h"
 #include "ready.h"
 #include "mcp.h"
@@ -174,7 +175,15 @@ static esp_err_t on_info(httpd_req_t *req)
         cJSON_AddNumberToObject(v, "letters", vt.letters);
         cJSON_AddNumberToObject(v, "wait_ms", vt.wait_ms);
         cJSON_AddNumberToObject(v, "sound_ms", vt.sound_ms);
+        cJSON_AddNumberToObject(v, "sent_ms", vt.sent_ms);           // asking for it, the voice's clip included
+        cJSON_AddNumberToObject(v, "pace", round(vt.pace * 10) / 10);     // times faster than it's said
+        cJSON_AddNumberToObject(v, "gaps", vt.gaps);                 // times the sound ran dry
+        cJSON_AddNumberToObject(v, "gap_ms", vt.gap_ms);
     }
+    audio_gaps_t gaps = audio_gaps();                                // since it started
+    cJSON *vg = cJSON_AddObjectToObject(o, "voice_gaps");
+    cJSON_AddNumberToObject(vg, "n", gaps.n);
+    cJSON_AddNumberToObject(vg, "ms", gaps.ms);
     cJSON_AddStringToObject(o, "transition", dev_fade() ? "fade" : "swipe");
     cJSON_AddStringToObject(o, "gifs", dev_gifs());
     int tm = tools_mode();
@@ -263,6 +272,7 @@ static esp_err_t on_sensors(httpd_req_t *req)
     }
     cJSON *snd = cJSON_AddObjectToObject(o, "sound");
     cJSON_AddNumberToObject(snd, "dbfs", round((double)audio_mic_db() * 10) / 10);
+    cJSON_AddBoolToObject(snd, "people", audio_people_within(PEOPLE_MS));   // talking here, lately: small talk waits
     cJSON_AddNumberToObject(o, "uptime", (double)(esp_timer_get_time() / 1000000));
     char *s = cJSON_PrintUnformatted(o);
     cJSON_Delete(o);

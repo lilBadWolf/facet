@@ -2,6 +2,7 @@
 // Same flow as web/brain.js. Two tasks so sentence N+1 is synthesized while N plays:
 //   brain task: STT + LLM stream + chunking, pushes sentences to a queue
 //   tts task:   pops sentences, streams Qwen3-TTS PCM straight into the audio ring buffer
+#include <math.h>
 #include "esp_attr.h"
 #include <string.h>
 #include <stdlib.h>
@@ -24,6 +25,8 @@
 #include <sys/stat.h>
 #include "mbedtls/base64.h"
 #include "facet.h"
+#include "ears.h"
+#include "ima.h"
 #include "storage.h"
 #include "ready.h"
 #include "mcp.h"
@@ -517,6 +520,53 @@ static bool send_clip_base64(esp_http_client_handle_t h, FILE *f)
     return true;
 }
 
+// A clip goes along with every sentence, so it goes as small as it can: 16-bit WAV -> IMA ADPCM WAV, a
+// quarter of the size, and the voice comes out the same. common/ima.c, and web/clip.js in the app.
+// Whole clips (up to 900 KB of base64) held up the sentence, and took the air from the other Facets here.
+static int clip_samples(FILE *f, int *rate)        // 0: not a plain 16-bit mono WAV; sent as it is
+{
+    uint8_t h[44];
+    bool ok = fread(h, 1, 44, f) == 44 && !memcmp(h, "RIFF", 4) && !memcmp(h + 8, "WAVEfmt ", 8) && h[16] == 16 && h[20] == 1
+        && h[22] == 1 && h[34] == 16 && !memcmp(h + 36, "data", 4);
+    uint32_t bytes = h[40] | h[41] << 8 | h[42] << 16 | (uint32_t)h[43] << 24;
+    *rate = h[24] | h[25] << 8 | h[26] << 16;
+    if (!ok) rewind(f);
+    return ok ? bytes / 2 : 0;
+}
+typedef struct { uint8_t raw[3072]; unsigned char b64[4097]; size_t n; } b64_out_t;
+static bool b64_put(esp_http_client_handle_t h, b64_out_t *o, const uint8_t *p, size_t n, bool last)
+{
+    while (n || last) {
+        size_t k = sizeof(o->raw) - o->n < n ? sizeof(o->raw) - o->n : n, out;
+        memcpy(o->raw + o->n, p, k);
+        o->n += k; p += k; n -= k;
+        if (o->n < sizeof(o->raw) && !last) break;           // 3072 is a whole number of threes: no padding inside
+        if (o->n && (mbedtls_base64_encode(o->b64, sizeof(o->b64), &out, o->raw, o->n) != 0
+                     || esp_http_client_write(h, (const char *)o->b64, out) != (int)out)) return false;
+        o->n = 0;
+        if (!n) break;
+    }
+    return true;
+}
+
+static bool send_clip_ima(esp_http_client_handle_t h, FILE *f, int samples, int rate)
+{
+    EXT_RAM_BSS_ATTR static b64_out_t o;
+    EXT_RAM_BSS_ATTR static int16_t pcm[IMA_SAMPLES];
+    uint8_t head[IMA_HEAD], block[IMA_BLOCK];
+    o.n = 0;
+    ima_head(head, samples, rate);
+    if (!b64_put(h, &o, head, sizeof(head), false)) return false;
+    int idx = 0;
+    for (int at = 0; at < samples; at += IMA_SAMPLES) {
+        size_t got = fread(pcm, 2, samples - at < IMA_SAMPLES ? samples - at : IMA_SAMPLES, f);
+        memset(pcm + got, 0, (IMA_SAMPLES - got) * 2);
+        ima_block(pcm, &idx, block);
+        if (!b64_put(h, &o, block, sizeof(block), false)) return false;
+    }
+    return b64_put(h, &o, NULL, 0, true);
+}
+
 // Whether a speech model clones from a clip, as web/voices.js clones() decides: Qwen3-TTS Base
 // ("qwen3-tts" and later "base") or Kyutai Pocket TTS ("pocket-tts"), any case. Other models take
 // a voice name and no clip.
@@ -539,6 +589,8 @@ static bool clones(const char *model)
 static char s_no_live[2][200];            // "server model" that doesn't
 static voice_times_t s_voice;             // the last sentence, for /api/info
 voice_times_t brain_voice_times(void) { return s_voice; }
+static char s_whole_clip[200];            // "server model" that wants the clip as it is
+static float s_reserve = LIVE_START;      // more after a line that ran dry, back down by and by
 static void no_live_key(const target_t *t, char *out, size_t n) { snprintf(out, n, "%s %s", t->base, t->model); }
 
 // ---- a line of small talk made ready while the other Facet is still talking ----
@@ -571,7 +623,7 @@ static void ahead_check(void)
 static void sound_out(const int16_t *pcm, size_t n)
 {
     ahead_check();
-    if (!s_ahead.making) { audio_play(pcm, n); take_add(pcm, n); return; }
+    if (!s_ahead.making) { audio_more(true); audio_play(pcm, n); take_add(pcm, n); return; }
     if (s_ahead.stop) return;
     if (s_ahead.n + n > s_ahead.max) { s_ahead.stop = true; return; }
     memcpy(s_ahead.pcm + s_ahead.n, pcm, n * 2);
@@ -619,9 +671,9 @@ static size_t wav_sound(live_t *v)
 // Enough to start without running dry? web/livespeech.js enough().
 static bool live_enough(const live_t *v)
 {
-    if (v->have < LIVE_START) return false;
+    if (v->have < s_reserve) return false;
     float more = v->have - v->first, took = (esp_timer_get_time() - v->t0) / 1e6f;
-    if (more <= 0 || took <= 0) return v->have >= LIVE_START * 2;
+    if (more <= 0 || took <= 0) return v->have >= s_reserve * 2;
     float rate = more / took * 0.9f;
     float left = v->letters * 0.065f / v->speed - v->have;
     if (left < 0) left = 0;
@@ -663,8 +715,8 @@ static void live_feed(live_t *v, uint8_t *buf, size_t n)
 }
 
 // True when the server wasn't there (nothing was played). *again: live didn't work and nothing was
-// played, ask the usual way; 2: this server never streams speech, remember it.
-static bool speak_on(const target_t *t, const char *text, bool live, int *again)
+// played, ask the usual way; 2: this server never streams speech, remember it; 3: it may not know the small clip.
+static bool speak_on(const target_t *t, const char *text, bool live, bool small, int *again)
 {
     char u[200];
     url(t, u, sizeof(u), "/audio/speech");
@@ -684,6 +736,8 @@ static bool speak_on(const target_t *t, const char *text, bool live, int *again)
     FILE *clip = cloning && s_persona->ref_clip ? fopen(s_persona->ref_clip, "rb") : NULL;
     long clip_len = clip ? storage_size(s_persona->ref_clip) : 0;
     if (clip) cJSON_AddStringToObject(body, "ref_text", s_persona->ref_text);
+    int clip_rate = 0, samples = clip && small ? clip_samples(clip, &clip_rate) : 0;
+    if (samples) clip_len = ima_size(samples);
     char *json = cJSON_PrintUnformatted(body);
     cJSON_Delete(body);
     // With a clip the body is  {...,"ref_audio":"<base64>"}: the JSON minus its closing brace,
@@ -704,18 +758,20 @@ static bool speak_on(const target_t *t, const char *text, bool live, int *again)
         if (clip) {
             sent = esp_http_client_write(h, json, jl - 1) == (int)(jl - 1)
                 && esp_http_client_write(h, open_ref, strlen(open_ref)) > 0
-                && send_clip_base64(h, clip)
+                && (samples ? send_clip_ima(h, clip, samples, clip_rate) : send_clip_base64(h, clip))
                 && esp_http_client_write(h, close_ref, strlen(close_ref)) > 0;
         } else {
             sent = esp_http_client_write(h, json, jl) == (int)jl;
         }
         if (!sent) ESP_LOGE(TAG, "TTS: sending the request failed");
+        int sent_ms = (esp_timer_get_time() - asked) / 1000;
         esp_http_client_fetch_headers(h);
         int status = esp_http_client_get_status_code(h);
         down = unreachable(status);
         // Stream PCM into the player as it arrives; keep sample alignment across reads.
         EXT_RAM_BSS_ATTR static uint8_t buf[4096 + 4] __attribute__((aligned(4)));
-        if (status == 200 && live) {
+        if (samples && !down && status != 200) *again = 3;
+        else if (status == 200 && live) {
             EXT_RAM_BSS_ATTR static live_t v;
             static uint8_t *held;
             if (!held) held = heap_caps_malloc(LIVE_HOLD, MALLOC_CAP_SPIRAM);     // kept: every line needs it
@@ -724,17 +780,23 @@ static bool speak_on(const target_t *t, const char *text, bool live, int *again)
             v.letters = strlen(text);
             v.speed = s_persona->speed > 0.1f ? s_persona->speed : 1;
             int64_t began = 0;
+            audio_gaps_t gaps = audio_gaps();
             int n;
             while (gen == s_gen && !s_ahead.stop && !v.bad && (n = esp_http_client_read(h, (char *)buf, 2048)) > 0) {
                 live_feed(&v, buf, n);
                 if (v.going && !began) began = esp_timer_get_time();
             }
             if (gen == s_gen && !v.bad) live_flush(&v);
+            float came = v.t0 ? (esp_timer_get_time() - v.t0) / 1e6f : 0;
+            audio_more(false);
             if (v.bad) *again = 2;
             if (!v.bad) s_ahead.whole = true;
             if (!v.bad && !s_ahead.making) {
-                s_voice = (voice_times_t){ .streamed = true, .letters = v.letters, .wait_ms = ((began ? began : esp_timer_get_time()) - asked) / 1000, .sound_ms = v.have * 1000 };
-                ESP_LOGI(TAG, "speech: %d ms of sound, playing after %d ms", s_voice.sound_ms, s_voice.wait_ms);
+                audio_gaps_t g = audio_gaps();
+                bool dry = g.n > gaps.n;
+                s_reserve = dry ? fminf(1.5f, s_reserve + 0.4f) : fmaxf(LIVE_START, s_reserve - 0.05f);
+                s_voice = (voice_times_t){ .sent_ms = sent_ms, .gaps = g.n - gaps.n, .gap_ms = g.ms - gaps.ms, .pace = came > 0.05f ? (v.have - v.first) / came : 0, .streamed = true, .letters = v.letters, .wait_ms = ((began ? began : esp_timer_get_time()) - asked) / 1000, .sound_ms = v.have * 1000 };
+                ESP_LOGI(TAG, "speech: %d ms of sound, asked in %d, playing after %d ms, came x%.1f, ran dry %d times", s_voice.sound_ms, s_voice.sent_ms, s_voice.wait_ms, s_voice.pace, s_voice.gaps);
             }
         } else if (live) {
             if (!down) *again = status == 400 || status == 404 || status == 415 || status == 422 || status == 501 ? 2 : 1;
@@ -751,9 +813,28 @@ static bool speak_on(const target_t *t, const char *text, bool live, int *again)
             ESP_LOGE(TAG, "TTS failed: HTTP %d", esp_http_client_get_status_code(h));
         }
     }
+    audio_more(false);
     esp_http_client_cleanup(h);
     if (clip) fclose(clip);
     free(json);
+    return down;
+}
+
+// With the clip made small, or as it is for a server that refuses that (remembered, when that was why).
+static bool speak_clip(const target_t *t, const char *text, bool live, int *again)
+{
+    char key[200];
+    no_live_key(t, key, sizeof(key));
+    bool small = strcmp(key, s_whole_clip) != 0;
+    *again = 0;
+    bool down = speak_on(t, text, live, small, again);
+    if (*again != 3) return down;
+    *again = 0;
+    down = speak_on(t, text, live, false, again);
+    if (!down && !*again) {
+        ESP_LOGI(TAG, "%s wants the clip as it is", t->base);
+        strlcpy(s_whole_clip, key, sizeof(s_whole_clip));
+    }
     return down;
 }
 
@@ -767,8 +848,7 @@ static void speak(const char *text)
     uint32_t gen = s_gen;
     bool down = false;
     if (strcmp(key, s_no_live[0]) && strcmp(key, s_no_live[1])) {
-        again = 0;
-        down = speak_on(&t, text, true, &again);
+        down = speak_clip(&t, text, true, &again);
         if (gen != s_gen || (!down && !again)) return;
         if (again == 2) {
             ESP_LOGI(TAG, "%s doesn't stream speech: asking for whole sentences", t.base);
@@ -776,10 +856,10 @@ static void speak(const char *text)
             strlcpy(s_no_live[0], key, sizeof(s_no_live[0]));
         }
     }
-    if (!down) down = speak_on(&t, text, false, &again);
+    if (!down) down = speak_clip(&t, text, false, &again);
     if (down && failover(t.idx)) {
         target(SRV_TTS, &t);
-        speak_on(&t, text, false, &again);
+        speak_clip(&t, text, false, &again);
     }
 }
 
@@ -1819,7 +1899,7 @@ static void collect(const char *text, const char *expr, void *ctx)
 static bool chat_quiet(void)
 {
     return !ui_asleep() && face_get_state() == ST_IDLE && !uxQueueMessagesWaiting(s_jobs) && !uxQueueMessagesWaiting(s_says)
-        && !s_tts_busy && !audio_is_playing() && !room_taken() && !room_music();
+        && !s_tts_busy && !audio_is_playing() && !room_taken() && !room_music() && !audio_people_within(PEOPLE_MS);
 }
 
 static int quiet_state(void);
@@ -2172,7 +2252,7 @@ static void room_task(void *arg)
         face_state_t st = face_get_state();
         const char *state = ui_asleep() ? "idle" : st == ST_LISTENING ? "listening" : st == ST_SPEAKING || audio_is_playing() ? "speaking"
             : st == ST_THINKING || s_chatting || s_tts_busy ? "thinking" : "idle";
-        char *body = room_tell(state, p->name, p->id, !ui_asleep() && small_talk());
+        char *body = room_tell(state, p->name, p->id, !ui_asleep() && small_talk() && !audio_people_within(PEOPLE_MS));
         if (!body) continue;
         char url[224];
         if (client_url("/facets/room", url, sizeof(url))) {
@@ -2362,6 +2442,7 @@ static void idle_task(void *arg)
         int64_t div = quiet > 0 ? 2 : 1;
         if (!idle_on() || now < from + gap / div
             || now < last_talk + idle_num("after_talk_minutes", 3) * MIN / div) continue;
+        if (!quiet && audio_people_within(PEOPLE_MS)) continue;     // people are talking here: once they're done
         from = now; gap = (lo * MIN) + (int64_t)(esp_random() % ((hi - lo) * 60 + 1)) * 1000000;
         if (quiet) {
             if (quiet > 0) { ESP_LOGI(TAG, "quiet hours: going to sleep"); bedtime = true; ui_sleep(); }

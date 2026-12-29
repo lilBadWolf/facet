@@ -74,7 +74,10 @@ Key behaviours, in both brains:
 - **Sound while it's made.** A sentence is asked for as a streamed WAV and starts playing once there's
   enough of it not to run dry: on the M5 Air a 178-letter sentence starts after ~0.4 s, where all of it
   took ~3.7 s. A server that refuses streaming is asked for whole sentences from then on.
-  See `web/livespeech.js` and `speak_on` in `firmware/main/brain.c`.
+  See `web/livespeech.js` and `speak_on` in `firmware/main/brain.c`. If the sound runs dry anyway, it pauses once
+  until there's half a second or more again, and a board keeps a bigger reserve for a while (`voice_gaps` in `/api/info` counts these).
+- **The voice's clip goes small.** It's sent with every sentence, as IMA ADPCM, a quarter of the size
+  (`web/clip.js`, `firmware/common/ima.c`). A server that refuses that gets it as it is.
 - **Ready-made lines (web).** Greetings, idle lines and lookup lines are recorded once, while
   the face is idle, and played from the browser's Cache Storage after that (0.2 s instead of
   1.5–4 s); the Studio's *Ready-made lines* panel plays each one and records it again on request.
@@ -720,6 +723,7 @@ in [face-engine.md](face-engine.md).
 | `web/camera.js` | this computer's webcams: the `look` tool's picture, movement for Always On; reading `camera_list` |
 | `web/presence.js` | Always On: who came in, who's here, who left, whom to greet |
 | `web/memory.js` | facts from memory for each turn, the facts saved after a reply, the conversation summary |
+| `web/ears.js` | whether people are talking in the room, by loudness alone, so small talk waits (`firmware/common/ears.c` is the same) |
 | `web/livespeech.js` | plays a sentence while its voice is still being made (a streamed WAV; `firmware/main/brain.c` does the same) |
 | `web/speechcache.js` | ready-made lines (greetings, idle and lookup lines) kept in Cache Storage |
 | `web/people.*` | the People page: faces, voices and each person's memories |

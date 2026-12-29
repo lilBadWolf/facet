@@ -339,7 +339,7 @@ setInterval(() => {
   if (hosting || (music.on && !music.paused && (music.wanted() || !inQuietHours(idleCfg.quiet_hours, new Date())))) { idleTimer.activity(); return; }
   if (chatCtl || room.busy) return;                            // another Facet here is talking, or listening to someone
   if (idleTimer.bedtime()) { idleTimer.line(); sleep(true); return; }   // quiet hours: doze off instead
-  if (!idleTimer.due()) return;
+  if (!idleTimer.due() || audio.people) return;                // people are talking here: once they're done
   if (room.music) { idleTimer.line(); return; }                // music from another one here: quiet, too
   const mate = smallTalk() && room.partner();
   if (mate) { idleTimer.line(); startChat(mate); return; }
@@ -352,6 +352,8 @@ setInterval(() => {
 }, 5000);
 brain.addEventListener("done", () => { if (idleTurn) setTimeout(() => { if (face.state !== "speaking") idleTurn = false; }, 0); });
 
+audio.ours = () => room.spokeWithin(1500) || room.music || music.on;
+
 // ---- small talk with another Facet in this room (room.js) ----
 // Now and then in place of an idle line: 3 to 5 lines, taking turns. Each line goes to the others
 // with whom it's for, as it begins: the one it's for writes and voices its answer meanwhile, and says
@@ -359,7 +361,7 @@ brain.addEventListener("done", () => { if (idleTurn) setTimeout(() => { if (face
 const smallTalk = () => localStorage.getItem(SMALLTALK_KEY) !== "0" && !inQuietHours(idleCfg.quiet_hours, new Date());
 const selfQuiet = () => powered && !waking && !talking && !audio.vad && !audio.recording && !audio.playing && face.state === "idle"
   && !music.on && !dueReminders.length && !relayed.length;
-const chatQuiet = () => selfQuiet() && !room.taken && !room.music;
+const chatQuiet = () => selfQuiet() && !room.taken && !room.music && !audio.people;
 const CHAT_BEAT = 150;                 // ms between one's last word and the other's first, besides what the news takes
 function startChat(mate) {
   dropChat();
@@ -431,7 +433,7 @@ function tellRoom() {
     : audio.playing || face.state === "speaking" ? "speaking" : face.state === "idle" && !chatCtl ? "idle" : "thinking";
   const text = roomSays.secret ? "" : roomSays.text.join(" ");
   const mine = { state, text: state === "speaking" || state === "idle" ? text : "", name: brain.persona.name || brain.persona.id,
-    persona: brain.persona.id, music: powered && !!(music.now || music.pending) && !music.paused, open: powered && smallTalk() };
+    persona: brain.persona.id, music: powered && !!(music.now || music.pending) && !music.paused, open: powered && smallTalk() && !audio.people };
   if (state === "idle" && text) Object.assign(mine, { asked: roomSays.asked });
   if (mine.text) Object.assign(mine, roomSays.chat || {});      // small talk: as it begins, too (heardChat)
   const out = room.tell(mine);
@@ -723,7 +725,7 @@ $("replay").onclick = (e) => { e.currentTarget.blur(); replay(); };
 // What the face is doing, for a piFacet's little OLED (pifacet/oled.py reads it over the kiosk's
 // debugging port): its state, the persona, and the sound levels that move its mouth and mic ring.
 window.facetState = () => ({ state: face.state, persona: brain.persona?.name || "", level: face.audioLevel || 0,
-  mic: face.micLevel || 0, awake: powered });
+  mic: face.micLevel || 0, awake: powered, people: audio.people, voiceGaps: audio.gaps });
 // lip-sync + mic level, every frame
 (function tick() {
   audio.sample();

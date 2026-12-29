@@ -4,6 +4,7 @@
 // The firmware implements the same flow in C (firmware/main/brain.c).
 
 import { LiveSpeech, WavFeed } from "./livespeech.js";
+import { smallClip } from "./clip.js";
 import { SentenceChunker, stripThinking, splitPersonaSwitch, isSleepCommand } from "./text.js";
 import { McpClient, toOpenAiTools } from "./mcp.js";
 import { nowLine, dateLine, timeLine } from "./clock.js";
@@ -36,6 +37,7 @@ export class Brain extends EventTarget {
     this.talks = {};                   // per persona: the conversation its diary is written from ({turns, who, room, at})
     this.abortCtl = null;
     this.noLive = new Set();           // "server model" that doesn't send speech while it's made
+    this.wholeClip = new Set();        // "server model" that wants the voice clip as it is
     this.ttsQueue = Promise.resolve();  // speech requests go one at a time (fetchSpeech)
     this.lastTts = 0;
     this.noExtraBody = new Set();      // chat servers that refused llm.extra_body
@@ -358,6 +360,22 @@ export class Brain extends EventTarget {
     return live;
   }
 
+  // POST /audio/speech, with the voice's clip made small (clip.js). A server that refuses that is asked
+  // again with the clip as it is, and remembered when that was why.
+  async askSpeech(req, signal) {
+    const key = `${this.servers.active?.url} ${req.model}`, small = req.ref_audio && !this.wholeClip.has(key) ? smallClip(req.ref_audio) : req.ref_audio;
+    const post = (body) => fetch(this.url("/audio/speech"), {
+      method: "POST", signal, headers: this.headers({ "Content-Type": "application/json" }), body: JSON.stringify(body),
+    });
+    if (small === req.ref_audio) return post(req);
+    const r = await post({ ...req, ref_audio: small });
+    if (r.ok || [502, 503, 504].includes(r.status)) return r;
+    r.body?.cancel?.().catch(() => {});
+    const whole = await post(req);
+    if (whole.ok) this.wholeClip.add(key);
+    return whole;
+  }
+
   // In turn with the other speech requests, like fetchSpeech; the next one goes when all of this one
   // is here. Null when this server doesn't stream it: remembered, and asked the usual way.
   liveSpeech(req, signal, again = () => req) {
@@ -368,10 +386,8 @@ export class Brain extends EventTarget {
     const started = new Promise((ok, no) => { begun = { ok, no }; });
     const run = this.ttsQueue.then(async () => {
       if (signal?.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
-      const r = await this.onServer(() => fetch(this.url("/audio/speech"), {
-        method: "POST", signal, headers: this.headers({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ ...(this.servers.active?.url === was ? req : again()), response_format: "wav", stream: true, streaming_interval: 0.3 }),
-      }));
+      const r = await this.onServer(() => this.askSpeech(
+        { ...(this.servers.active?.url === was ? req : again()), response_format: "wav", stream: true, streaming_interval: 0.3 }, signal));
       const refused = [400, 404, 415, 422, 501].includes(r.status);
       if (!r.ok || !r.body) { if (refused) this.noLive.add(key()); r.body?.cancel().catch(() => {}); return begun.ok(null); }
       const reader = r.body.getReader(), feed = new WavFeed();
@@ -416,10 +432,7 @@ export class Brain extends EventTarget {
 
   async postSpeech(req, signal, again = () => req) {
     const first = this.servers.active?.url;
-    const post = () => fetch(this.url("/audio/speech"), {
-      method: "POST", signal, headers: this.headers({ "Content-Type": "application/json" }),
-      body: JSON.stringify(this.servers.active?.url === first ? req : again()),
-    });
+    const post = () => this.askSpeech(this.servers.active?.url === first ? req : again(), signal);
     let r = await this.onServer(post);
     // A busy Mac can run out of GPU memory for a moment: try the same model once more.
     if (r.status >= 500) {
@@ -1060,7 +1073,7 @@ export class Brain extends EventTarget {
       this.emit("audio", pcm);
       while (live && (pcm = await live.read())) {
         if (ctl.signal.aborted) return;
-        this.emit("audio", pcm);
+        this.emit("audio", Object.assign(pcm, { more: true }));      // the rest of a line already begun
       }
     }
     this.emit("done", started);
