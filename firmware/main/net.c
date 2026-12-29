@@ -204,6 +204,7 @@ static void load_known(void)
             strlcpy(s_known[s_nknown].ssid, CONFIG_FACET_WIFI_SSID, sizeof(s_known[0].ssid));
             strlcpy(s_known[s_nknown].pass, CONFIG_FACET_WIFI_PASSWORD, sizeof(s_known[0].pass));
             s_nknown++;
+            save_known();                 // so it's still known after an update to a build without it
         }
     }
     ESP_LOGI(TAG, "%d known network%s", s_nknown, s_nknown == 1 ? "" : "s");

@@ -899,21 +899,46 @@ static void round_to_even(lv_event_t *e)
 // running there isn't one (ESP_ERR_NO_MEM, blank screen). Same setup here, but with small draw
 // buffers in internal RAM, taken once at boot, that DMA sends straight to the panel.
 #define DRAW_LINES 20   // even, for the rounder; 2 x 480 x 20 x 2 bytes = 38 KB
-static lv_display_t *display_start(void)
-{
-    esp_lv_adapter_config_t lv_cfg = ESP_LV_ADAPTER_DEFAULT_CONFIG();
-    ESP_ERROR_CHECK(esp_lv_adapter_init(&lv_cfg));
 
+// The face is drawn, and the screen's "that part is sent" interrupt handled, on one core. On two, the
+// SPI driver can switch that interrupt off just as the face switches it on, and the face then waits
+// for the screen for ever. The interrupt stays on the core that sets the screen up, so a task there
+// does it. Core 1: the network and the voice keep core 0 busy.
+#define FACE_CORE 1
+typedef struct {
     esp_lcd_panel_handle_t panel;
     esp_lcd_panel_io_handle_t io;
-    const bsp_display_config_t panel_cfg = {
+    esp_err_t err;
+    TaskHandle_t waiting;
+} panel_job_t;
+
+static void panel_task(void *arg)
+{
+    panel_job_t *j = arg;
+    const bsp_display_config_t cfg = {
         .max_transfer_sz = BSP_LCD_H_RES * DRAW_LINES * BSP_LCD_BITS_PER_PIXEL / 8,
     };
 #if BOARD_ROUND
-    ESP_ERROR_CHECK(round_panel(panel_cfg.max_transfer_sz, &panel, &io));
+    j->err = round_panel(cfg.max_transfer_sz, &j->panel, &j->io);
 #else
-    ESP_ERROR_CHECK(bsp_display_new(&panel_cfg, &panel, &io));
+    j->err = bsp_display_new(&cfg, &j->panel, &j->io);
 #endif
+    xTaskNotifyGive(j->waiting);
+    vTaskDelete(NULL);
+}
+
+static lv_display_t *display_start(void)
+{
+    esp_lv_adapter_config_t lv_cfg = ESP_LV_ADAPTER_DEFAULT_CONFIG();
+    lv_cfg.task_core_id = FACE_CORE;
+    ESP_ERROR_CHECK(esp_lv_adapter_init(&lv_cfg));
+
+    panel_job_t job = {.waiting = xTaskGetCurrentTaskHandle()};
+    if (xTaskCreatePinnedToCore(panel_task, "panel", 6144, &job, 5, NULL, FACE_CORE) != pdPASS) return NULL;
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    ESP_ERROR_CHECK(job.err);
+    esp_lcd_panel_handle_t panel = job.panel;
+    esp_lcd_panel_io_handle_t io = job.io;
 
     esp_lv_adapter_display_config_t disp_cfg = {
         .panel = panel,
