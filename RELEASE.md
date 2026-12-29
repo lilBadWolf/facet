@@ -1,27 +1,16 @@
-# Facet 0.1.11
+# Facet 0.1.12
 
 > **⚠️ The 3D models aren't ready to print.** The robot, little robot and EyeBot body designs in `printables/` are still in pre-planning. None of them has been printed, built or test-fitted, and some sizes were read off photos. They're there to look at, and they will change. **Print at your own risk.**
 
-**EyeBots that hear and speak**
-- The EyeBot firmware now also runs on the Waveshare ESP32-S3-CAM, which has a speaker and microphones. It's a camera like the others, and it can also say announcements and play music.
-- A Facet, in the app or on a board, can listen and speak through one, so you can talk with it from another room. Choose the EyeBot on the Devices page under *Through an EyeBot*. It answers when you call it by name, while you hold the EyeBot's talk button, or just after it asked you something.
-- **Listening is off until you switch it on** from the EyeBot's own dashboard, with its PIN if it has one. The talk button works either way.
-- This part is new: we've tested the conversations with recorded speech, but not yet with the board's own microphones.
+A small release for the boards. For everything else that's new, see [0.1.11](https://github.com/lilBadWolf/facet/releases/tag/app-v0.1.11).
 
-**A round Facet**
-- The same firmware runs on Waveshare's round ESP32-S3-Touch-AMOLED-1.75C. Its face turns smoothly to stay upright at any angle.
-- Asleep on battery, it switches itself off after 10 seconds. Hold BOOT to talk.
+**No more frozen faces**
+- A Facet board's face could stop moving and answering until the board restarted itself. We saw it on the round board, mostly while its face was turning. The cause is fixed, on the round and the square boards.
 
-**Facets that move around**
-- A Facet without a steady room can be told "you're in the kitchen now". Facet boards can also work out the room from nearby SenseBots, EyeBots and piFacets over Bluetooth.
+**If you build the firmware yourself**
+- Wi-Fi details you build into the firmware are now saved on the board, for Facets, EyeBots and SenseBots. Before, updating such a board to a public release could take it off the Wi-Fi.
+- Install your own build of this version once before you switch to a public one, so the details are saved first.
 
-**Quicker and steadier**
-- Facets chatting with each other answer almost at once. The gap was 4 to 5 seconds.
-- Boards start in seconds, and on slow moments the eyelids no longer flutter.
-- A board whose face gets stuck restarts itself.
-- EyeBot cameras start more reliably, and a stuck picture comes back by itself.
-
-**Good to know**
-- An EyeBot you've named is now at `<name>.local`, without `-eyebot` on the end. Update any bookmark or camera app that uses the old address.
-- Asking a Facet to use an EyeBot, and finding rooms by Bluetooth, need [facet-mcp](https://github.com/lilBadWolf/facet-mcp/releases/latest) 0.1.2.
-- To update a Facet board, use the Devices page. EyeBots and SenseBots need their new firmware for the Bluetooth part.
+**Updating**
+- Update Facet boards from the Devices page. If you have a round one, we recommend it.
+- If you use our downloads, there's nothing new for EyeBots and SenseBots. The Devices page may still offer them 0.1.12.
