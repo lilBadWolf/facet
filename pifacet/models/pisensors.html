@@ -87,8 +87,8 @@ header #layoutReset { margin-left:auto; }
 .grid > .card.dragging { z-index:5; opacity:.85; border-color:var(--accent); box-shadow:0 12px 40px #0009; transition:none; }
 .slot { position:absolute; border:2px dashed var(--accent); border-radius:14px; opacity:.5; }
 /* end cards.css */
-#layoutReset { margin-left:8px; padding:3px 10px; font-size:12px; border-radius:999px; border:1px solid var(--line); background:transparent; color:var(--muted); cursor:pointer; }
-#layoutReset:hover { color:var(--accent); border-color:var(--accent); }
+#layoutReset, #botWifi { margin-left:8px; padding:3px 10px; font-size:12px; border-radius:999px; border:1px solid var(--line); background:transparent; color:var(--muted); cursor:pointer; }
+#layoutReset:hover, #botWifi:hover { color:var(--accent); border-color:var(--accent); }
 </style>
 </head>
 <body>
@@ -137,8 +137,9 @@ header #layoutReset { margin-left:auto; }
     </section>
 
     <section class="card" id="botCard" data-id="sensebot" data-w="4" data-min="3" hidden>
-      <h2>SenseBot <span class="note">on the USB cable</span></h2>
+      <h2>Sensor board <span class="note">on the USB cable</span></h2>
       <div class="kv" id="botKv"></div>
+      <button id="botWifi" type="button" style="margin:10px 0 0"></button>
     </section>
 
     <section class="card" id="gpsCard" data-id="sky" data-grow data-w="8" data-min="6" hidden data-off="Nothing from the GPS">
@@ -553,8 +554,11 @@ function render() {
   }
   if (L.usb) {
     const u = L.usb;
-    kv($("botKv"), [["Name", u.name], u.room && ["Room", u.room], ["Firmware", u.firmware], !u.ip && ["Wi-Fi", "not connected"], u.damaged != null && ["Damaged lines", u.damaged]]);
+    kv($("botKv"), [["Board", u.name], ["Firmware", u.firmware], !u.ip && ["Its Wi-Fi", u.wifi_s ? "turning on" : u.owned ? "off, not needed" : "not connected"], u.wifi_s > 0 && ["Wi-Fi off in", dur(u.wifi_s)], u.damaged != null && ["Damaged lines", u.damaged]]);
     if (/^[\d.]+$/.test(u.ip || "")) $("botKv").insertAdjacentHTML("beforeend", `<b>Its page</b><a class="mono" href="http://${u.ip}/" target="_blank" rel="noopener">${u.ip}</a>`);
+    show("botWifi", u.owned || u.wifi_s > 0);
+    $("botWifi").textContent = u.wifi_s > 0 ? "Turn its Wi-Fi off" : "Wi-Fi on for 10 minutes";
+    $("botWifi").title = "For its own page: settings and updates";
   }
   if ("climate" in L) {
     const ok = cl?.temperature_c != null;
@@ -593,6 +597,14 @@ function render() {
     ]);
   }
 }
+
+$("botWifi").onclick = async () => {
+  $("botWifi").disabled = true;
+  try {
+    await fetch("api/sensors/wifi", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ wifi: live?.usb?.wifi_s > 0 ? 0 : 10 }) });
+  } catch { /* the next poll says how it is */ }
+  $("botWifi").disabled = false;
+};
 
 // Whether GPS sets the Pi's clock: a SenseBot's pulse (GPS), or one on the Pi's own pins (PPS).
 const byGps = (t) => t?.source === "GPS" || t?.source === "PPS";
@@ -822,7 +834,7 @@ const layout = cardLayout("pifacet.sensors.layout2", () => { histDrawn = 0; }, {
   people: () => [sumText("peopleBig"), sumText("peopleSub").split(" · ")[0]],
   presence: () => [sumText("occ"), sumText("occSince")],
   waterfall: () => { const r = live?.radar || {}; return [r.move_cm != null && `moving at ${(r.move_cm / 100).toFixed(2)} m`, r.still_cm != null && `still at ${(r.still_cm / 100).toFixed(2)} m`, !r.present && "quiet"]; },
-  sensebot: () => [live?.usb?.name, live?.usb?.ip],
+  sensebot: () => [live?.usb && "plugged in", live?.usb?.ip && "its Wi-Fi is on"],
   gates: () => { const r = live?.radar || {}, all = [...(r.move_gates || []).map((e, i) => [e, i, "moving"]), ...(r.still_gates || []).map((e, i) => [e, i, "still"])];
     const top = all.sort((a, b) => b[0] - a[0])[0]; return top && top[0] ? `strongest at ${(top[1] * 0.75).toFixed(2).replace(/\.?0+$/, "")}–${((top[1] + 1) * 0.75).toFixed(2).replace(/\.?0+$/, "")} m, ${top[2]} ${top[0]}` : "all quiet"; },
   distance: () => [sumText("tofBig").replace(/m$/, " m"), sumText("tofStatus")],

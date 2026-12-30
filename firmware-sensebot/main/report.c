@@ -154,6 +154,7 @@ static bool report(const char *event)
 {
     strlcpy(s_last_event, event, sizeof(s_last_event));
     s_last_report = esp_timer_get_time();
+    if (usb_owned()) { s_arrival_owed = false; strlcpy(s_last_result, "the piFacet it's plugged into tells", sizeof(s_last_result)); return true; }
     if (!s_set.report) { strlcpy(s_last_result, "reporting is off", sizeof(s_last_result)); return true; }
     if (!s_set.facet[0]) { strlcpy(s_last_result, "no Facet chosen", sizeof(s_last_result)); return true; }
     if (!s_set.tools[0]) { strlcpy(s_last_result, "no tool server set", sizeof(s_last_result)); return false; }

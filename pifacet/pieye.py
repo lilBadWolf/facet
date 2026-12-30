@@ -41,7 +41,7 @@ import numpy as np
 import simplejpeg
 
 from near import Beacon
-from senseusb import SenseUsb
+from senseusb import RadarWatch, SenseUsb
 from tracker import Tracker, merged
 
 log = logging.getLogger("pieye")
@@ -423,23 +423,27 @@ class Motion:
             self.report(self.events.get())
 
     def report(self, event):
-        c, d = self.cfg.cam, self.cfg.dev
         self.last_event, self.last_report = event, time.monotonic()
-        if not c["tools"]:
-            self.last_result = "no tool server set"
-            return
-        q = urllib.parse.urlencode({"client": d["name"], "room": d["room"]}, quote_via=urllib.parse.quote)
-        req = urllib.request.Request(f"{tools_base(c['tools'])}/presence?{q}", method="POST",
-                                     data=json.dumps({"event": event, "look": True}).encode(),
-                                     headers={"Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(req, timeout=20) as r:
-                self.last_result = "sent" if r.status == 200 else f"tool server answered {r.status}"
-        except urllib.error.HTTPError as e:
-            self.last_result = f"tool server answered {e.code}"
-        except Exception:
-            self.last_result = "couldn't reach the tool server"
+        self.last_result = tell_tools(self.cfg, {"event": event, "look": True})
         log.info("motion: %s -> %s", event, self.last_result)
+
+
+def tell_tools(cfg, body):
+    """A presence event to the tool server; how it went."""
+    c, d = cfg.cam, cfg.dev
+    if not c["tools"]:
+        return "no tool server set"
+    q = urllib.parse.urlencode({"client": d["name"], "room": d["room"]}, quote_via=urllib.parse.quote)
+    req = urllib.request.Request(f"{tools_base(c['tools'])}/presence?{q}", method="POST",
+                                 data=json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return "sent" if r.status == 200 else f"tool server answered {r.status}"
+    except urllib.error.HTTPError as e:
+        return f"tool server answered {e.code}"
+    except Exception:
+        return "couldn't reach the tool server"
 
 
 # ---- RTSP: Motion JPEG over RTP (RFC 2435), like firmware-eyebot/main/rtsp.c -------------------
@@ -702,8 +706,9 @@ def mem_free():
 
 
 # ---- a SenseBot on the USB cable -------------------------------------------------------------
-# Its readings count as this Pi's own, ahead of anything wired here. They're announced on the
-# network only while the SenseBot is off Wi-Fi: on it, it announces them itself.
+# Its readings count as this Pi's own, ahead of anything wired here. Plugged in, its radios are off
+# (senseusb.py), so they're announced as this Pi's, and RadarWatch tells who comes and goes. While its
+# Wi-Fi is on, it does both itself.
 USB = SenseUsb()
 TRACKER = Tracker()      # an LD2450 on this Pi's pins: where people are
 
@@ -713,6 +718,17 @@ def usb_caps(announce=False):
     if announce and (USB.get("info") or {}).get("ip"):
         return own
     return [c for c, what in (("climate", "climate"), ("presence", "radar"), ("distance", "distance"), ("location", "gps")) if USB.get(what) or c in own]
+
+
+def watch_radar(cfg):
+    def tell(event):
+        said = tell_tools(cfg, {"event": event, "sensor": True, "facet": socket.gethostname()})
+        if event != "here" or said != "sent":
+            log.info("radar: %s -> %s", event, said)
+    w = RadarWatch(tell)
+    while True:
+        w.step(time.monotonic(), USB.get("info"), merged(USB.get("radar"), TRACKER.json()))
+        time.sleep(0.5)
 
 
 # ---- climate: a DHT22 (or DHT11) on the kernel's dht11 driver --------------------------------
@@ -946,7 +962,7 @@ class Location:
         sats = g.get("sats") or []
         out = {"gpsd": True, "fix": bool(g.get("fix")), "sats_used": g.get("used", 0), "sats_seen": len(sats), "averaging": 0,
                "sats": sats, "place": g.get("place") or (self.saved or {}).get("place", ""), "time": self.clock(),
-               "gps_from": (USB.get("info") or {}).get("name", "a SenseBot")}
+               "gps_from": "piFacet"}
         for k in ("here", "alt_m", "hdop", "pps", "antenna"):
             if g.get(k) is not None:
                 out[k] = round(g[k], 1) if k in ("alt_m", "hdop") else g[k]
@@ -1045,6 +1061,7 @@ class App:
         self.announcer = Announcer(self.cfg, args.port, args.rtsp_port, args.avahi)
         USB.on_change = TRACKER.on_change = self.announcer.update
         LOCATION.on_change = self.announcer.update   # "location" joins the caps once there's a place
+        threading.Thread(target=watch_radar, args=(self.cfg,), daemon=True, name="radar").start()
         self.pin = Pin(self.cfg)
         Beacon(lambda: self.cfg.dev["name"])         # a Facet passing by knows it's near this one
         self.streams = 0
@@ -1064,7 +1081,7 @@ class App:
                 # the sensors wired here (a GPS counts once gpsd runs, before it has a fix)
                 "caps": list(dict.fromkeys([c for c, on in (("climate", CLIMATE.dev), ("location", LOCATION.gpsd or LOCATION.available()))
                                             if on] + usb_caps())),
-                "usb": {**USB.get("info"), "damaged": USB.damaged} if USB.get("info") else None}
+                "usb": {**USB.get("info"), "damaged": USB.damaged, "wifi_s": USB.free_s} if USB.get("info") else None}
 
     def update_camera(self, body):
         changes = {}
@@ -1211,6 +1228,12 @@ def make_handler(app):
                     self.send(200, app.update_device(self.body()))
                 elif path == "/api/pin":
                     self.send(200, app.set_pin(self.body()))
+                elif path == "/api/usb":                 # {"wifi": minutes}: the SenseBot's own Wi-Fi for a while
+                    n = self.body().get("wifi")
+                    if isinstance(n, bool) or not isinstance(n, (int, float)) or not 0 <= n <= 60:
+                        raise ValueError("wifi is 0 to 60 minutes")
+                    USB.free(n)
+                    self.send(200, {"wifi_s": USB.free_s})
                 elif path == "/api/wifi":
                     self.send(400, {"error": "Wi-Fi on a Pi is NetworkManager's: use nmcli or raspi-config"})
                 elif path == "/api/restart":

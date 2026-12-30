@@ -38,6 +38,62 @@ def test_crc_is_the_firmwares():
             assert int(subprocess.run([d + "/c", t], capture_output=True, text=True).stdout, 16) == binascii.crc_hqx(t.encode(), 0xFFFF)
 
 
+def test_the_firmware_knows_whose_it_is():
+    src = (ROOT / "firmware-sensebot/main/usb.c").read_text(encoding="utf-8")
+    fns = "".join(re.search(rf"\n{f}.*?\n}}\n", src, re.S)[0] for f in (r"bool usb_owned\(void\)\n", r"void usb_byte\(uint8_t c\)\n"))
+    head = """#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#define portENTER_CRITICAL(x)
+#define portEXIT_CRITICAL(x)
+#define xTaskNotifyGive(x)
+static int64_t now = 1, s_asked, s_owned_until; static volatile int64_t s_until; static void *s_task;
+static int64_t esp_timer_get_time(void) { return now; }
+""" + "\n".join(re.findall(r"#define \w+_US .*", src))
+    main = """
+static uint8_t buf[300]; static int n;                      // as in improv.c
+static void in(uint8_t c) { LOOP }
+static void say(const char *s) { while (*s) in(*s++); }
+static void at(void) { printf("%d%d ", s_until > now, usb_owned()); }
+int main(void) {
+    at(); say("x\\0"); say("\\r\\nSENSE\\n"); at(); say("SENSE\\nMINE\\n"); at();
+    now += 59 * 1000000LL; at(); now += 2 * 1000000LL; at();
+    say("MINE\\n"); at(); say("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaMINE\\n"); say("FREE\\n"); at(); say("MIN\\nE\\n"); at(); }
+"""
+    loop = re.search(r"        if \(n < 6\) usb_byte.*?            continue;\n        }\n", (ROOT / "firmware-sensebot/main/improv.c").read_text(encoding="utf-8"), re.S)[0]
+    main = main.replace("LOOP", loop.replace("continue;", "return;").replace("//", "\n//").replace(")\n        if", ")\n        if"))
+    with tempfile.TemporaryDirectory() as d:
+        (pathlib.Path(d) / "c.c").write_text(head + fns + main)
+        subprocess.run(["cc", "-Wall", "-fsanitize=address,undefined", d + "/c.c", "-o", d + "/c"], check=True)
+        got = subprocess.run([d + "/c"], capture_output=True, text=True, check=True).stdout.split()
+    assert got == ["00", "10", "11", "01", "00", "01", "00", "00"], got
+
+
+def test_who_comes_and_goes():
+    from senseusb import RadarWatch
+    said = []
+    w = RadarWatch(said.append)
+    bot, here, gone = {"ip": "", "quiet_min": 5, "occupied": False}, {"ok": True, "present": True}, {"ok": True, "present": False}
+    w.step(0, {**bot, "ip": "10.0.0.2"}, here)                 # on Wi-Fi it tells them itself
+    w.step(1, bot, None)
+    w.step(2, bot, gone)
+    assert said == []
+    w.step(3, bot, here)
+    w.step(4, bot, here)
+    assert said == ["arrived"]
+    w.step(64, bot, here)
+    w.step(363, bot, gone)
+    assert said == ["arrived", "here"]
+    w.step(365, bot, gone)
+    w.step(900, bot, gone)
+    assert said == ["arrived", "here", "empty"]
+    w = RadarWatch(said.append)                                # taking over with someone there: no second hello
+    w.step(0, {**bot, "occupied": True}, here)
+    w.step(1, {**bot, "report": False}, gone)
+    assert len(said) == 3
+
+
 def test_plugged_in_read_and_pulled_out():
     from senseusb import SenseUsb
     with tempfile.TemporaryDirectory() as d:
@@ -63,8 +119,11 @@ def test_plugged_in_read_and_pulled_out():
         changes = []
         u.on_change = lambda: changes.append(u.port)
         time.sleep(3)
-        assert asked[0] == b"SENSE\n" and u.get("info")["name"] == "Bot" and u.get("radar") == {"ok": True}
-        assert len(u.get("gps")["sats"]) == 60 and u.damaged == 1 and u.get("climate") is None and changes == [d + "/usb-1"]
+        assert asked[0] == b"SENSE\nMINE\n" and u.get("info")["name"] == "Bot" and u.get("radar") == {"ok": True}
+        assert len(u.get("gps")["sats"]) == 60 and u.damaged == 1 and u.get("climate") is None and set(changes) == {d + "/usb-1"}
+        u.free(1)
+        time.sleep(5.5)
+        assert asked[-1] == b"SENSE\nFREE\n" and 50 < u.free_s <= 60
         os.unlink(d + "/usb-1")
         os.close(bot)
         os.close(side)

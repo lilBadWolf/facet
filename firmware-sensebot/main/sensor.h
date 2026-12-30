@@ -45,13 +45,19 @@ bool dev_text_ok(const char *s, size_t max, bool name);
 void net_announce(void);            // refresh the mDNS TXT records (caps follow what's working)
 bool net_radio_try(void);           // the radio, if Wi-Fi isn't scanning or joining (link.c's channel sweep)
 void net_radio_release(void);
+void net_radio(bool on);            // Wi-Fi (and ESP-NOW with it) on or off, as soon as it can
+bool net_radio_off(void);
 
 // ---- improv.c: Wi-Fi setup over the USB port (the web flasher) ------------------------------
 void improv_start(void);
 
 // ---- usb.c: the readings over the USB cable, while a computer asks --------------------------------
 void usb_start(void);
-void usb_byte(uint8_t c);           // each byte that came in outside an Improv packet
+void usb_byte(uint8_t c);           // each byte that came in outside an Improv packet's body
+void usb_recall(void);
+void usb_remember(void);
+void usb_release(void);             // the radios on again, until the next MINE
+bool usb_owned(void);               // plugged into a piFacet, which has it as its own sensors
 
 // ---- the sensors: each starts its own task and keeps its latest reading ----------------------
 void dht_start(void);

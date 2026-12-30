@@ -1,6 +1,8 @@
 """A SenseBot plugged into this computer by USB: its readings as they come (firmware-sensebot/main/
 usb.c). It streams only while asked, so this asks every 5 seconds: every second while its GPS
-pulse is there to set the clock by (pulseclock.py).
+pulse is there to set the clock by (pulseclock.py). It also says MINE: these are this Pi's own sensors
+now, so the SenseBot turns its Wi-Fi and Bluetooth off; pieye announces them and tells who comes and
+goes. FREE gives it its radios back, for a while (free()): its page, its settings, an update.
 
     @<what> <uptime ms> <json> *<crc>        crc: CRC-16/CCITT-FALSE from @ to the }
 
@@ -45,6 +47,8 @@ class SenseUsb:
         self.port, self.damaged = "", 0
         self.on_change = lambda: None
         self.clock = PulseClock()
+        self.free_until = 0.0
+        self._sig = None                     # what the network is told about it
         self.left = {}                       # port -> when it may be asked again
         threading.Thread(target=self._run, daemon=True, name="senseusb").start()
 
@@ -52,6 +56,14 @@ class SenseUsb:
         """The latest reading, or None when there's none lately."""
         at, _, r = self.last.get(what, (0, 0, None))
         return r if r is not None and time.monotonic() - at < FRESH.get(what, 5) else None
+
+    def free(self, minutes):
+        """Its Wi-Fi on for so many minutes (0: off again)."""
+        self.free_until = time.monotonic() + minutes * 60
+
+    @property
+    def free_s(self):
+        return max(0, round(self.free_until - time.monotonic()))
 
     def _run(self):
         while True:
@@ -65,7 +77,7 @@ class SenseUsb:
                     log.info("%s: %s", port, e)
                 if self.port:
                     log.info("SenseBot gone from USB")
-                    self.port, self.last = "", {}
+                    self.port, self.last, self._sig, self.free_until = "", {}, None, 0.0
                     self.on_change()
             time.sleep(2)
 
@@ -84,7 +96,7 @@ class SenseUsb:
                     asked = time.monotonic()
                     self.clock.ask(asked)
                     try:
-                        os.write(fd, b"SENSE\n")
+                        os.write(fd, b"SENSE\n" + (b"FREE\n" if self.free_s else b"MINE\n"))
                     except BlockingIOError:
                         pass
                 if not select.select([fd], [], [], 1)[0]:
@@ -108,9 +120,38 @@ class SenseUsb:
                         if got[0] == "info" and self.port != port:
                             self.port = port
                             log.info("%s on USB", got[2].get("name", "a SenseBot"))
-                            self.on_change()
+                        if self.port == port:
+                            sig = (bool((self.get("info") or {}).get("ip")), *(w in self.last for w in ("radar", "distance", "climate", "gps")))
+                            if sig != self._sig:
+                                self._sig = sig
+                                self.on_change()
                     elif line.startswith(b"@"):
                         self.damaged += 1
             return bool(self.port)
         finally:
             os.close(fd)
+
+
+class RadarWatch:
+    """Who comes and goes, by the radar on the USB cable and the tracker on the pins: what a SenseBot
+    on Wi-Fi tells the tool server itself (report.c), for the face on this Pi alone."""
+
+    def __init__(self, tell):
+        self.tell, self.on, self.seen, self.here_at = tell, None, 0.0, 0.0
+
+    def step(self, now, info, radar):
+        if not info or info.get("ip") or not info.get("report", True):
+            self.on = None                               # it tells them itself, or nobody does
+            return
+        if not radar or not radar.get("ok"):
+            return
+        if self.on is None:                              # taking over: what it has told already stands
+            self.on, self.seen, self.here_at = bool(info.get("occupied")), now, now
+        if radar.get("present"):
+            self.seen = now
+            if not self.on or now - self.here_at > 60:
+                event, self.on, self.here_at = "here" if self.on else "arrived", True, now
+                self.tell(event)
+        elif self.on and now - self.seen > info.get("quiet_min", 5) * 60:
+            self.on = False
+            self.tell("empty")

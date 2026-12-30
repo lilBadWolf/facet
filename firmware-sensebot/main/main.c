@@ -1,6 +1,7 @@
 // SenseBot: starts Wi-Fi and the USB Wi-Fi setup first (the web flasher asks within seconds
 // of a reset), then the sensors, the web server and the presence reports. The blue LED blinks
-// while there's no network, and flashes briefly every few seconds once there is.
+// while there's no network, and flashes briefly every few seconds once there is. Plugged into a
+// piFacet, it's that one's own sensors (usb.c): no Wi-Fi, no Bluetooth, everything over the cable.
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "driver/gpio.h"
@@ -19,6 +20,8 @@ void app_main(void)
     gpio_set_direction(PIN_LED, GPIO_MODE_OUTPUT);
     gpio_set_level(PIN_LED, 1);
 
+    usb_recall();
+    net_radio(!usb_owned());
     report_start();      // settings first: the announcement reads them
     net_start();
     link_start();        // ESP-NOW rides the Wi-Fi radio
@@ -31,9 +34,12 @@ void app_main(void)
     server_start();
 
     for (int t = 0;; t++) {
-        bool on = net_connected() ? (t % 10 == 0) : (t & 1);
+        net_radio(!usb_owned());
+        usb_remember();
+        bool on = net_connected() || usb_owned() ? (t % 10 == 0) : (t & 1);
         gpio_set_level(PIN_LED, on ? 0 : 1);
-        if (t % 10 == 9 && net_connected()) near_send(dev_name());   // tells a Facet passing by it's near
+        if (usb_owned()) near_stop();
+        else if (t % 10 == 9 && net_connected()) near_send(dev_name());   // tells a Facet passing by it's near
         vTaskDelay(pdMS_TO_TICKS(300));
     }
 }

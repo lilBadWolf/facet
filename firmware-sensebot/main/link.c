@@ -139,7 +139,7 @@ static esp_err_t send_frame(const uint8_t *mac, uint8_t type, const void *payloa
 {
     if (len > LINK_MAX_JSON) return ESP_ERR_INVALID_SIZE;
     uint8_t buf[sizeof(link_hdr_t) + LINK_MAX_JSON];
-    uint8_t ch; wifi_second_chan_t sec;
+    uint8_t ch = 0; wifi_second_chan_t sec;
     esp_wifi_get_channel(&ch, &sec);
     link_hdr_t *h = (link_hdr_t *)buf;
     *h = (link_hdr_t){ .magic = LINK_MAGIC, .version = LINK_VERSION, .type = type, .role = LINK_ROLE_SENSES,
@@ -251,7 +251,7 @@ static void link_task(void *arg)
     rx_t rx;
     for (;;) {
         int64_t t = esp_timer_get_time();
-        if (net_connected()) offline_since = 0;
+        if (net_connected() || net_radio_off()) offline_since = 0;
         else if (!offline_since) offline_since = t;
         sense_settings_t set;
         sense_settings(&set);
@@ -326,7 +326,7 @@ cJSON *link_json(void)
     }
     cJSON_AddBoolToObject(o, "here", face_here());
     cJSON_AddStringToObject(o, "face_name", s_face_name);
-    uint8_t ch; wifi_second_chan_t sec;
+    uint8_t ch = 0; wifi_second_chan_t sec;
     esp_wifi_get_channel(&ch, &sec);
     cJSON_AddNumberToObject(o, "channel", ch);
     cJSON_AddNumberToObject(o, "seen_s", s_face_seen_us ? (double)((esp_timer_get_time() - s_face_seen_us) / 1000000) : -1);

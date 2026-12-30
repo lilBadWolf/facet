@@ -3,9 +3,14 @@
 // stop 15 seconds after the last one, so the log and the Wi-Fi setup (improv.c, on the same port)
 // have it to themselves otherwise.
 //
+// A piFacet also sends "MINE\n" each time: these are its own sensors, on its cable. The radios then go
+// off (net.c, main.c) and it tells the house what they see. They come back a minute after the last
+// one (30 s after a start: it remembers), or at once on "FREE\n" (piFacet's Sensors tab: Wi-Fi on for a while, for its page or an update).
+//
 //   @<what> <uptime ms> <json> *<crc>\n     crc: CRC-16/CCITT-FALSE of everything from @ to the }
 //
-//   info      every 5 s: name, room, firmware, ip ("" while off Wi-Fi), caps
+//   info      every 5 s: name, room, firmware, ip ("" while off Wi-Fi), caps, owned (the radios are off or
+//             going off), report and quiet_min (its settings), occupied (what its radar has told so far)
 //   radar     10 a second   distance  10 a second   (as GET /api/radar and /api/distance)
 //   climate   every 2 s     gps       every second  (as in GET /api/live)
 //   tick      5 a second: {"us" its counter as this left, "asked_us" when the last SENSE came}
@@ -19,13 +24,16 @@
 #include "driver/usb_serial_jtag.h"
 #include "esp_app_desc.h"
 #include "esp_timer.h"
+#include "nvs.h"
 #include "sensor.h"
 
 #define ASKED_US (15 * 1000000LL)
+#define OWNED_US (60 * 1000000LL)
+#define START_US (30 * 1000000LL)
 #define TICK_MS 100
 
 static volatile int64_t s_until;
-static int64_t s_asked;
+static int64_t s_asked, s_owned_until;
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static TaskHandle_t s_task;
 
@@ -82,7 +90,58 @@ static cJSON *info(void)
     cJSON_AddStringToObject(o, "firmware", esp_app_get_description()->version);
     cJSON_AddStringToObject(o, "ip", ip);
     cJSON_AddStringToObject(o, "caps", caps);
+    cJSON_AddBoolToObject(o, "owned", usb_owned());
+    cJSON *s = sense_json();
+    for (const char *k[] = { "report", "quiet_min", "occupied" }, **q = k; q < k + 3; q++)
+        cJSON_AddItemToObject(o, *q, cJSON_DetachItemFromObject(s, *q));
+    cJSON_Delete(s);
     return o;
+}
+
+// Whether it was a piFacet's when it last ran: then it starts without Wi-Fi, and gives that one half a
+// minute to say so again. Before net_start.
+void usb_recall(void)
+{
+    nvs_handle_t h;
+    uint8_t v = 0;
+    if (nvs_open("dev", NVS_READONLY, &h) != ESP_OK) return;
+    nvs_get_u8(h, "owned", &v);
+    nvs_close(h);
+    if (v) s_owned_until = esp_timer_get_time() + START_US;
+}
+
+// From main's loop: written only when it changes. Wi-Fi on for a while (FREE) changes nothing.
+void usb_remember(void)
+{
+    static int8_t was = -1;
+    portENTER_CRITICAL(&s_mux);
+    int64_t until = s_owned_until, asked = s_asked;
+    portEXIT_CRITICAL(&s_mux);
+    int64_t now = esp_timer_get_time();
+    int8_t is = until > now && asked ? 1 : until > now || (asked && now - asked < OWNED_US) ? was : 0;
+    if (is == was || is < 0) return;
+    was = is;
+    nvs_handle_t h;
+    uint8_t v = 0;
+    if (nvs_open("dev", NVS_READWRITE, &h) != ESP_OK) return;
+    nvs_get_u8(h, "owned", &v);
+    if (v != is) { nvs_set_u8(h, "owned", is); nvs_commit(h); }
+    nvs_close(h);
+}
+
+void usb_release(void)
+{
+    portENTER_CRITICAL(&s_mux);
+    s_owned_until = 0;
+    portEXIT_CRITICAL(&s_mux);
+}
+
+bool usb_owned(void)
+{
+    portENTER_CRITICAL(&s_mux);
+    int64_t until = s_owned_until;
+    portEXIT_CRITICAL(&s_mux);
+    return esp_timer_get_time() < until;
 }
 
 static void usb_task(void *arg)
@@ -111,12 +170,25 @@ static void usb_task(void *arg)
 
 void usb_byte(uint8_t c)
 {
-    static const char ask[] = "SENSE\n";
+    static char line[8];
     static int n;
-    n = c == ask[n] ? n + 1 : c == ask[0];
-    if (n < (int)sizeof(ask) - 1) return;
+    if (c != '\n') {
+        if (n < (int)sizeof(line) - 1) line[n] = c;
+        n++;                                 // too long: not one of ours, whatever it ends in
+        return;
+    }
+    line[n < (int)sizeof(line) ? n : 0] = 0;
     n = 0;
     int64_t now = esp_timer_get_time();
+    bool mine = !strcmp(line, "MINE");
+    if (mine || !strcmp(line, "FREE")) {
+        portENTER_CRITICAL(&s_mux);
+        s_owned_until = mine ? now + OWNED_US : 0;
+        portEXIT_CRITICAL(&s_mux);
+        return;
+    }
+    size_t l = strlen(line);                 // the first may come after a stray byte
+    if (l < 5 || strcmp(line + l - 5, "SENSE")) return;
     portENTER_CRITICAL(&s_mux);
     s_asked = now;
     s_until = now + ASKED_US;

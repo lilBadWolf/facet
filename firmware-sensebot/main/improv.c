@@ -132,7 +132,7 @@ static void improv_task(void *arg)
     for (;;) {
         uint8_t c;
         if (usb_serial_jtag_read_bytes(&c, 1, portMAX_DELAY) != 1) continue;
-        if (!n) usb_byte(c);                  // or a computer asking for the readings
+        if (n < 6) usb_byte(c);               // or a computer asking for the readings ("MINE" has an I in it too)
         if (n < 6) {
             if (c == "IMPROV"[n]) buf[n++] = c;
             else n = (c == 'I') ? (buf[0] = c, 1) : 0;

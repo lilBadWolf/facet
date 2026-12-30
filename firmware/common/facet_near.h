@@ -138,6 +138,20 @@ static bool near_set(const char *name, bool listen)
     return true;
 }
 
+// Bluetooth off again, and its memory back. Not while near_set or near_send may run in another task.
+__attribute__((unused)) static void near_stop(void)
+{
+    if (!s_near_up) return;
+    s_near_synced = false;
+    int rc = nimble_port_stop();
+    if (rc) { ESP_LOGW("near", "Bluetooth didn't stop: %d", rc); s_near_synced = true; return; }
+    nimble_port_deinit();
+    s_near_up = false;
+    s_near_send = 0;
+    esp_wifi_set_ps(WIFI_PS_NONE);
+    ESP_LOGI("near", "Bluetooth off");
+}
+
 // For one that stays put, every few seconds: starts sending (or tries again in five minutes), and
 // follows a new name.
 __attribute__((unused)) static void near_send(const char *name)

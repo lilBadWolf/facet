@@ -540,8 +540,13 @@ dashboard, and its offline models and wake word, which a script of their own set
   anything on the header (`senseusb.py`, inside `pieye`): `/api/radar`, `/api/distance`,
   `/api/climate`, `/api/location`. The Pi sends `SENSE` every 5 seconds and the SenseBot
   streams while it's asked (`firmware-sensebot/main/usb.c`): one line a reading,
-  `@<what> <uptime ms> <json> *<crc16>`, radar and distance 10 times a second. It stays on Wi-Fi
-  as well, and the Pi announces the readings over mDNS only when the SenseBot isn't.
+  `@<what> <uptime ms> <json> *<crc16>`, radar and distance 10 times a second.
+  Plugged in it isn't a station of its own any more: the Pi also sends `MINE`, and the SenseBot turns its Wi-Fi
+  and Bluetooth off. The Pi announces the readings as its own, and tells the tool server who comes
+  and goes for its own face, by the radar and the LD2450 together (`RadarWatch`). The radios come back by
+  themselves a minute after the Pi stops asking (30 seconds after a start), so one that's unplugged and
+  powered elsewhere is an ordinary SenseBot again. For its page, its settings or an update, *Wi-Fi
+  on for 10 minutes* on the dashboard's Sensors tab (`POST :8081/api/usb {"wifi": minutes}`, 0 to 60).
   Its GPS pulse can set the Pi's clock (`pulseclock.py`): the SenseBot says when each pulse came by its own
   counter, and the two counters are compared both ways over the cable. `bash ~/pifacet/gpsclock.sh`
   on the Pi (once, asks for sudo) has chrony take it, check it against the internet's servers, and use

@@ -27,6 +27,8 @@ static EventGroupHandle_t s_ev;
 #define KICK   BIT1
 #define FAILED BIT2
 static volatile bool s_joining, s_provisioning;
+static volatile bool s_want_off, s_off;      // the radio: asked for, and as it is
+static bool s_added;                         // our mDNS services
 static char s_current[33];
 static esp_netif_t *s_sta;
 
@@ -139,7 +141,7 @@ esp_err_t dev_set_pin(const char *pin)
 // _facet._tcp TXT: kind, room, caps (only the sensors that are working), desc, api.
 void net_announce(void)
 {
-    static bool added;
+    if (s_off) return;                       // again when the radio's back
     char caps[64];
     sense_caps(caps, sizeof(caps));
     static sense_settings_t ss;   // the TXT values point into it
@@ -149,10 +151,10 @@ void net_announce(void)
         { "facet", ss.facet },    // whom it belongs to: a Facet, or the EyeBot it shares an enclosure with
     };
     size_t n = sizeof(txt) / sizeof(*txt);
-    if (!added) {
+    if (!s_added) {
         if (mdns_service_add(dev_name(), "_facet", "_tcp", 80, txt, n) != ESP_OK) return;
         mdns_service_add(dev_name(), "_http", "_tcp", 80, NULL, 0);
-        added = true;
+        s_added = true;
     } else {
         mdns_service_instance_name_set("_facet", "_tcp", dev_name());
         mdns_service_instance_name_set("_http", "_tcp", dev_name());
@@ -335,6 +337,7 @@ static bool join_any(void)
 {
     static wifi_ap_record_t aps[20];
     known_t list[MAX_KNOWN];
+    if (s_want_off) return false;
     xSemaphoreTake(s_list, portMAX_DELAY);
     int nk = s_nknown;
     memcpy(list, s_known, sizeof(list));
@@ -343,19 +346,66 @@ static bool join_any(void)
     int n = scan_locked(aps, 20);
     bool tried[MAX_KNOWN] = {0}, any = false;
     for (int i = 0; i < n; i++)
-        for (int k = 0; k < nk; k++)
+        for (int k = 0; k < nk && !s_want_off; k++)
             if (!tried[k] && !strcmp((const char *)aps[i].ssid, list[k].ssid)) {
                 tried[k] = any = true;
                 if (join(&list[k])) return true;
             }
-    if (!any) for (int k = 0; k < nk; k++) if (join(&list[k])) return true;
+    if (!any) for (int k = 0; k < nk && !s_want_off; k++) if (join(&list[k])) return true;
     return false;
 }
+
+// After every esp_wifi_start.
+static void radio_set_up(void)
+{
+    // The Super Mini's antenna can't take full power: at 20 dBm it fails to authenticate with
+    // most routers. 8.5 dBm (34 quarter-dBm) is the usual cure, and plenty across a house.
+    esp_wifi_set_max_tx_power(34);
+    esp_wifi_set_ps(WIFI_PS_NONE);   // mDNS and the dashboard answer at once; it runs on USB power
+}
+
+static void radio_switch(void)
+{
+    xSemaphoreTake(s_radio, portMAX_DELAY);
+    if (s_want_off) {
+        s_off = true;
+        mdns_service_remove_all();           // says goodbye
+        s_added = false;
+        vTaskDelay(pdMS_TO_TICKS(300));
+        esp_wifi_disconnect();
+        vTaskDelay(pdMS_TO_TICKS(200));
+        esp_wifi_stop();
+        xEventGroupClearBits(s_ev, GOT_IP);
+        s_current[0] = 0;
+        ESP_LOGI(TAG, "Wi-Fi off: a piFacet has these sensors as its own, over USB");
+    } else {
+        esp_wifi_start();
+        radio_set_up();
+        s_off = false;
+        net_announce();
+        ESP_LOGI(TAG, "Wi-Fi on again");
+    }
+    xSemaphoreGive(s_radio);
+}
+
+void net_radio(bool on)
+{
+    if (s_want_off == !on) return;
+    s_want_off = !on;
+    if (s_ev) xEventGroupSetBits(s_ev, KICK);
+}
+
+bool net_radio_off(void) { return s_off; }
 
 static void wifi_task(void *arg)
 {
     int wait_s = 5;
     for (;;) {
+        if (s_want_off != s_off) { radio_switch(); wait_s = 5; }
+        if (s_off) {
+            xEventGroupWaitBits(s_ev, KICK, true, false, pdMS_TO_TICKS(1000));
+            continue;
+        }
         if (!s_provisioning && !net_connected()) {
             xSemaphoreTake(s_radio, portMAX_DELAY);
             bool ok = join_any();
@@ -372,12 +422,17 @@ static void wifi_task(void *arg)
     }
 }
 
-bool net_radio_try(void) { return s_radio && xSemaphoreTake(s_radio, 0) == pdTRUE; }
+bool net_radio_try(void) { return s_radio && !s_off && !s_want_off && xSemaphoreTake(s_radio, 0) == pdTRUE; }
 void net_radio_release(void) { xSemaphoreGive(s_radio); }
 
 esp_err_t net_provision(const char *ssid, const char *pass)
 {
     if (!ssid || !*ssid || strlen(ssid) > 32 || strlen(pass) > 64) return ESP_ERR_INVALID_ARG;
+    if (s_off || s_want_off) {               // somebody at a computer is setting it up
+        usb_release();
+        for (int i = 0; i < 50 && (s_off || s_want_off); i++) vTaskDelay(pdMS_TO_TICKS(100));
+        if (s_off) return ESP_ERR_INVALID_STATE;
+    }
     s_provisioning = true;
     xSemaphoreTake(s_radio, portMAX_DELAY);
     known_t k = {0};
@@ -418,14 +473,11 @@ void net_start(void)
     esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, NULL);
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_start());
-    // The Super Mini's antenna can't take full power: at 20 dBm it fails to authenticate with
-    // most routers. 8.5 dBm (34 quarter-dBm) is the usual cure, and plenty across a house.
-    esp_wifi_set_max_tx_power(34);
-    esp_wifi_set_ps(WIFI_PS_NONE);   // mDNS and the dashboard answer at once; it runs on USB power
+    radio_set_up();
     if (mdns_init() == ESP_OK) {
         mdns_hostname_set(host);
         mdns_instance_name_set(dev_name());
-        net_announce();
+        if (!s_want_off) net_announce();
     }
     xTaskCreate(wifi_task, "wifi", 4096, NULL, 4, NULL);
     ESP_LOGI(TAG, "\"%s\" at %s.local", dev_name(), host);
