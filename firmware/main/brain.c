@@ -735,7 +735,10 @@ static bool speak_on(const target_t *t, const char *text, bool live, bool small,
     }
     FILE *clip = cloning && s_persona->ref_clip ? fopen(s_persona->ref_clip, "rb") : NULL;
     long clip_len = clip ? storage_size(s_persona->ref_clip) : 0;
-    if (clip) cJSON_AddStringToObject(body, "ref_text", s_persona->ref_text);
+    if (clip) {
+        cJSON_AddStringToObject(body, "ref_text", s_persona->ref_text);
+        cJSON_AddRawToObject(body, "temperature", "0.3");   // steadier from sentence to sentence (web/voices.js STEADY)
+    }
     int clip_rate = 0, samples = clip && small ? clip_samples(clip, &clip_rate) : 0;
     if (samples) clip_len = ima_size(samples);
     char *json = cJSON_PrintUnformatted(body);

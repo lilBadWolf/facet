@@ -144,7 +144,7 @@ the cloned voice back.
 
 | Persona field | Meaning |
 |---|---|
-| `qwen: { ref_audio: <base64 WAV>, ref_text: "exact words" }` | the voice clip and its words. With no clip, Qwen's plain default voice |
+| `qwen: { ref_audio: <base64 WAV>, ref_text: "exact words" }` | the voice clip and its words. 8 to 12 seconds of clean speech works best: with much less, the voice changes from sentence to sentence. With no clip, Qwen's plain default voice |
 | `voice` | the voice name for speech models that don't clone (e.g. `nova`, `af_heart`) |
 | `speed` | speaking speed, 0.7–1.3 |
 

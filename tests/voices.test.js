@@ -10,7 +10,7 @@ const voice = { id: "voice", speed: 1, qwen: { ref_audio: "UklGRg==", ref_text: 
 test("clones from the persona's clip with the biggest Base model", () => {
   const b = speechBody(voice, "hi", MODELS);
   assert.deepEqual(b, { model: "Qwen3-TTS-12Hz-1.7B-Base-8bit", input: "hi", speed: 1, response_format: "pcm",
-    ref_audio: "UklGRg==", ref_text: "words" });
+    temperature: 0.3, ref_audio: "UklGRg==", ref_text: "words" });
 });
 
 test("no clip: Base's default voice, never CustomVoice", () => {

@@ -36,13 +36,17 @@ export function noModelMessage(models, picked = "", where = "") {
 
 // Request body for /audio/speech. opts: { model: Settings' pick, voice: the pack's tts.voice }.
 // Throws when there's no speech model to use.
+// How freely the voice is made up from its clip. Every sentence is made by itself: left to the server,
+// a voice comes out as somebody else now and then. firmware/main/brain.c has the same.
+export const STEADY = 0.3;
+
 export function speechBody(persona, text, models, opts = {}) {
   const model = modelFor(models, opts.model);
   if (!model) throw new Error(noModelMessage(models, opts.model));
   const body = { model, input: text, speed: persona.speed ?? 1, response_format: "pcm" };
   if (!clones(model)) return { ...body, voice: persona.voice || opts.voice || DEFAULT_VOICE };
   const q = persona.qwen;
-  return q?.ref_audio ? { ...body, ref_audio: q.ref_audio, ref_text: q.ref_text || "" } : body;
+  return q?.ref_audio ? { ...body, temperature: STEADY, ref_audio: q.ref_audio, ref_text: q.ref_text || "" } : body;
 }
 
 // ---- reference clips (voice cloning) -------------------------------------------------
