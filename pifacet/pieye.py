@@ -712,7 +712,7 @@ def mem_free():
 # Wi-Fi is on, it does both itself.
 USB = SenseUsb()
 TRACKER = Tracker()      # an LD2450 on this Pi's pins: where people are
-LIDAR = Lidar()          # an LD19 on a USB port: how far everything is, all round
+LIDAR = Lidar(keep=os.path.expanduser("~/.config/pieye/room.json"))      # an LD19 on a USB port: how far everything is, all round
 
 
 def usb_caps(announce=False):
@@ -1008,7 +1008,7 @@ class Announcer:
         d, c, e = self.cfg.dev, self.cfg.cam, html.escape
         caps = "camera,stream,rtsp" + (",motion" if c["motion"] else "") + (",climate" if CLIMATE.dev else "") \
             + (",location" if LOCATION.available() else "")
-        caps = ",".join(dict.fromkeys(caps.split(",") + usb_caps(announce=True)))
+        caps = ",".join(dict.fromkeys(caps.split(",") + usb_caps(announce=True) + (["lidar"] if LIDAR.at else [])))
         txt = {"kind": "camera", "room": d["room"], "desc": d["desc"], "caps": caps, "snap": "/capture", "api": "1",
                "facet": socket.gethostname()}      # the face on this Pi's screen looks through it first
         records = "".join(f"<txt-record>{e(k)}={e(v)}</txt-record>" for k, v in txt.items())
@@ -1061,7 +1061,7 @@ class App:
         self.motion = Motion(self.cam, self.cfg)
         self.rtsp = RtspServer(self.cam, self.cfg, args.rtsp_port)
         self.announcer = Announcer(self.cfg, args.port, args.rtsp_port, args.avahi)
-        USB.on_change = TRACKER.on_change = self.announcer.update
+        USB.on_change = TRACKER.on_change = LIDAR.on_change = self.announcer.update
         LOCATION.on_change = self.announcer.update   # "location" joins the caps once there's a place
         threading.Thread(target=watch_radar, args=(self.cfg,), daemon=True, name="radar").start()
         self.pin = Pin(self.cfg)
@@ -1214,6 +1214,8 @@ def make_handler(app):
                 self.send(200 if r else 503, r or {"error": "no such sensor on this Pi or a SenseBot on its USB, or it isn't reading"})
             elif path == "/api/lidar":
                 r = LIDAR.json()
+                if r and "room" in urllib.parse.urlsplit(self.path).query:
+                    r = {**r, "room": LIDAR.room.json()}
                 self.send(200 if r else 503, r or {"error": "no lidar on this Pi's USB, or it has never been heard"})
             elif path == "/api/scan":
                 self.send(400, {"error": "Wi-Fi on a Pi is NetworkManager's: use nmcli or raspi-config"})
@@ -1239,6 +1241,15 @@ def make_handler(app):
                         raise ValueError("wifi is 0 to 60 minutes")
                     USB.free(n)
                     self.send(200, {"wifi_s": USB.free_s})
+                elif path == "/api/room":                # {"id", "name"}: what a thing on the map is called; {"forget": true}: start over
+                    b = self.body()
+                    if b.get("forget") is True:
+                        LIDAR.room.forget()
+                    elif isinstance(b.get("id"), int) and isinstance(b.get("name"), str):
+                        LIDAR.room.name(b["id"], b["name"])
+                    else:
+                        raise ValueError("id and name, or forget")
+                    self.send(200, {"ok": True})
                 elif path == "/api/wifi":
                     self.send(400, {"error": "Wi-Fi on a Pi is NetworkManager's: use nmcli or raspi-config"})
                 elif path == "/api/restart":

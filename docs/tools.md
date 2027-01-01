@@ -95,6 +95,8 @@ don't have most of them. Ours does, and you can download it: [facet-mcp](https:/
   through `POST /cameras/look?client=&room=` (its webcam's JPEG). `camera_register` (`name`, `url`, optional `room` and
   `description`) and `camera_forget` (`name`) are for the Integrations page; personas aren't
   offered them. See [architecture](architecture.md#camera-web-and-desktop).
+- **Where the named things are:** the same two tools also answer from a piFacet's lidar map, by what a thing
+  is near, and say when it was last there and where it was before it moved.
 - **What the rooms look like:** `describe_room` (optional `room`) and `find_object` (`object`), from
   the room memory: every half hour each camera switched on for it takes a still, the vision model
   says what's in the room and where, and only the words are kept, with the time. Answers say when

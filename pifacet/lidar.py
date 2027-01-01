@@ -17,6 +17,9 @@ import struct
 import termios
 import threading
 import time
+from collections import deque
+
+from roommap import RoomMap, middle
 
 log = logging.getLogger("lidar")
 PORTS = "/dev/serial/by-id/*CP210*"
@@ -92,8 +95,10 @@ class Turn:
 
 
 class Lidar:
-    def __init__(self, ports=PORTS, wait=3):
+    def __init__(self, ports=PORTS, wait=3, keep=None):
         self.ports, self.wait = ports, wait
+        self.room, self.recent = RoomMap(keep), deque(maxlen=5)
+        self.on_change = lambda: None                 # the first turn: there is a lidar
         self.at, self.mm, self.turns, self.speed, self.damaged = 0.0, [], 0, 0.0, 0
         self.not_it = {}                       # port -> which plugging-in of it turned out to be something else
         threading.Thread(target=self._run, daemon=True, name="lidar").start()
@@ -160,8 +165,17 @@ class Lidar:
                     for pt in pts:
                         done = turn.add(*pt)
                         if done:
+                            new = not self.at
                             self.mm, self.at = done, time.monotonic()
+                            if new:
+                                self.on_change()
                             self.turns += 1
+                            self.recent.append(done)
+                            if self.turns % 10 == 0:         # about once a second
+                                try:
+                                    self.room.step(middle(self.recent), time.monotonic())
+                                except Exception:
+                                    log.exception("the room map")
                 time.sleep(0.02)               # a few packets at a time, not each byte as it comes
             if known:
                 log.info("lidar went quiet")

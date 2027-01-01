@@ -483,7 +483,7 @@ class Stats:
 PIEYE = "http://127.0.0.1:8081"
 CLIMATE_HIST = deque(maxlen=180)          # (minute, temp_c, humidity): 3 hours, one a minute
 SENSE_PATHS = {"presence": ("radar", "/api/radar"), "distance": ("distance", "/api/distance"),
-               "climate": ("climate", "/api/climate"), "location": ("location", "/api/location"), "lidar": ("lidar", "/api/lidar")}
+               "climate": ("climate", "/api/climate"), "location": ("location", "/api/location"), "lidar": ("lidar", "/api/lidar?room")}
 
 
 # Whether anyone's in the room, from the radar, and when they were over the last 3 hours. The same
@@ -604,6 +604,16 @@ async def sensors_wifi(request):
         return web.json_response({"error": f"the Pi's sensor service isn't answering ({type(e).__name__})"}, status=502)
 
 
+async def sensors_room(request):
+    """A name for a thing on the lidar's map, or the map begun again."""
+    try:
+        async with ClientSession(timeout=ClientTimeout(total=5)) as s:
+            async with s.post(PIEYE + "/api/room", json=await request.json()) as r:
+                return web.json_response(await r.json(content_type=None), status=r.status)
+    except Exception as e:
+        return web.json_response({"error": f"the Pi's sensor service isn't answering ({type(e).__name__})"}, status=502)
+
+
 async def page(request):
     return web.FileResponse(HERE / "pistats.html", headers={"Cache-Control": "no-cache"})
 
@@ -642,7 +652,7 @@ def main():
     app.on_startup.append(s.start)
     app.on_cleanup.append(s.stop)
     app.on_startup.append(start_sampler)
-    app.add_routes([web.get("/", page), web.get("/api/sensors", sensors), web.post("/api/sensors/wifi", sensors_wifi), web.get("/sensors", sensors_page), web.get("/api/stats", s.api), web.post("/api/clear", s.api_clear), web.get("/api/music/copy", s.music_copy), web.post("/api/music/copy", s.music_copy), *Face().routes(), *People().routes(), *Models().routes()])
+    app.add_routes([web.get("/", page), web.get("/api/sensors", sensors), web.post("/api/sensors/wifi", sensors_wifi), web.post("/api/sensors/room", sensors_room), web.get("/sensors", sensors_page), web.get("/api/stats", s.api), web.post("/api/clear", s.api_clear), web.get("/api/music/copy", s.music_copy), web.post("/api/music/copy", s.music_copy), *Face().routes(), *People().routes(), *Models().routes()])
     asyncio.run(serve(app, a.host, a.port or [8000]))
 
 

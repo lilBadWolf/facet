@@ -552,7 +552,13 @@ dashboard, and its offline models and wake word, which a script of their own set
   on the Pi (once, asks for sudo) has chrony take it, check it against the internet's servers, and use
   those when there's no pulse; `gpsclock.sh off` undoes it.
 - **An LD19 lidar on USB** (`lidar.py`, inside `pieye`): `GET /api/lidar` gives its last turn as 360 distances
-  in mm (`mm`, clockwise from its front mark, 0 = nothing seen) and the nearest. Nothing keeps them yet.
+  in mm (`mm`, clockwise from its front mark, 0 = nothing seen) and the nearest. `roommap.py`
+  learns the room from it (`?room`): for each degree the farthest it has seen for a while, so once a chair has
+  moved, the wall behind it is known and the chair is a thing in the room. Walls are its long straight pieces;
+  things have a place, a width, whether they're moving, and a name (`POST /api/room` `{"id", "name"}`, or
+  `{"forget": true}`). Kept in `~/.config/pieye/room.json`. It only holds while the lidar stays put.
+  The tool servers read it every 30 s (`lidar` in the `caps`) and keep it, so `find_object` and `describe_room`
+  tell every Facet where the named things are; things without a name stay on the piFacet.
 - **An LD2450 on the Pi's own pins** (`tracker.py`, inside `pieye`): where up to three people are. With a
   SenseBot's LD2410C on USB too, `/api/radar` is both: either can say someone's there, `tracker` says where.
 - **Its pack**: `~/pifacet/pack.json` on the Pi, when there, goes over `web/pack.json` at each deploy.
