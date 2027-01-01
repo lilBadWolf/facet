@@ -104,7 +104,7 @@ Audio never leaves the device until the wake word is heard.
 - [x] `room_climate` and `room_sensors` for every Facet; `GET /facets`, `/sensors`, `/place`
 - [x] EyeBots and SenseBots update over Wi-Fi (`POST /api/ota`), refusing another device's firmware
 - [x] piFacet's GPS: a stratum 1 clock locked to the pulse, and the house's town for every Facet (said as "in" there)
-- [ ] piFacet: read a lidar and a radar like a SenseBot's ([wiring](wiring.md#pifacet-raspberry-pi-5))
+- [x] piFacet: read a lidar and a radar like a SenseBot's ([wiring](wiring.md#pifacet-raspberry-pi-5))
 - [ ] piFacet's robot body: a balancing robot on two wheels ([design, parts and what's left](robot.md))
 - [ ] A little robot body for the Waveshare board, for a desk ([design, parts and what's left](little-robot.md))
 - [ ] A body for the EyeBots, for a desk or a wall ([design, parts and what's left](eyebot-body.md))

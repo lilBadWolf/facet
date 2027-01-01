@@ -171,7 +171,7 @@ label.check input { accent-color:var(--accent); width:16px; height:16px; margin:
       <canvas id="water" class="fill" style="--nat:240px;--min:110px"></canvas>
     </section>
 
-    <section class="card" id="tofCard" data-id="distance" data-w="4" data-min="3" data-off="No distance sensor (VL53L1X: SDA GPIO4, SCL GPIO5)">
+    <section class="card" id="tofCard" data-id="distance" data-w="4" data-min="3" data-off="No distance sensor (VL53L1X or VL53L7CX: SDA GPIO4, SCL GPIO5)">
       <h2>Distance <span class="note" id="tofStatus"></span></h2>
       <div class="big mono" id="tofBig">—</div>
       <canvas id="tof" class="fill" style="--nat:130px;--min:80px"></canvas>
@@ -508,13 +508,38 @@ function drawGates() {
 
 // ---- distance: a laser from the sensor to whatever it hits, and a trace ------------------------
 const tofTrace = [];
+// An 8x8 sensor's picture: near is bright, far is dark, a dot is nothing seen. Turned by clicking it
+// (however the sensor is mounted), and kept so in this browser.
+let tofTurn = +localStorage.getItem("tofTurn") || 0, tofBox = 0;
+$("tof").onclick = (e) => {
+  if (e.offsetX > tofBox || e.offsetY > tofBox) return;
+  tofTurn = (tofTurn + 1) % 4; localStorage.setItem("tofTurn", tofTurn);
+};
+function drawZones(c, z, s) {
+  const cell = s / 8;
+  c.textAlign = "center"; c.font = `${Math.min(12, cell * 0.42)}px ui-monospace, monospace`;
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
+    let a = x, b = y;
+    for (let k = 0; k < tofTurn; k++) [a, b] = [b, 7 - a];
+    const v = z[b * 8 + a], near = v ? 1 - Math.min(v, 3500) / 3500 : 0;
+    c.fillStyle = v ? `hsl(${8 + 30 * near} 85% ${10 + 52 * near * near}%)` : "#0b100b";
+    c.fillRect(x * cell + 0.5, y * cell + 0.5, cell - 1, cell - 1);
+    c.fillStyle = near > 0.7 ? "#1a0d05" : v ? C.ink : C.muted;
+    if (!v) c.fillText("·", (x + 0.5) * cell, (y + 0.5) * cell + 3);
+    else if (cell >= 24) c.fillText((v / 1000).toFixed(v < 1000 ? 2 : 1), (x + 0.5) * cell, (y + 0.5) * cell + 4);
+  }
+}
 function drawTof(t) {
-  const [c, w, h] = ctx2d($("tof"));
+  const z = live?.distance?.zones;
+  $("tof").style.setProperty("--nat", z ? "230px" : "130px");
+  let [c, w, h] = ctx2d($("tof"));
   c.clearRect(0, 0, w, h);
+  tofBox = z ? Math.min(h, w * 0.62) : 0; $("tof").title = z ? "Click the picture to turn it" : "";
+  if (z) { drawZones(c, z, tofBox); c.translate(tofBox + 12, 0); w -= tofBox + 12; }
   const d = live?.distance || {}, mm = d.mm, top = 34, max = 4000;
   // ruler
   c.strokeStyle = C.line; c.fillStyle = C.muted; c.font = "10px ui-monospace, monospace"; c.textAlign = "center";
-  for (let m = 0; m <= 4; m++) { const x = 8 + (w - 16) * m / 4; c.beginPath(); c.moveTo(x, top - 6); c.lineTo(x, top + 6); c.stroke(); c.fillText(`${m} m`, x, top - 10); }
+  for (let m = 0; m <= 4; m++) { const x = 8 + (w - 16) * m / 4; c.beginPath(); c.moveTo(x, top - 6); c.lineTo(x, top + 6); c.stroke(); if (w > 150 || m % 2 === 0) c.fillText(`${m} m`, x, top - 10); }
   c.beginPath(); c.moveTo(8, top); c.lineTo(w - 8, top); c.stroke();
   if (mm) {
     const x = 8 + (w - 16) * Math.min(mm, max) / max;
@@ -656,7 +681,7 @@ function render() {
   $("presNote").textContent = pr.report ? (pr.last_event ? `told the tool server "${pr.last_event}": ${pr.last_result}` : "reports to the tool server") : "not reporting";
   // distance
   $("tofBig").innerHTML = d.mm ? `${(d.mm / 1000).toFixed(3)}<small>m</small>` : "—";
-  $("tofStatus").textContent = d.status || "";
+  $("tofStatus").textContent = [d.nearest_mm && `nearest ${(d.nearest_mm / 1000).toFixed(2)} m`, d.status].filter(Boolean).join(" · ");
   tofTrace.push(d.mm ?? null); while (tofTrace.length > 240) tofTrace.shift();
   // climate
   if (cl.ok) {

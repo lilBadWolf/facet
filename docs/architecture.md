@@ -420,7 +420,7 @@ target `esp32s3` into `eyebot-s3.bin`. It announces `speaker,mic` in its `caps`.
 ## SenseBot sensor stations
 
 `firmware-sensebot/` is the firmware for an ESP32-C3 Super Mini with a DHT22 (temperature and
-humidity), a VL53L1X laser rangefinder, an LD2410C mmWave radar (presence, moving or still, and
+humidity), a VL53L1X laser rangefinder (or a VL53L7CX, 8×8 distances), an LD2410C mmWave radar (presence, moving or still, and
 how far; or an LD2450 on the same pins, which follows up to three people) and an ATGM336H GPS with its PPS pulse. How to wire it: [wiring](wiring.md#sensebot-esp32-c3-super-mini).
 Build like the EyeBot (`idf.py set-target esp32c3 && idf.py build`); flash with `flash.py sensebot`.
 
@@ -551,6 +551,8 @@ dashboard, and its offline models and wake word, which a script of their own set
   counter, and the two counters are compared both ways over the cable. `bash ~/pifacet/gpsclock.sh`
   on the Pi (once, asks for sudo) has chrony take it, check it against the internet's servers, and use
   those when there's no pulse; `gpsclock.sh off` undoes it.
+- **An LD19 lidar on USB** (`lidar.py`, inside `pieye`): `GET /api/lidar` gives its last turn as 360 distances
+  in mm (`mm`, clockwise from its front mark, 0 = nothing seen) and the nearest. Nothing keeps them yet.
 - **An LD2450 on the Pi's own pins** (`tracker.py`, inside `pieye`): where up to three people are. With a
   SenseBot's LD2410C on USB too, `/api/radar` is both: either can say someone's there, `tracker` says where.
 - **Its pack**: `~/pifacet/pack.json` on the Pi, when there, goes over `web/pack.json` at each deploy.

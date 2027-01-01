@@ -10,7 +10,7 @@
 // ---- the wiring ---------------------------------------------------------------------------------
 #define PIN_LED       8    // onboard blue LED, lit when low
 #define PIN_DHT       3    // DHT22 / AM2302 data
-#define PIN_I2C_SDA   4    // VL53L1X (TOF400C)
+#define PIN_I2C_SDA   4    // VL53L1X (TOF400C) or VL53L7CX
 #define PIN_I2C_SCL   5
 #define PIN_RADAR_RX  6    // LD2410C or LD2450 TX -> here
 #define PIN_RADAR_TX  7    // its RX <- here

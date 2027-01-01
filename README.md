@@ -138,7 +138,8 @@ docs/            what we run, architecture, hardware, wiring, capabilities, face
 - [Roadmap](docs/roadmap.md): milestones and the first-boot checklist
 - [Releasing](docs/setup.md#releasing): how a push to `main` becomes a release
 
-Public domain ([Unlicense](LICENSE)).
+Public domain ([Unlicense](LICENSE)). The SenseBot's VL53L7CX driver is STMicroelectronics'
+[BSD 3-Clause](firmware-sensebot/components/vl53l7cx/LICENSE) code.
 
 *All artwork in this repo is original and drawn procedurally. Personas you make, with their
 pictures and voice clips, live in your own persona packs, not in the app.*

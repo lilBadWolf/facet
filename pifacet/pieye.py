@@ -43,6 +43,7 @@ import simplejpeg
 from near import Beacon
 from senseusb import RadarWatch, SenseUsb
 from tracker import Tracker, merged
+from lidar import Lidar
 
 log = logging.getLogger("pieye")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -711,6 +712,7 @@ def mem_free():
 # Wi-Fi is on, it does both itself.
 USB = SenseUsb()
 TRACKER = Tracker()      # an LD2450 on this Pi's pins: where people are
+LIDAR = Lidar()          # an LD19 on a USB port: how far everything is, all round
 
 
 def usb_caps(announce=False):
@@ -1080,7 +1082,7 @@ class App:
                 "camera": self.cam.json(), "motion": self.motion.json(), "wifi": wifi_json(),
                 # the sensors wired here (a GPS counts once gpsd runs, before it has a fix)
                 "caps": list(dict.fromkeys([c for c, on in (("climate", CLIMATE.dev), ("location", LOCATION.gpsd or LOCATION.available()))
-                                            if on] + usb_caps())),
+                                            if on] + usb_caps() + (["lidar"] if LIDAR.at else []))),
                 "usb": {**USB.get("info"), "damaged": USB.damaged, "wifi_s": USB.free_s} if USB.get("info") else None}
 
     def update_camera(self, body):
@@ -1210,6 +1212,9 @@ def make_handler(app):
             elif path in ("/api/radar", "/api/distance"):
                 r = merged(USB.get("radar"), TRACKER.json()) if path == "/api/radar" else USB.get("distance")
                 self.send(200 if r else 503, r or {"error": "no such sensor on this Pi or a SenseBot on its USB, or it isn't reading"})
+            elif path == "/api/lidar":
+                r = LIDAR.json()
+                self.send(200 if r else 503, r or {"error": "no lidar on this Pi's USB, or it has never been heard"})
             elif path == "/api/scan":
                 self.send(400, {"error": "Wi-Fi on a Pi is NetworkManager's: use nmcli or raspi-config"})
             else:

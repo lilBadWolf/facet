@@ -483,7 +483,7 @@ class Stats:
 PIEYE = "http://127.0.0.1:8081"
 CLIMATE_HIST = deque(maxlen=180)          # (minute, temp_c, humidity): 3 hours, one a minute
 SENSE_PATHS = {"presence": ("radar", "/api/radar"), "distance": ("distance", "/api/distance"),
-               "climate": ("climate", "/api/climate"), "location": ("location", "/api/location")}
+               "climate": ("climate", "/api/climate"), "location": ("location", "/api/location"), "lidar": ("lidar", "/api/lidar")}
 
 
 # Whether anyone's in the room, from the radar, and when they were over the last 3 hours. The same
@@ -546,11 +546,11 @@ async def presence_sampler():
 
 
 async def sensors(request):
-    if "fast" in request.query:              # the page asks for these two 4 times a second
+    if "fast" in request.query:              # the page asks for these several times a second
         out = {}
         try:
             async with ClientSession(timeout=ClientTimeout(total=2)) as s:
-                for key in ("radar", "distance"):
+                for key in ("radar", "distance", *(["lidar"] if "lidar" in request.query else [])):
                     async with s.get(f"{PIEYE}/api/{key}") as r:
                         out[key] = await r.json(content_type=None) if r.status == 200 else None
         except Exception:

@@ -1,9 +1,13 @@
-// VL53L1X time-of-flight distance sensor (the TOF400C board: up to ~4 m) on I2C (SDA GPIO4,
-// SCL GPIO5, address 0x29), ranging continuously in long-distance mode, ~10 readings a second.
+// The laser distance sensor on I2C (SDA GPIO4, SCL GPIO5, address 0x29), ~10 readings a second.
+// Either of two, told apart by their ids:
+//   VL53L1X (the TOF400C board)  one distance, up to ~4 m
+//   VL53L7CX                     8x8 distances over 60 x 60 degrees, up to ~3.5 m (zones.h), by ST's
+//                                own driver (components/vl53l7cx)
 //
-// A port of the few calls we need from ST's VL53L1X Ultra Lite Driver (BSD-3-Clause, STMicro-
+// The VL53L1X part is a port of the few calls we need from ST's VL53L1X Ultra Lite Driver (BSD-3-Clause, STMicro-
 // electronics): the default configuration block written at 0x2D..0x87 by VL53L1X_SensorInit,
 // start/stop, data-ready, clear interrupt, distance, range status and signal rate.
+#include <stdlib.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -11,6 +15,8 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "sensor.h"
+#include "vl53l7cx_api.h"
+#include "zones.h"
 
 static const char *TAG = "tof";
 #define ADDR 0x29
@@ -55,7 +61,16 @@ static const char *status_text(uint8_t raw)
     }
 }
 
+// The 8x8 one's: its settings and results are big, so only while one is fitted.
+typedef struct {
+    VL53L7CX_Configuration dev;
+    VL53L7CX_ResultsData got;
+} eight_t;
+
+static i2c_master_bus_handle_t s_bus;
 static i2c_master_dev_handle_t s_dev;
+static eight_t *s_eight;              // NULL: the fitted one is a VL53L1X
+static uint16_t s_zones[64];
 static bool s_found;
 static uint16_t s_mm;                 // last good distance
 static uint16_t s_signal;             // its signal rate (kcps)
@@ -96,11 +111,65 @@ static bool data_ready(void)
     return (st & 1) == pol;
 }
 
+// The VL53L7CX: its program is loaded into it each time (84 KB, a few seconds).
+static bool eight_init(uint16_t id)
+{
+    eight_t *e = calloc(1, sizeof(*e));
+    if (!e) { s_err = "out of memory"; return false; }
+    e->dev.platform = (VL53L7CX_Platform){ .address = ADDR, .handle = s_dev };
+    uint8_t alive = 0, bad = 0;
+    if (vl53l7cx_is_alive(&e->dev, &alive) || !alive) {
+        ESP_LOGW(TAG, "model id %04x", id);
+        s_err = "something else at 0x29";
+    } else if ((bad = vl53l7cx_init(&e->dev)) != 0) {
+        s_err = "the 8x8 sensor didn't start";
+    } else if ((bad = vl53l7cx_set_resolution(&e->dev, VL53L7CX_RESOLUTION_8X8)) != 0
+               || (bad = vl53l7cx_set_ranging_frequency_hz(&e->dev, 10)) != 0
+               || (bad = vl53l7cx_set_ranging_mode(&e->dev, VL53L7CX_RANGING_MODE_CONTINUOUS)) != 0
+               || (bad = vl53l7cx_start_ranging(&e->dev)) != 0) {
+        s_err = "the 8x8 sensor didn't take its settings";
+    } else {
+        s_eight = e;
+        return true;
+    }
+    if (bad) ESP_LOGW(TAG, "VL53L7CX status %u", bad);
+    free(e);
+    return false;
+}
+
+// True when there was a new picture.
+static bool eight_read(void)
+{
+    uint8_t ready = 0;
+    if (vl53l7cx_check_data_ready(&s_eight->dev, &ready) || !ready) return false;
+    if (vl53l7cx_get_ranging_data(&s_eight->dev, &s_eight->got)) return false;      // damaged on the way: wait for the next
+    zones_read(s_eight->got.distance_mm, s_eight->got.target_status, s_eight->got.nb_target_detected, s_zones);
+    s_mm = zones_middle(s_zones);
+    s_status = s_mm ? "ok" : zones_nearest(s_zones) ? "nothing in the middle" : "no target";
+    return true;
+}
+
+static bool one_read(void)
+{
+    if (!data_ready()) return false;
+    uint8_t raw = 0;
+    uint16_t mm = 0, sig = 0;
+    rd8(RESULT__RANGE_STATUS, &raw);
+    rd16(RESULT__FINAL_RANGE_MM_SD0, &mm);
+    rd16(RESULT__PEAK_SIGNAL_RATE_SD0, &sig);
+    wr8(SYSTEM__INTERRUPT_CLEAR, 0x01);
+    raw &= 0x1f;
+    s_status = status_text(raw);
+    if (raw == 9) { s_mm = mm; s_signal = sig * 8; }
+    else s_mm = 0;
+    return true;
+}
+
 static bool sensor_init(void)
 {
     uint16_t id = 0;
     if (rd16(IDENTIFICATION__MODEL_ID, &id) != ESP_OK) { s_err = "not found on I2C (SDA GPIO4, SCL GPIO5)"; return false; }
-    if (id != 0xEACC) { s_err = "something else at 0x29"; ESP_LOGW(TAG, "model id %04x", id); return false; }
+    if (id != 0xEACC) return eight_init(id);
     uint8_t booted = 0;
     for (int i = 0; i < 100 && !(booted & 1); i++) { rd8(FIRMWARE__SYSTEM_STATUS, &booted); vTaskDelay(pdMS_TO_TICKS(5)); }
     if (!(booted & 1)) { s_err = "didn't boot"; return false; }
@@ -127,35 +196,26 @@ static void tof_task(void *arg)
     vTaskDelay(pdMS_TO_TICKS(100));
     for (;;) {
         if (!s_found) {
-            s_found = sensor_init();
-            if (s_found) { ESP_LOGI(TAG, "VL53L1X ranging"); s_err = ""; sense_changed(); }
-            else { ESP_LOGW(TAG, "%s", s_err); vTaskDelay(pdMS_TO_TICKS(30000)); }
-            continue;
-        }
-        if (!data_ready()) {
-            vTaskDelay(pdMS_TO_TICKS(15));
-            if (s_at && esp_timer_get_time() - s_at > 5000000 && s_readings) {
-                // Five seconds with nothing: start over (it may have been unplugged).
-                uint16_t id;
-                if (rd16(IDENTIFICATION__MODEL_ID, &id) != ESP_OK || id != 0xEACC) {
-                    s_found = false; s_err = "stopped answering"; sense_changed();
-                }
-                s_at = esp_timer_get_time();
+            if (sensor_init()) {
+                ESP_LOGI(TAG, "%s ranging", s_eight ? "VL53L7CX" : "VL53L1X");
+                s_err = ""; s_at = esp_timer_get_time(); s_found = true;
+                sense_changed();
+            } else {
+                ESP_LOGW(TAG, "%s", s_err);
+                vTaskDelay(pdMS_TO_TICKS(30000));
+                i2c_master_bus_reset(s_bus);         // a sensor cut off in the middle of a byte can hold the line
             }
-            continue;
+        } else if (s_eight ? eight_read() : one_read()) {
+            s_readings++;
+            s_at = esp_timer_get_time();
+        } else if (esp_timer_get_time() - s_at > 5000000) {
+            // Five seconds with nothing: start over (it may have been unplugged, or changed for the other one).
+            s_found = false; s_mm = 0; s_err = "stopped answering";
+            free(s_eight); s_eight = NULL;
+            sense_changed();
+        } else {
+            vTaskDelay(pdMS_TO_TICKS(15));
         }
-        uint8_t raw = 0;
-        uint16_t mm = 0, sig = 0;
-        rd8(RESULT__RANGE_STATUS, &raw);
-        rd16(RESULT__FINAL_RANGE_MM_SD0, &mm);
-        rd16(RESULT__PEAK_SIGNAL_RATE_SD0, &sig);
-        wr8(SYSTEM__INTERRUPT_CLEAR, 0x01);
-        raw &= 0x1f;
-        s_status = status_text(raw);
-        s_readings++;
-        s_at = esp_timer_get_time();
-        if (raw == 9) { s_mm = mm; s_signal = sig * 8; }
-        else s_mm = 0;
     }
 }
 
@@ -165,11 +225,10 @@ void tof_start(void)
         .i2c_port = 0, .sda_io_num = PIN_I2C_SDA, .scl_io_num = PIN_I2C_SCL, .clk_source = I2C_CLK_SRC_DEFAULT,
         .glitch_ignore_cnt = 7, .flags.enable_internal_pullup = true,
     };
-    i2c_master_bus_handle_t h;
-    if (i2c_new_master_bus(&bus, &h) != ESP_OK) { s_err = "no I2C bus"; return; }
+    if (i2c_new_master_bus(&bus, &s_bus) != ESP_OK) { s_err = "no I2C bus"; return; }
     i2c_device_config_t dev = { .dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = ADDR, .scl_speed_hz = 400000 };
-    if (i2c_master_bus_add_device(h, &dev, &s_dev) != ESP_OK) { s_err = "no I2C device"; return; }
-    xTaskCreate(tof_task, "tof", 3072, NULL, 5, NULL);
+    if (i2c_master_bus_add_device(s_bus, &dev, &s_dev) != ESP_OK) { s_err = "no I2C device"; return; }
+    xTaskCreate(tof_task, "tof", 4608, NULL, 5, NULL);
 }
 
 bool tof_ok(void) { return s_found; }
@@ -181,7 +240,15 @@ cJSON *tof_json(void)
     bool fresh = s_found && s_at && esp_timer_get_time() - s_at < 2000000;
     if (fresh && s_mm) {
         cJSON_AddNumberToObject(o, "mm", s_mm);
-        cJSON_AddNumberToObject(o, "signal", s_signal);
+        if (!s_eight) cJSON_AddNumberToObject(o, "signal", s_signal);
+    }
+    if (s_found) cJSON_AddStringToObject(o, "sensor", s_eight ? "VL53L7CX" : "VL53L1X");
+    if (fresh && s_eight) {
+        char text[ZONES_TEXT];
+        zones_text(s_zones, text);
+        uint16_t near = zones_nearest(s_zones);
+        if (near) cJSON_AddNumberToObject(o, "nearest_mm", near);
+        cJSON_AddRawToObject(o, "zones", text);
     }
     cJSON_AddStringToObject(o, "status", s_found ? (fresh ? s_status : "quiet") : "missing");
     cJSON_AddNumberToObject(o, "readings", s_readings);

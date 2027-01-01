@@ -50,6 +50,12 @@ The signals are 3.3 V on every board here. Never put 5 V on a Pi or ESP32 signal
 | | SDA | GPIO4 | |
 | | SCL | GPIO5 | |
 | | XSHUT, IRQ | — | leave unconnected |
+| *or* **8×8 laser** (VL53L7CX) | VIN | 3V3 | in its place: same address, so not both |
+| | GND | GND | and I2C_RST, if it has that pin and doesn't ground it itself |
+| | SDA | GPIO4 | |
+| | SCL | GPIO5 | |
+| | LPn | 3V3 | only if the sensor isn't found: many boards hold it high themselves |
+| | INT | — | leave unconnected |
 | **Radar** (LD2410C or LD2450) | VCC (5V) | 5V | needs 5 V |
 | | GND | GND | |
 | | TX | GPIO6 | UART1 RX, 256000 baud |
@@ -63,6 +69,8 @@ The signals are 3.3 V on every board here. Never put 5 V on a Pi or ESP32 signal
 
 - One radar per SenseBot: the firmware tells an LD2410C (someone's there, even sitting still, and how far)
   from an LD2450 (where up to three people are, mostly while they move) by what it sends.
+- One laser too, told apart the same way. The VL53L7CX gives an 8×8 picture of distances on the dashboard
+  (click it to turn it the way the sensor is mounted); its middle is the one distance everything else uses.
 - UART0 belongs to the GPS, so the SenseBot's console (logs, and setting Wi-Fi from the web
   flasher) is on the USB port itself (USB-Serial-JTAG).
 - Keep GPIO2, 8 and 9 free: they're strapping pins, and GPIO8 is the onboard LED (it blinks the
@@ -147,6 +155,13 @@ standing on edge like a picture on a wall (not lying flat), its antenna side to 
 goes across, with the "HLK-LD2450" lettering the right way up. To check: face it and step to your left, and the
 dot on the People card goes right (the map looks out from the radar). Thin plastic in front is fine, metal isn't. It sees movement through thin
 walls. It goes well with a SenseBot's LD2410C: that one notices people sitting still, which this one loses.
+
+### Room map: LD19 lidar
+
+An LD19 (also sold as FHL-LD19 or D300; the LD06 and D500 talk the same way) goes on any USB port by the small
+USB board in its kit. Nothing to set: `lidar.py` (inside `pieye`) finds it, and the Sensors page shows the room
+from above. Keep it level, with nothing around its spinning top; it sees one flat slice at its own height. It
+turns whenever it has power.
 
 ### Sound: INMP441 and MAX98357A
 
