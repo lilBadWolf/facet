@@ -28,6 +28,7 @@ Every setup we have, and how each part connects. The firmware and `pieye.py` exp
 | **Laser distance**: VL53L1X (TOF400C) | 3.3 V | I2C, 0x29 | SDA, SCL |
 | **Laser distance, 8×8 zones**: VL53L7CX | 3.3 V | I2C, 0x29 | SDA, SCL, LPn |
 | **Mini screen** (OLED): SSD1306 | 3.3 V | I2C, 0x3C | SDA, SCL |
+| **Battery**: Waveshare UPS Module 3S | its own | I2C, 0x41 (INA219) | SDA, SCL, GND only |
 | **Tilt sensor**: MPU-6050 (GY-521) | 3.3 V | I2C, 0x68 (0x69 with AD0 on 3.3 V) | SDA, SCL |
 | **Presence radar**: LD2410C; **people radar**: LD2450 | **5 V** | serial, 256000 baud | TX, RX |
 | **GPS**: ATGM336H | 5 V | serial, 9600 baud | TX, RX, PPS |
@@ -94,13 +95,13 @@ Every part is optional, and they all fit at once.
 |---|---|---|
 | 1 | 3V3 | mini screen VCC, tilt sensor VCC |
 | 2 | 5V | GPS VCC, both amplifiers' VIN |
-| 3 | GPIO2 (SDA) | mini screen SDA, tilt sensor SDA |
+| 3 | GPIO2 (SDA) | UPS SDA, mini screen SDA, tilt sensor SDA |
 | 4 | 5V | people radar 5V |
-| 5 | GPIO3 (SCL) | mini screen SCL, tilt sensor SCL |
+| 5 | GPIO3 (SCL) | UPS SCL, mini screen SCL, tilt sensor SCL |
 | 6 | GND | GPS GND |
 | 7 | GPIO4 | temperature DATA |
 | 8 | GPIO14 (TXD0) | GPS RX |
-| 9 | GND | mini screen GND |
+| 9 | GND | UPS GND, mini screen GND |
 | 10 | GPIO15 (RXD0) | GPS TX |
 | 11 | GPIO17 | GPS PPS |
 | 12 | GPIO18 (I2S clock) | both amplifiers' BCLK, both microphones' SCK |
@@ -133,7 +134,12 @@ dtoverlay=uart4-pi5                 # the LD2450 radar on /dev/ttyAMA4
 dtoverlay=googlevoicehat-soundcard  # only with the I2S microphones and amplifiers
 ```
 
-- **OLED**: a 128×64 SSD1306 on I2C bus 1 at 0x3C (`oled.py`).
+- **OLED**: a 128×64 SSD1306 on I2C bus 1 at 0x3C (`oled.py`). `install.sh` runs it only when the screen answers.
+- **UPS**: the Waveshare UPS Module 3S under the Pi. Its 2×4 header, from the BOOT button toward the nearest
+  corner: 5V, GND, 3V3, then SDA (the outer pin) and SCL (the inner one). Wire only GND, SDA and SCL, leave 5V
+  and 3V3 empty, and keep the board's I2C setting at 3.3 V. `ups.py` reads it, and `pieye.py` serves it at
+  `/api/ups`. The percentage comes from the voltage, so it's approximate. It charges only through its own
+  12.6 V round socket.
 - **DHT22**: the kernel's IIO driver reads it; `pieye.py` serves it at `/api/climate`.
 - **GPS**: gpsd reads it read-only (`GPSD_OPTIONS="-n -b"`: it mistakes the ATGM336H for a
   u-blox otherwise). chrony takes the time from it and locks to the pulse (see

@@ -42,6 +42,7 @@ listen_result_t audio_listen_result(void);
 void audio_listen_cancel(void);
 
 // ---- network (net.c) -----------------------------------------------------
+void net_rest(bool on);        // lets the radio doze between messages (asleep on battery); changes only
 void net_keep(void);            // writes the network last joined to flash, if it changed; from an internal stack
 esp_err_t net_start(void);      // Wi-Fi STA + mDNS; blocks until connected or times out
 #define DEVICE_NAME_MAX 24
@@ -173,11 +174,16 @@ void face_hide_picture(void);
 void face_show_gif(const char *path, int ms);   // an animated GIF over the face ("A:/storage/...")
 void face_set_awake(bool awake);       // asleep: NO SIGNAL, dimmed
 void face_boot(int pct, int upto);     // boot progress: shows pct, creeps toward upto while waiting; -1 ends it
+int face_lit(void);                  // the screen's brightness this moment, percent
 void face_brightness_changed(void);  // dev_brightness() changed: the screen follows
 // Device settings (devcfg.c, NVS "dev"), set from Studio's /api/device.
 #define DEV_BRIGHT_MIN 10
 int dev_volume(void);                 // 0..100, default CONFIG_FACET_VOLUME
 int dev_brightness(void);             // DEV_BRIGHT_MIN..100, default 100
+int dev_battery_brightness(void);     // the most on battery power, DEV_BRIGHT_MIN..100, default 60
+esp_err_t dev_set_battery_brightness(int pct);
+int dev_battery_sleep(void);          // minutes asleep on battery before the round board switches off: 5, 10 (default) or 15
+esp_err_t dev_set_battery_sleep(int minutes);
 bool dev_fade(void);                  // persona changes (and waking) fade through dark, not swipe
 esp_err_t dev_set(int volume, int brightness, int fade);   // -1 leaves one as it is
 int dev_idle_volume(void);            // idle lines' loudness, 0..100 % of dev_volume(); default 100
@@ -212,6 +218,7 @@ void dev_room_now(const char *room);  // it's somewhere else now (told, or found
 void dev_room_keep(void);             // main.c's button task (internal stack): writes that to flash once it has settled
 // near.c: finding its room by Bluetooth, for one that moves around.
 void near_tick(int tick, bool quiet); // every second (brain.c); quiet: nothing being said or heard
+bool near_on(void);                   // Bluetooth runs: Wi-Fi must keep dozing between beacons
 void near_boot(void);                 // at startup: gives Bluetooth's memory back when it isn't used
 bool near_needs_restart(void);        // it was just switched on, and that memory is gone
 void near_told(void);                 // its room was just told, or set by hand

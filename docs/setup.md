@@ -281,7 +281,8 @@ If the port won't connect: hold **BOOT**, tap **PWR/RESET**, release BOOT.
 
 On the **round board** the buttons differ: tap PWR to sleep or wake, hold PWR 2 s and let go to switch it off,
 hold BOOT while you talk and let go for the answer, tap BOOT to hear the last reply again, hold both 5 s to clear the PIN. Asleep on battery it
-switches itself off after 10 s to save power; press PWR to start it again.
+dims to almost nothing, and a touch or someone coming in still wakes it. After 10 minutes (or 5 or 15, in **Devices**) it
+switches itself off to save power; press PWR to start it again.
 
 When the persona ends on a question, it **listens for your answer** without a touch (the
 screen's edges glow while it listens; it stops after you go quiet). Now and then it says an

@@ -57,6 +57,15 @@ typedef struct __attribute__((packed)) {
     uint32_t uptime_ms;
 } link_beacon_t;
 
+// What a face sends since 2027: the same, and more after it for the other faces, which tell by the loudness
+// how close it is (firmware/main/nomad.c). Nodes read the first part only.
+typedef struct __attribute__((packed)) {
+    link_beacon_t b;
+    uint8_t  flags;                 // NOMAD_MOVES, NOMAD_OPEN
+    char     client[32];            // its whole name, as the tool server knows it
+    char     persona[48];           // who it is now
+} link_face_t;
+
 typedef struct __attribute__((packed)) {
     char     name[LINK_NAME_LEN];   // the node's name, e.g. "wheels"
     uint8_t  fw_major, fw_minor;

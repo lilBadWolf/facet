@@ -428,7 +428,7 @@ brain.addEventListener("turn", (e) => { roomSays = { text: [], ...e.detail, chat
 brain.addEventListener("say", (e) => { if (!roomSays.chat) roomSays.text.push(e.detail); });
 let roomPost = Promise.resolve();
 function tellRoom() {
-  if (!settings.facetRoom || !room.mates.length) return;
+  if ((!settings.facetRoom || !room.mates.length) && !roomSays.chat) return;       // a hello is answered in any room
   const state = !powered ? "idle" : talking || audio.vad || audio.recording || face.state === "listening" ? "listening"
     : audio.playing || face.state === "speaking" ? "speaking" : face.state === "idle" && !chatCtl ? "idle" : "thinking";
   const text = roomSays.secret ? "" : roomSays.text.join(" ");
@@ -656,6 +656,7 @@ function reminderBase() {
   return brain.toolServers.origin;              // the tool server in use (toolservers.js)
 }
 const dueReminders = [];
+let batterySays = "";        // "My battery is down to ...": said at a quiet moment too (checkBattery)
 let reminderWait = null;
 const relayed = [];          // [{from, message, urgent}] from other Facets, said at a quiet moment
 async function pollReminders() {
@@ -696,11 +697,12 @@ function checkInNow() {           // the persona changed, or the face woke: don'
 function sayReminders() {
   // Something urgent from another Facet wakes this one (like a tap); the rest waits for waking.
   if (!powered && relayed.some((m) => m.urgent)) { wakeForMessage(); return; }
-  if (!powered || (!dueReminders.length && !relayed.length) || reminderWait) return;
+  if (!powered || (!dueReminders.length && !relayed.length && !batterySays) || reminderWait) return;
   if (face.state !== "idle" || audio.playing || room.busy) {     // don't talk over a turn in progress, here or on another Facet in the room
     reminderWait = setTimeout(() => { reminderWait = null; sayReminders(); }, 1000);
     return;
   }
+  if (batterySays) { const line = batterySays; batterySays = ""; brain.remind([], line).then(() => setTimeout(sayReminders, 500)); return; }
   if (dueReminders.length) { brain.remind(dueReminders.splice(0)); return; }
   const m = relayed.shift();
   brain.relay(m.from, m.message).then(() => setTimeout(sayReminders, 500));
@@ -1691,7 +1693,27 @@ setInterval(() => {
   if (face.state !== "idle" || audio.playing || music.wanted()) return;
   sleep();
 }, 30000);
-brain.extraNotes = (text) => [presence.note() || roomLine(), peopleLine(), climateLine(), musicLine(), room.line(text)];
+brain.extraNotes = (text) => [presence.note() || roomLine(), peopleLine(), climateLine(), batteryLine(text), musicLine(), room.line(text)];
+// The battery under a piFacet (pifacet/ups.py, asked on the Pi itself): told to the persona only when it's
+// asked about it, and said once when it's low, like a board with a battery (firmware/main/brain.c).
+let battery = null, batteryTold = false;
+async function checkBattery() {
+  try {
+    const r = await fetch("http://127.0.0.1:8081/api/ups", { signal: AbortSignal.timeout(3000) });
+    battery = r.ok ? await r.json() : null;
+  } catch { battery = null; }
+  if (battery && !battery.low) batteryTold = battery.state === "battery" && batteryTold;      // plugged in: may be said again
+  if (!battery?.low || batteryTold || !powered || inQuietHours(idleCfg.quiet_hours, new Date())) return;
+  batteryTold = true;
+  batterySays = `My battery is down to ${battery.percent} percent. Could you plug me in?`;
+  sayReminders();
+}
+if (new URLSearchParams(location.search).get("kiosk") && location.hostname === "127.0.0.1") { checkBattery(); setInterval(checkBattery, 30000); }
+function batteryLine(text) {
+  if (!battery || !/batter|charg|power|plug|juice|running low/i.test(text || "")) return "";
+  return `Your own battery is at about ${battery.percent}%, ${{ charging: "and charging", full: "and you're plugged in" }[battery.state]
+    || (battery.low ? "you're running on it, and you need charging soon" : "and you're running on it")}.`;
+}
 // How warm and humid this face's room is, from a sensor there (room_climate on the tool server: a
 // piFacet's DHT22, say), for each turn's note, so the persona knows without a lookup. Asked again
 // when it's 5 minutes old, for the next turn; nothing when the room has no sensor.

@@ -1,6 +1,7 @@
 #include "server.h"
 #include <math.h>
 #include "imu.h"
+#include "nomad.h"
 #include "stuck.h"
 #include "pmu.h"
 #include <ctype.h>
@@ -162,12 +163,23 @@ static esp_err_t on_info(httpd_req_t *req)
     cJSON_AddStringToObject(o, "firmware", esp_app_get_description()->version);
     cJSON_AddNumberToObject(o, "volume", dev_volume());
     cJSON_AddNumberToObject(o, "brightness", dev_brightness());
+    cJSON_AddNumberToObject(o, "brightness_now", face_lit());
+    pmu_state_t bat = pmu_state();
+    if (bat.fitted) {                     // nothing to set or show without one
+        cJSON_AddNumberToObject(o, "battery_brightness", dev_battery_brightness());
+        if (BOARD_ROUND) cJSON_AddNumberToObject(o, "battery_sleep", dev_battery_sleep());      // the one that switches itself off
+        cJSON *b = cJSON_AddObjectToObject(o, "battery");
+        if (bat.percent >= 0) cJSON_AddNumberToObject(b, "percent", bat.percent);
+        cJSON_AddBoolToObject(b, "charging", bat.charging);
+        cJSON_AddBoolToObject(b, "usb", bat.usb);
+    }
     cJSON_AddNumberToObject(o, "idle_volume", dev_idle_volume());
     add_idle(o);
     cJSON_AddBoolToObject(o, "captions", pack_captions());       // this board's, else as sent with the personas
     cJSON_AddBoolToObject(o, "follow_up", dev_follow_up());
     cJSON_AddBoolToObject(o, "small_talk", dev_flag(DEV_SMALLTALK) != 0);
     cJSON_AddBoolToObject(o, "moves", dev_moves());
+    cJSON_AddItemToObject(o, "facets", nomad_json());            // the other Facets it hears, and how loud
     if (dev_moves()) cJSON_AddItemToObject(o, "near", near_info());   // what it hears by Bluetooth, for its room
     voice_times_t vt = brain_voice_times();
     if (vt.letters) {     // the last streamed sentence: how long its sound took to begin
@@ -614,6 +626,8 @@ static esp_err_t on_name(httpd_req_t *req)
 static void restart_soon(void *arg);
 
 // Volume, brightness, persona change: {"volume": 0..100, "idle_volume": 0..100 (% of volume), "brightness": 10..100,
+// "battery_brightness": 10..100 (the most on battery power),
+// "battery_sleep": 5 | 10 | 15 (minutes asleep on battery before the round board switches off),
 // "transition": "swipe" | "fade", "room": "Kitchen", "location": "Springfield, IL" ("" to look it up), "gifs": "g" | "pg" | "pg-13" | "r" | "off",
 // "idle": {idle lines' schedule, as set_idle takes it}, "captions": bool, "follow_up": bool, "small_talk": bool, "moves": bool (it goes from room to room),
 // "servers": [{url, key, chat, stt, tts}, …] (its model servers in order; [] for the pack's),
@@ -625,18 +639,20 @@ static esp_err_t on_device(httpd_req_t *req)
     cJSON *j = read_json(req);
     const cJSON *v = cJSON_GetObjectItem(j, "volume"), *b = cJSON_GetObjectItem(j, "brightness"),
                 *t = cJSON_GetObjectItem(j, "transition"), *rm = cJSON_GetObjectItem(j, "room"), *lc = cJSON_GetObjectItem(j, "location"),
-                *gf = cJSON_GetObjectItem(j, "gifs"), *iv = cJSON_GetObjectItem(j, "idle_volume"),
+                *gf = cJSON_GetObjectItem(j, "gifs"), *iv = cJSON_GetObjectItem(j, "idle_volume"), *bb = cJSON_GetObjectItem(j, "battery_brightness"), *bs = cJSON_GetObjectItem(j, "battery_sleep"),
                 *il = cJSON_GetObjectItem(j, "idle"), *cp = cJSON_GetObjectItem(j, "captions"),
                 *fu = cJSON_GetObjectItem(j, "follow_up"), *sv = cJSON_GetObjectItem(j, "servers"),
                 *st = cJSON_GetObjectItem(j, "small_talk"), *mv = cJSON_GetObjectItem(j, "moves"), *tl = cJSON_GetObjectItem(j, "tools"), *tm = cJSON_GetObjectItem(j, "tools_mode"),
                 *ro = cJSON_GetObjectItem(j, "rotation"), *eb = cJSON_GetObjectItem(j, "eyebot");
     int fade = !t ? -1 : !cJSON_IsString(t) ? 2 : !strcmp(t->valuestring, "fade") ? 1 : !strcmp(t->valuestring, "swipe") ? 0 : 2;
-    esp_err_t err = !j || (!cJSON_IsNumber(v) && !cJSON_IsNumber(b) && !t && !rm && !lc && !gf && !iv && !il && !cp && !fu && !st && !mv && !sv && !tl && !tm && !ro && !eb) ? ESP_ERR_INVALID_ARG
+    esp_err_t err = !j || (!cJSON_IsNumber(v) && !cJSON_IsNumber(b) && !t && !rm && !lc && !gf && !iv && !bb && !bs && !il && !cp && !fu && !st && !mv && !sv && !tl && !tm && !ro && !eb) ? ESP_ERR_INVALID_ARG
         : (cJSON_IsNumber(v) || cJSON_IsNumber(b) || t) ? dev_set(cJSON_IsNumber(v) ? v->valueint : -1, cJSON_IsNumber(b) ? b->valueint : -1, fade)
         : ESP_OK;
     if (err == ESP_OK && rm) err = cJSON_IsString(rm) ? dev_set_room(rm->valuestring) : ESP_ERR_INVALID_ARG;
     if (err == ESP_OK && lc) err = cJSON_IsString(lc) ? dev_set_place(lc->valuestring, "set") : ESP_ERR_INVALID_ARG;
     if (err == ESP_OK && iv) err = cJSON_IsNumber(iv) ? dev_set_idle_volume(iv->valueint) : ESP_ERR_INVALID_ARG;
+    if (err == ESP_OK && bb) err = cJSON_IsNumber(bb) ? dev_set_battery_brightness(bb->valueint) : ESP_ERR_INVALID_ARG;
+    if (err == ESP_OK && bs) err = cJSON_IsNumber(bs) ? dev_set_battery_sleep(bs->valueint) : ESP_ERR_INVALID_ARG;
     if (err == ESP_OK && gf) err = cJSON_IsString(gf) ? dev_set_gifs(gf->valuestring) : ESP_ERR_INVALID_ARG;
     if (err == ESP_OK && il) err = set_idle(il);
     if (err == ESP_OK && cp) err = cJSON_IsBool(cp) ? dev_set_flag(DEV_CAPTIONS, cJSON_IsTrue(cp)) : ESP_ERR_INVALID_ARG;
@@ -658,7 +674,7 @@ static esp_err_t on_device(httpd_req_t *req)
     bool mv_on = err == ESP_OK && cJSON_IsTrue(mv);
     cJSON_Delete(j);
     if (err == ESP_ERR_INVALID_ARG)
-        return reply(req, "400 Bad Request", "{\"error\":\"volume and idle_volume are 0..100, brightness 10..100, transition swipe or fade, room up to 24 letters, digits, spaces and . _ ' -, location up to 63 characters, gifs g, pg, pg-13, r or off, idle lines every 1..240 minutes with quiet hours as HH:MM, captions, follow_up, small_talk and moves true or false, servers up to 4 of {url: http(s)://…, key, chat, stt, tts}, tools up to 4 of {url: http(s)://…, key}, tools_mode all, few or none, rotation auto, 0, 90, 180 or 270, eyebot null or {name, url: http://…, pin, listen, speak: heard, always or never}\"}");
+        return reply(req, "400 Bad Request", "{\"error\":\"volume and idle_volume are 0..100, brightness and battery_brightness 10..100, battery_sleep 5, 10 or 15 minutes, transition swipe or fade, room up to 24 letters, digits, spaces and . _ ' -, location up to 63 characters, gifs g, pg, pg-13, r or off, idle lines every 1..240 minutes with quiet hours as HH:MM, captions, follow_up, small_talk and moves true or false, servers up to 4 of {url: http(s)://…, key, chat, stt, tts}, tools up to 4 of {url: http(s)://…, key}, tools_mode all, few or none, rotation auto, 0, 90, 180 or 270, eyebot null or {name, url: http://…, pin, listen, speak: heard, always or never}\"}");
     if (err != ESP_OK) return reply(req, "500 Internal Server Error", "{\"error\":\"couldn't save it\"}");
     char out[224];
     snprintf(out, sizeof(out), "{\"volume\":%d,\"idle_volume\":%d,\"brightness\":%d,\"transition\":\"%s\",\"room\":\"%s\",\"gifs\":\"%s\"}",

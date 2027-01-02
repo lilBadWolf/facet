@@ -64,6 +64,13 @@ async function refresh() {
       $("dev-vol").value = info.volume; $("dev-bright").value = info.brightness;
       $("dev-idle-vol-row").hidden = typeof info.idle_volume !== "number";   // firmware from before it: no slider
       if (!$("dev-idle-vol-row").hidden) { $("dev-idle-vol").value = info.idle_volume; $("dev-idle-vol-out").textContent = `${info.idle_volume}%`; }
+      $("dev-bat-bright-row").hidden = typeof info.battery_brightness !== "number";   // no battery, or firmware from before it
+      if (!$("dev-bat-bright-row").hidden) $("dev-bat-bright").value = info.battery_brightness;
+      $("dev-bat-sleep-row").hidden = typeof info.battery_sleep !== "number";         // only the round board switches itself off
+      if (!$("dev-bat-sleep-row").hidden) $("dev-bat-sleep").value = String(info.battery_sleep);
+      const bat = info.battery;                        // none fitted, or firmware from before it: nothing
+      $("dev-battery").hidden = !bat;
+      if (bat) $("dev-battery").textContent = `Battery: ${bat.percent ?? "?"}%, ${bat.charging ? "charging" : bat.usb ? "plugged in" : "running on it"}`;
       showDeviceIdle(info.idle);
       for (const [row, box, key] of [["dev-captions-row", "dev-captions", "captions"], ["dev-followup-row", "dev-followup", "follow_up"], ["dev-smalltalk-row", "dev-smalltalk", "small_talk"], ["dev-moves-row", "dev-moves", "moves"]]) {
         $(row).hidden = typeof info[key] !== "boolean";   // firmware from before them: none
@@ -146,7 +153,7 @@ $("dev-place").addEventListener("keydown", (e) => { if (e.key === "Enter") $("de
 const levelTimers = {};
 $("dev-idle-vol").addEventListener("input", () => { $("dev-idle-vol-out").textContent = `${$("dev-idle-vol").value}%`; });
 for (const [id, key, what] of [["dev-vol", "volume", "volume"], ["dev-bright", "brightness", "brightness"],
-  ["dev-idle-vol", "idle_volume", "idle lines volume"]]) {
+  ["dev-bat-bright", "battery_brightness", "brightness on battery"], ["dev-idle-vol", "idle_volume", "idle lines volume"]]) {
   $(id).addEventListener("input", () => {
     clearTimeout(levelTimers[key]);
     const a = addr(), value = Number($(id).value);
@@ -154,6 +161,10 @@ for (const [id, key, what] of [["dev-vol", "volume", "volume"], ["dev-bright", "
       .catch((e) => say(e.needsPin ? "Unlock this Facet with its PIN first." : `Couldn't change the ${what}: ${e.message || e}`, true)), 250);
   });
 }
+$("dev-bat-sleep").addEventListener("change", () => {
+  deviceLevels(addr(), { battery_sleep: Number($("dev-bat-sleep").value) })
+    .catch((e) => say(e.needsPin ? "Unlock this Facet with its PIN first." : `Couldn't change when it switches off: ${e.message || e}`, true));
+});
 // Idle lines: the board's own schedule (kept on the board). Until it has one, it follows the one
 // sent with the personas (this computer's), which the boxes show to start from.
 function showDeviceIdle(idle) {

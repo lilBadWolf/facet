@@ -3,6 +3,7 @@
 // so this raises the USB input limit before Wi-Fi starts, and logs why the last power-off
 // happened, which tells a weak supply from a bad battery from a long press on PWR.
 #include "pmu.h"
+#include "board.h"
 #include "bsp/esp-bsp.h"
 #include "driver/i2c_master.h"
 #include "esp_check.h"
@@ -17,6 +18,12 @@ static const char *TAG = "pmu";
 #define REG_INPUT_CUR_LIM 0x16   // bits 2:0: 100, 500, 900, 1000, 1500, 2000 mA
 #define VBUS_LIMIT_2000MA 5
 
+// Charging (from XPowersLib's XPowersAXP2101): currents in 25 mA steps to 200 mA, then 100 mA steps from 300 mA.
+#define REG_PRECHARGE     0x61   // bits 3:0
+#define REG_CHARGE        0x62   // bits 4:0
+#define REG_CHARGE_END    0x63   // bits 3:0, bit 4: stop there
+#define REG_CHARGE_VOLT   0x64   // bits 2:0: 1 4.0 V, 2 4.1, 3 4.2, 4 4.35, 5 4.4
+
 static i2c_master_dev_handle_t s_dev;
 
 static int rd(uint8_t reg)
@@ -29,6 +36,28 @@ static esp_err_t wr(uint8_t reg, uint8_t v)
 {
     uint8_t b[2] = {reg, v};
     return i2c_master_transmit(s_dev, b, 2, 100);
+}
+
+static int charge_ma(void)
+{
+    int v = rd(REG_CHARGE);
+    if (v < 0) return -1;
+    v &= 0x1F;
+    return v <= 8 ? v * 25 : (v - 6) * 100;
+}
+
+// The round case only has room for a small cell (Miss Minutes': 320 mAh): charge it at 200 mA, well under
+// its capacity an hour (the next step, 300, is close to it), to 4.2 V. Other boards keep the chip's own setting.
+static void gentle_charge(void)
+{
+    static const struct { uint8_t reg, mask, v; } set[] = {
+        {REG_PRECHARGE, 0x0F, 1}, {REG_CHARGE, 0x1F, 8}, {REG_CHARGE_END, 0x1F, 0x10 | 1}, {REG_CHARGE_VOLT, 0x07, 3} };
+    int was = charge_ma();
+    for (int i = 0; i < 4; i++) {
+        int v = rd(set[i].reg);
+        if (v < 0 || wr(set[i].reg, (v & ~set[i].mask) | set[i].v) != ESP_OK) ESP_LOGE(TAG, "charge setting 0x%02x failed", set[i].reg);
+    }
+    ESP_LOGI(TAG, "battery charging: was %d mA, now %d mA", was, charge_ma());
 }
 
 static void log_sources(void)
@@ -62,9 +91,8 @@ static int rd14(uint8_t reg_h, uint8_t mask)
     return h < 0 || l < 0 ? -1 : ((h & mask) << 8) | l;
 }
 
-cJSON *pmu_json(void)
+static void measure(void)
 {
-    if (!s_dev) return NULL;
     static bool measuring;
     if (!measuring) {
         int a = rd(REG_ADC_EN), g = rd(REG_GAUGE);
@@ -72,6 +100,12 @@ cJSON *pmu_json(void)
         if (g >= 0) wr(REG_GAUGE, g | 0x08);
         measuring = true;
     }
+}
+
+cJSON *pmu_json(void)
+{
+    if (!s_dev) return NULL;
+    measure();
     int s1 = rd(REG_STATUS1), s2 = rd(REG_STATUS2);
     if (s1 < 0 || s2 < 0) return NULL;
     static const char *state[8] = {"trickle", "pre-charge", "charging", "topping off", "full", "not charging", "?", "?"};
@@ -87,6 +121,8 @@ cJSON *pmu_json(void)
         cJSON_AddBoolToObject(o, "charging", c == 1);
         cJSON_AddStringToObject(o, "charger", c == 2 ? "discharging" : state[s2 & 7]);
     }
+    int ma = charge_ma();
+    if (ma >= 0) cJSON_AddNumberToObject(o, "charge_ma", ma);      // the most it charges at
     int vbus = rd14(REG_VBUS_H, 0x3F), vsys = rd14(REG_VSYS_H, 0x3F), t = rd14(REG_TDIE_H, 0x3F);
     if (usb && vbus > 0) cJSON_AddNumberToObject(o, "usb_mv", vbus);
     if (vsys > 0) cJSON_AddNumberToObject(o, "system_mv", vsys);
@@ -122,6 +158,21 @@ bool pmu_key_down(void)
     return down;
 }
 
+pmu_state_t pmu_state(void)
+{
+    pmu_state_t b = { .percent = -1 };
+    if (!s_dev) return b;
+    measure();
+    int s1 = rd(REG_STATUS1), s2 = rd(REG_STATUS2);
+    if (s1 < 0 || s2 < 0 || !(s1 & 0x08)) return b;
+    b.fitted = true;
+    b.usb = s1 & 0x20;
+    b.charging = ((s2 >> 5) & 3) == 1;
+    int pct = rd(REG_BAT_PCT), mv = rd14(REG_VBAT_H, 0x1F);
+    if (pct >= 0 && pct <= 100 && mv > 2500) b.percent = pct;      // no voltage yet: it has only just begun to measure
+    return b;
+}
+
 bool pmu_on_battery(void)
 {
     int s1 = s_dev ? rd(REG_STATUS1) : -1;
@@ -147,6 +198,7 @@ esp_err_t pmu_init(void)
     ESP_RETURN_ON_ERROR(i2c_master_bus_add_device(bsp_i2c_get_handle(), &dev, &s_dev), TAG, "add");
 
     log_sources();
+    if (BOARD_ROUND) gentle_charge();
     int lim = rd(REG_INPUT_CUR_LIM);
     if (lim < 0) {
         ESP_LOGE(TAG, "AXP2101 not answering at 0x%02x", AXP2101_ADDR);

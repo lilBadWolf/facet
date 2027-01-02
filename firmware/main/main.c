@@ -22,6 +22,7 @@
 #include "room.h"
 #include "pmu.h"
 #include "imu.h"
+#include "nomad.h"
 #include "server.h"
 #include "board.h"
 #include "storage.h"
@@ -62,6 +63,7 @@ static void set_asleep_greet(bool on, bool greet)
 {
     if (on == s_asleep) return;
     if (on) {
+        nomad_slept();
         s_asleep = true;
         s_slept_at = esp_timer_get_time();
         follow_stop();
@@ -72,6 +74,7 @@ static void set_asleep_greet(bool on, bool greet)
         face_set_awake(false);
         ESP_LOGI(TAG, "asleep");
     } else {
+        if (!nomad_brief()) nomad_used();                // not for a look or a hello: those end by themselves
         face_set_awake(true);
         face_set_state(ST_IDLE);
         s_asleep = false;
@@ -98,6 +101,7 @@ static void ptt_cancel(void)
 void ui_ptt(bool down)
 {
     if (!s_ready) return;
+    nomad_used();
     // Asleep, touching the screen wakes it; that touch isn't also the start of talking.
     if (down && s_asleep) { s_swallow = true; set_asleep(false); return; }
     if (s_swallow) { if (!down) s_swallow = false; return; }
@@ -156,7 +160,7 @@ void ui_follow_up(void) { if (!s_asleep && !s_talking) s_follow_want = true; }
 
 // BOOT's listening: as for an answer, but asked for, so it doesn't need the follow-up setting and
 // it cuts off the persona if it's speaking. Ends by itself when you go quiet.
-static void ui_listen(void) { if (!s_asleep && !s_talking) s_listen_want = true; }
+static void ui_listen(void) { nomad_used(); if (!s_asleep && !s_talking) s_listen_want = true; }
 static bool ui_listening(void) { return s_following || s_listen_want; }
 
 static void follow_task(void *arg)
@@ -222,22 +226,24 @@ static void follow_task(void *arg)
 // Without a Key3, PWR is like a phone's: tap = sleep or wake, hold OFF_MS = off (as you let go); the
 // next press starts the board. BOOT is push-to-talk: hold it while talking, let go for the answer; its
 // tap says the last line again (swipe to change persona).
-// There, asleep on battery for DEEP_MS is off as well: the deepest sleep there is.
+// There, asleep on battery is light at first (a very dim face, the radio dozing): a touch, a button or
+// someone coming in wakes it. After dev_battery_sleep() minutes it's off: the deepest sleep there is.
 // Both together for PIN_CLEAR_MS: clears the device PIN (whoever has the board in hand can always
 // get back in). Nothing else holds both, so it never goes off by accident; once both are down
 // neither does anything else (listening BOOT started is cancelled) until both are let go.
 #define OFF_MS 2000
-#define DEEP_MS 10000               // time to change your mind: until then any button or a touch wakes it
-static void sleep_deep(void)
+static void sleep_battery(void)
 {
     static int64_t since, looked;
     int64_t now = esp_timer_get_time();
-    if (!s_asleep) { since = 0; return; }
-    if (now - looked < 1000000) return;
+    if (!s_asleep) { if (!nomad_brief()) since = 0; looked = 0; net_rest(false); return; }   // a look or a hello doesn't start it over
+    if (looked && now - looked < 1000000) return;
     looked = now;
-    if (!pmu_on_battery()) since = 0;
+    bool battery = pmu_on_battery();
+    net_rest(battery);
+    if (!battery) since = 0;
     else if (!since) since = now;
-    else if (now - since >= DEEP_MS * 1000LL) { since = 0; pmu_off(); }
+    else if (KEY3 < 0 && now - since >= dev_battery_sleep() * 60000000LL) { since = 0; pmu_off(); }
 }
 
 static void button_task(void *arg)
@@ -309,8 +315,9 @@ static void button_task(void *arg)
             else { follow_stop(); brain_replay(); }
         }
         was = down;
-        if (KEY3 < 0) sleep_deep();
+        sleep_battery();
         net_keep();
+        nomad_keep();
         remote_keep();
         dev_room_keep();                      // here for the internal stack: it writes flash
         vTaskDelay(pdMS_TO_TICKS(15));

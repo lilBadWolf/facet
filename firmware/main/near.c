@@ -7,6 +7,7 @@
 #include "esp_crt_bundle.h"
 #include "facet.h"
 #include "mcp.h"
+#include "nomad.h"
 #include "facet_near.h"
 
 #define NEAR_EVERY 5                       // seconds between two reports
@@ -29,6 +30,8 @@ void near_boot(void)
 
 bool near_needs_restart(void) { return dev_moves() && s_released; }
 
+bool near_on(void) { return s_near_up; }
+
 void near_told(void) { s_told = true; }
 const char *near_rooms(void) { return s_rooms_known; }
 
@@ -47,6 +50,8 @@ cJSON *near_info(void)
     cJSON_AddItemToObject(o, "heard", l ? l : cJSON_CreateArray());
     return o;
 }
+
+static int num_of(const cJSON *o, const char *k) { const cJSON *v = cJSON_GetObjectItem(o, k); return cJSON_IsNumber(v) ? v->valueint : 99; }
 
 static void report(void)
 {
@@ -84,6 +89,12 @@ static void report(void)
         if (cJSON_IsString(r) && l + strlen(r->valuestring) + 2 < sizeof(known)) snprintf(known + l, sizeof(known) - l, "%s%s", l ? "\n" : "", r->valuestring);
     }
     if (strcmp(known, s_rooms_known)) strlcpy(s_rooms_known, known, sizeof(s_rooms_known));   // read by the same words' task, seldom changed
+    // The Facets among them, for a hello (nomad.c): a piFacet, or another that moves.
+    cJSON_ArrayForEach(r, cJSON_GetObjectItem(j, "near")) {
+        const char *face = cJSON_GetStringValue(cJSON_GetObjectItem(r, "face")), *who = cJSON_GetStringValue(cJSON_GetObjectItem(r, "persona"));
+        if (face) nomad_heard(face, who ? who : "", (cJSON_IsTrue(cJSON_GetObjectItem(r, "moves")) ? NOMAD_MOVES : 0)
+                              | (cJSON_IsTrue(cJSON_GetObjectItem(r, "open")) ? NOMAD_OPEN : 0), NOMAD_METRE - num_of(r, "loss"));
+    }
     char *near = cJSON_PrintUnformatted(cJSON_GetObjectItem(j, "near"));
     cJSON_Delete(j);
     if (near && strlen(near) < sizeof(s_near_json)) {
@@ -99,10 +110,10 @@ void near_tick(int tick, bool quiet)
     static bool listening;
     static int next, since;
     if (s_released || !net_connected() || tick < 30) return;   // once it's up and has said hello
-    bool want = dev_moves() && quiet;                      // not while it talks or listens: the radio is for that
+    bool want = dev_moves() && quiet && (!ui_asleep() || nomad_dozing());                      // not while it talks or listens: the radio is for that
     if (want != listening && tick >= next) {
-        if (near_set(NULL, want)) { listening = want; since = tick; }
+        if (near_set(dev_moves() ? net_name() : NULL, want)) { listening = want; since = tick; }
         else next = tick + 300;                            // no room for it now
     }
-    if (listening && tick - since >= NEAR_EVERY && tick % NEAR_EVERY == 0) report();
+    if (listening && tick - since >= NEAR_EVERY && tick % (ui_asleep() ? 3 * NEAR_EVERY : NEAR_EVERY) == 0) report();
 }

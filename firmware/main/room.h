@@ -32,6 +32,7 @@ char *room_tell(const char *state, const char *name, const char *persona, bool o
 
 // ---- small talk ----
 bool room_chat_partner(void);                // an idle line is due: make small talk instead? Sets it up if so
+void room_chat_meet(const char *client, const char *name);   // another Facet came close (nomad.c): a hello, and its answer
 int room_chat_turn(void);                    // the line this board is to say next, 0: none (or it's dropped)
 uint32_t room_chat_key(void);                // which line that is, and what it answers: the same number, the same line
 char *room_chat_prompt(int turn, const char *place, const char *time);   // malloc'd

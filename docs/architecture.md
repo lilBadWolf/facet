@@ -490,6 +490,14 @@ them almost nothing, and only the one that moves pays for listening.
   It starts only on devices that use it, when there's enough internal RAM; else the room can still be told. A
   board that stays put gives Bluetooth's memory back at startup, so switching *It moves around* on restarts it once.
 - The board writes its room to flash once it has stayed 30 s, not at every doorway.
+- **Hellos** (`nomad.c`) go by distance. Every face board already sends an ESP-NOW beacon each second; it now
+  carries the whole name, the persona, and whether it moves and may be greeted, and how loud it arrives tells how
+  close it is. So a board that stays put needs no Bluetooth. Those that move also send the Bluetooth signal, and
+  hear a piFacet's: the tool server says which of what's near is a Facet (`face` in `near`). Close is -45 dBm for 3 s.
+  The one that moves begins; when it hasn't after 10 s more, the other does. The words travel as small talk does
+  (`POST /facets/room`), which reaches the one it's for (`to`) in any room.
+- **Lifted to look at** (`lift.h`): 25 degrees or more from how it has rested lately, tilted between hanging and
+  lying flat, and steady for 0.8 s. Just moving isn't enough, or a necklace would never sleep.
 
 ## piFacet: a Raspberry Pi as a Facet and an EyeBot
 
@@ -577,8 +585,11 @@ dashboard, and its offline models and wake word, which a script of their own set
   and lets a picture wait up to 1.5 s for the focus ([camera](wiring.md#camera)).
   Wi-Fi stays NetworkManager's: the dashboard shows it but has no Wi-Fi controls there.
 - **Sensors** wired to the header ([wiring](wiring.md#pifacet-raspberry-pi-5)): a DHT22 that
-  `pieye.py` serves at `/api/climate` (and adds `climate` to its `caps`), a small SSD1306 OLED
-  that `oled.py` (user service `oled`) fills with what the face is doing, and an ATGM336H GPS.
+  `pieye.py` serves at `/api/climate` (and adds `climate` to its `caps`), an optional small SSD1306
+  OLED that `oled.py` (user service `oled`) fills with what the face is doing, and an ATGM336H GPS.
+- **Battery**: `ups.py` reads the UPS Module 3S under it, and `pieye.py` serves it at `/api/ups` (and in
+  `/api/info`). The Pi's dashboard shows it; the face tells the persona when it's asked about it, and says
+  once, awake and outside quiet hours, that it's down to 15%.
 - **GPS, time and place**: gpsd reads the GPS; chrony takes the time from it (`refclock SHM 0`,
   the NMEA sentences, only to number the seconds) and locks to its pulse (`refclock PPS
   /dev/pps0 lock NMEA prefer`), which makes the Pi a stratum 1 clock, within about a microsecond,
@@ -753,5 +764,5 @@ in [face-engine.md](face-engine.md).
 | `firmware-node/` | ESP32-C3 body node template |
 | `firmware-eyebot/` | EyeBot camera (ESP32-CAM; ESP32-S3-CAM, with sound) |
 | `firmware-sensebot/` | SenseBot sensor station (ESP32-C3 Super Mini) |
-| `pifacet/` | piFacet: the kiosk face, `pieye.py` (camera, climate, GPS), `oled.py`, the services |
+| `pifacet/` | piFacet: the kiosk face, `pieye.py` (camera, climate, GPS), `ups.py` (battery), `oled.py`, the services |
 | `pifacet/models/` | piFacet's dashboard (`pistats.py`), its offline models (`modelgate.py`, `modelhub.py`, `setup.sh`) and wake word |

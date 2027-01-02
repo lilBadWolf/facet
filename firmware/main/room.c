@@ -44,7 +44,7 @@ static uint32_t s_sent;
 static int64_t s_sent_at;
 
 // The small talk going on.
-EXT_RAM_BSS_ATTR static struct { bool on; char id[24]; mate_t to; int turns, next, heard, n; struct { bool me; char text[300]; } line[LINES]; } s_chat;
+EXT_RAM_BSS_ATTR static struct { bool on, hello; char id[24]; mate_t to; int turns, next, heard, n; struct { bool me; char text[300]; } line[LINES]; } s_chat;
 EXT_RAM_BSS_ATTR static char s_before[3][130];           // how the last ones began
 
 #define LOCK() xSemaphoreTake(s_mux, portMAX_DELAY)
@@ -255,7 +255,7 @@ char *room_tell(const char *state, const char *name, const char *persona, bool o
     const char *text = (idle || speaking) && !s_secret ? s_text : "";
     uint32_t h = mix(mix(mix(5381 + open, state), text), name);
     if (!h) h = 1;
-    if (s_nmates && (h != s_sent || now - s_sent_at >= (idle ? REST : BEAT))) {
+    if ((s_nmates || s_meta.on) && (h != s_sent || now - s_sent_at >= (idle ? REST : BEAT))) {
         cJSON *o = cJSON_CreateObject();
         cJSON_AddStringToObject(o, "state", state);
         cJSON_AddStringToObject(o, "name", name);
@@ -312,6 +312,19 @@ bool room_chat_partner(void)
     return yes;
 }
 
+void room_chat_meet(const char *client, const char *name)
+{
+    LOCK();
+    memset(&s_chat, 0, sizeof(s_chat));
+    s_chat.on = s_chat.hello = true;
+    copy(s_chat.to.client, sizeof(s_chat.to.client), client);
+    copy(s_chat.to.name, sizeof(s_chat.to.name), name);
+    snprintf(s_chat.id, sizeof(s_chat.id), "%08lx", (unsigned long)esp_random());
+    s_chat.turns = 2 + esp_random() % 2;
+    s_chat.next = 1;
+    UNLOCK();
+}
+
 int room_chat_turn(void) { LOCK(); int t = s_chat.on ? s_chat.next : 0; UNLOCK(); return t; }
 uint32_t room_chat_key(void)
 {
@@ -330,9 +343,10 @@ char *room_chat_prompt(int turn, const char *place, const char *time)
     if (place && !strncasecmp(place, "the ", 4)) place += 4;
     add(&b, "[Not said aloud: "); add(&b, time); add(&b, " Nobody is talking to you. You and "); add(&b, to);
     add(&b, ", another character on a screen beside you");
-    if (place && *place) { add(&b, " in the "); add(&b, place); }
-    add(&b, ", are making small talk. ");
-    if (turn <= 1) {
+    if (place && *place && !s_chat.hello) { add(&b, " in the "); add(&b, place); }
+    add(&b, s_chat.hello ? ", have just come close to each other. " : ", are making small talk. ");
+    if (turn <= 1 && s_chat.hello) { add(&b, "Say hello to "); add(&b, to); add(&b, " by name, in your own way. "); }
+    else if (turn <= 1) {
         add(&b, "You start. Talk about "); add(&b, TOPICS[esp_random() % (sizeof(TOPICS) / sizeof(*TOPICS))]); add(&b, ". ");
     } else {
         add(&b, "So far:");

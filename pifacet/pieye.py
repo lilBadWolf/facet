@@ -44,6 +44,7 @@ from near import Beacon
 from senseusb import RadarWatch, SenseUsb
 from tracker import Tracker, merged
 from lidar import Lidar
+from ups import Ups
 
 log = logging.getLogger("pieye")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -783,6 +784,7 @@ class Climate:
 
 
 CLIMATE = Climate()
+UPS = Ups().start()          # the battery under it, when its wires are on
 
 
 # ---- location: the GPS through gpsd ----------------------------------------------------------
@@ -1079,7 +1081,7 @@ class App:
                 "room": d["room"], "desc": d["desc"], "firmware": VERSION, "pin": bool(d["pin"]),
                 "snap": "/capture", "rtsp": rtsp, "viewers": self.cam.watchers,
                 "uptime": int(time.monotonic() - STARTED), "mem": mem_free(),
-                "camera": self.cam.json(), "motion": self.motion.json(), "wifi": wifi_json(),
+                "camera": self.cam.json(), "ups": UPS.json(), "motion": self.motion.json(), "wifi": wifi_json(),
                 # the sensors wired here (a GPS counts once gpsd runs, before it has a fix)
                 "caps": list(dict.fromkeys([c for c, on in (("climate", CLIMATE.dev), ("location", LOCATION.gpsd or LOCATION.available()))
                                             if on] + usb_caps() + (["lidar"] if LIDAR.at else []))),
@@ -1201,6 +1203,9 @@ def make_handler(app):
                 self.stream()
             elif path == "/api/info":
                 self.send(200, app.info(self.connection.getsockname()[0]))
+            elif path == "/api/ups":
+                u = UPS.json()
+                self.send(200 if u else 503, u or {"error": "no UPS"})
             elif path == "/api/climate":
                 r = CLIMATE.read()
                 if r:

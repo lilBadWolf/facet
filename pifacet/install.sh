@@ -45,8 +45,14 @@ mkdir -p ~/.config/systemd/user
 cp pieye.service oled.service pifacet-web.service ~/models/pistats.service ~/.config/systemd/user/
 sudo loginctl enable-linger "$U"
 systemctl --user daemon-reload
-systemctl --user enable pieye pifacet-web oled pistats
-systemctl --user restart pieye pifacet-web oled pistats
+systemctl --user enable pieye pifacet-web pistats
+systemctl --user restart pieye pifacet-web pistats
+# The OLED is optional: its program runs only when one answers at 0x3C.
+if python3 -c 'import fcntl, os; f = os.open("/dev/i2c-1", os.O_RDWR); fcntl.ioctl(f, 0x0703, 0x3C); os.read(f, 1)' 2>/dev/null; then
+  systemctl --user enable oled; systemctl --user restart oled
+else
+  systemctl --user disable --now oled 2>/dev/null || true
+fi
 
 # No cursor on the screen.
 python3 invisible_cursor.py ~/.local/share/pifacet-cursor >/dev/null

@@ -259,6 +259,13 @@ static last_t s_last;
 static volatile bool s_last_changed;
 
 // Writes it to flash, from a task with an internal stack (the Wi-Fi task's is in PSRAM).
+void net_rest(bool on)
+{
+    static bool resting;
+    if (near_on()) return;                  // it dozes already, and has to
+    if (on != resting && esp_wifi_set_ps(on ? WIFI_PS_MIN_MODEM : WIFI_PS_NONE) == ESP_OK) resting = on;
+}
+
 void net_keep(void)
 {
     if (!s_last_changed) return;

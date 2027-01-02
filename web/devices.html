@@ -261,7 +261,7 @@
           title="Where this Facet is. Other Facets' personas see it, so one persona can know another is in the kitchen."></label>
       <button class="btn" id="dev-room-set" type="button">Set room</button>
     </div>
-    <label class="check" id="dev-moves-row" hidden title="For one that goes from room to room. Tell it where it is (&quot;you're in the kitchen now&quot;), or let it find out by Bluetooth from the SenseBots, EyeBots and piFacets near it; while it doesn't know, it says so and asks. No small talk then."><input type="checkbox" id="dev-moves"> It moves around</label>
+    <label class="check" id="dev-moves-row" hidden title="For one that goes from room to room. Tell it where it is (&quot;you're in the kitchen now&quot;), or let it find out by Bluetooth from the SenseBots, EyeBots and piFacets near it; while it doesn't know, it says so and asks. It says hello to another Facet it comes close to, and people coming and going don't wake it or put it to sleep. On battery it sleeps after five minutes, and wakes when it's touched or lifted to look at."><input type="checkbox" id="dev-moves"> It moves around</label>
     <p class="hint" id="dev-near" hidden></p>
     <div class="dev-row" id="dev-place-row" hidden>
       <label class="f">Where it is
@@ -293,6 +293,15 @@
     </div>
     <label class="f">Brightness <input type="range" id="dev-bright" min="10" max="100" step="5"
       title="Asleep, the screen dims to a third of this"></label>
+    <p class="hint" id="dev-battery" hidden></p>
+    <label class="f" id="dev-bat-bright-row" hidden>Brightness on battery <input type="range" id="dev-bat-bright" min="10" max="100" step="5"
+      title="The most it uses without USB power. Left alone for a minute, it dims to half of this"></label>
+    <label class="f" id="dev-bat-sleep-row" hidden>Asleep on battery, switch off after <select id="dev-bat-sleep"
+      title="Until then a touch, a button or someone coming in wakes it. Once it's off, press its power button">
+      <option value="5">5 minutes</option>
+      <option value="10">10 minutes</option>
+      <option value="15">15 minutes</option>
+    </select></label>
     <label class="f" id="dev-switch-row" hidden>Persona change <select id="dev-switch">
       <option value="swipe">Swipe (slides across)</option>
       <option value="fade">Fade (dims to dark and back)</option>

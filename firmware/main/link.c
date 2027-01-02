@@ -17,6 +17,7 @@
 #include "cJSON.h"
 #include "facet.h"
 #include "facet_link.h"
+#include "nomad.h"
 
 static const char *TAG = "link";
 static const uint8_t BROADCAST[6] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
@@ -30,6 +31,7 @@ typedef struct {
 
 typedef struct {
     uint8_t mac[6];
+    int8_t rssi;
     int len;
     uint8_t data[250];
 } rx_t;
@@ -64,18 +66,21 @@ static esp_err_t send_frame(const uint8_t *mac, uint8_t type, uint8_t role, cons
 
 static void send_beacon(void)
 {
-    link_beacon_t b = { .uptime_ms = (uint32_t)(esp_timer_get_time() / 1000) };
+    link_face_t f = { .b.uptime_ms = (uint32_t)(esp_timer_get_time() / 1000), .flags = nomad_flags() };
     char host[DEVICE_NAME_MAX + 8];
     net_host(host, sizeof(host));
-    strlcpy(b.name, host, sizeof(b.name));      // a long one is cut: nodes compare that much of it
-    send_frame(BROADCAST, LINK_BEACON, LINK_ROLE_ANY, &b, sizeof(b));
+    strlcpy(f.b.name, host, sizeof(f.b.name));  // a long one is cut: nodes compare that much of it
+    strlcpy(f.client, net_name(), sizeof(f.client));
+    const persona_t *p = brain_persona();
+    if (p && p->name) strlcpy(f.persona, p->name, sizeof(f.persona));
+    send_frame(BROADCAST, LINK_BEACON, LINK_ROLE_ANY, &f, sizeof(f));
 }
 
 // Runs in the Wi-Fi task: copy and hand off, nothing slow here.
 static void on_recv(const esp_now_recv_info_t *info, const uint8_t *data, int len)
 {
     if (len > (int)sizeof(((rx_t *)0)->data)) return;
-    rx_t rx = { .len = len };
+    rx_t rx = { .len = len, .rssi = info->rx_ctrl ? info->rx_ctrl->rssi : -127 };
     memcpy(rx.mac, info->src_addr, 6);
     memcpy(rx.data, data, len);
     xQueueSend(s_rx, &rx, 0);
@@ -133,6 +138,14 @@ static void handle(const rx_t *rx)
     case LINK_PROBE:
         send_beacon();                       // answer at once: the node is sweeping channels
         break;
+    case LINK_BEACON:
+        if (plen >= (int)sizeof(link_face_t)) {      // another Facet, and how loud it is from here
+            link_face_t f;
+            memcpy(&f, payload, sizeof(f));
+            f.client[sizeof(f.client) - 1] = f.persona[sizeof(f.persona) - 1] = 0;
+            nomad_heard(f.client, f.persona, f.flags, rx->rssi);
+        }
+        break;
     case LINK_HELLO:
         if (plen >= (int)sizeof(link_hello_t)) remember_node(rx->mac, h->role, (const link_hello_t *)payload);
         break;
@@ -172,6 +185,7 @@ static void link_task(void *arg)
 esp_err_t link_start(void)
 {
     net_name();     // read from flash now: link_task's stack is in PSRAM, where flash can't be read
+    nomad_init();
     s_lock = xSemaphoreCreateMutex();
     s_rx = xQueueCreate(16, sizeof(rx_t));
     esp_err_t err = esp_now_init();

@@ -24,6 +24,8 @@
 #include "sprites.h"
 #include "storage.h"
 #include "imu.h"
+#include "pmu.h"
+#include "nomad.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/idf_additions.h"
@@ -104,6 +106,7 @@ static lv_color_t s_primary, s_bg;
 static volatile face_state_t s_state = ST_OFFLINE, s_state_pending = ST_OFFLINE;
 static const persona_t *volatile s_persona_pending;
 static volatile bool s_awake_pending = true;
+static volatile int s_lit;            // what the screen was last set to
 static volatile bool s_bright_dirty = true;   // apply dev_brightness() on the next frame
 static volatile bool s_settled;               // face_settled(): shown, lit, still
 static const expr_t *s_expr = &EXPRS[0];
@@ -671,6 +674,79 @@ static bool screens_update(float dt, const char *banner)
     return true;
 }
 
+// The screen's brightness, percent. On battery it's capped (dev_battery_brightness), and at half of that
+// once nobody has touched or talked with it for REST_S. It moves there gently, quicker up than down.
+#define REST_S 60
+static pmu_state_t s_bat;            // looked at once a second
+static float power_light(float dt, bool awake)
+{
+    static float level = -1;
+    static int64_t looked = -2000000, stirred;
+    int64_t now = esp_timer_get_time();
+    if (now - looked > 1000000) { 
+        looked = now;
+        bool was = s_bat.fitted && !s_bat.usb;
+        s_bat = pmu_state();
+        if (s_bat.fitted && !s_bat.usb && !was) stirred = now;      // just unplugged: someone's there
+    }
+    if (!awake || s_state == ST_LISTENING || s_state == ST_THINKING || s_state == ST_SPEAKING || now < s_pic_until
+        || lv_display_get_inactive_time(NULL) < 1000) stirred = now;
+    if (awake && lv_display_get_inactive_time(NULL) < 100) nomad_used();      // touched
+    float want = dev_brightness();
+    if (s_bat.fitted && !s_bat.usb) {
+        int cap = dev_battery_brightness();
+        if (now - stirred > REST_S * 1000000LL) cap = cap / 2 > DEV_BRIGHT_MIN ? cap / 2 : DEV_BRIGHT_MIN;
+        want = fminf(want, cap);
+    }
+    if (level < 0) level = want;
+    level = want > level ? fminf(want, level + 200 * dt) : fmaxf(want, level - 60 * dt);
+    return level;
+}
+
+// The battery, as a ring round the edge: all the time while it charges (asleep too, as dim as the rest),
+// for a few seconds when USB power comes or goes and when it wakes (or starts), and all the time once
+// it's low and not plugged in, in red.
+#define RING_S 5
+static lv_obj_t *s_ring;
+
+static void ring_create(lv_obj_t *scr)
+{
+    int d = BOARD_ROUND ? BSP_LCD_H_RES - 20 : W - 12;
+    s_ring = lv_arc_create(scr);
+    lv_obj_remove_style(s_ring, NULL, LV_PART_KNOB);
+    lv_obj_set_clickable(s_ring, false);
+    lv_obj_set_size(s_ring, d, d);
+    lv_obj_center(s_ring);
+    lv_obj_set_style_pad_all(s_ring, 0, 0);
+    lv_arc_set_rotation(s_ring, 270);               // from the top, clockwise
+    lv_arc_set_bg_angles(s_ring, 0, 360);
+    lv_arc_set_range(s_ring, 0, 100);
+    lv_obj_set_style_arc_width(s_ring, 6, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(s_ring, 6, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(s_ring, lv_color_hex(0x242424), LV_PART_MAIN);
+    lv_obj_set_hidden(s_ring, true);
+}
+
+static void ring_step(bool awake, bool covered)
+{
+    static bool was_awake, was_usb, shown;
+    static int value = -1;
+    static uint32_t colour;
+    static float until;
+    bool known = s_booted && s_bat.fitted && s_bat.percent >= 0, up = known && awake && !covered;
+    if (up && (!was_awake || s_bat.usb != was_usb)) until = s_t + RING_S;
+    if (up || !awake) was_awake = up;               // covered for a moment isn't asleep
+    if (up) was_usb = s_bat.usb;
+    bool low = s_bat.percent <= PMU_LOW && !s_bat.usb;
+    bool show = (known && s_bat.charging) || (up && (low || s_t < until));
+    if (show) {
+        uint32_t c = low ? 0xFF3B30 : s_bat.percent <= PMU_LOW * 2 ? 0xFFB020 : 0x4CD964;
+        if (c != colour) { colour = c; lv_obj_set_style_arc_color(s_ring, lv_color_hex(c), LV_PART_INDICATOR); }
+        if (s_bat.percent != value) { value = s_bat.percent; lv_arc_set_value(s_ring, value); }
+    }
+    if (show != shown) { shown = show; lv_obj_set_hidden(s_ring, !show); }
+}
+
 static void tick(lv_timer_t *t)
 {
     stuck_tick();
@@ -710,9 +786,12 @@ static void tick(lv_timer_t *t)
         if (s_awake_pending && !awake && dev_fade()) light = 0;   // waking
         awake = s_awake_pending; s_bright_dirty = false; s_asleep = !awake; lit = -1;
     }
-    int b = dev_brightness(), want = b;
+    static bool slow;                               // asleep on battery: drawn a third as often
+    bool want_slow = !awake && light >= 1 && s_bat.fitted && !s_bat.usb;
+    if (want_slow != slow) { slow = want_slow; lv_timer_set_period(t, slow ? 50 : 16); }
+    int b = (int)lroundf(power_light(dt, awake)), want = b;
     if (!awake) {
-        int top = b * 30 / 100 > 5 ? b * 30 / 100 : 5;
+        int top = b * 30 / 100 > 5 && !(s_bat.fitted && !s_bat.usb) ? b * 30 / 100 : 5;     // on battery: only just there
         float in = (breath() + 1) / 2;
         want = (int)lroundf(top * (.4f + .6f * in));
         if (want < 2) want = 2;
@@ -724,7 +803,7 @@ static void tick(lv_timer_t *t)
 #else
         bsp_display_brightness_set(want);
 #endif
-        lit = want;
+        lit = s_lit = want;
     }
     // Settled: the boot box (or a send's RECEIVING box) is gone, the persona showing is the one
     // asked for, at full light, done sliding in. At power-up the face sits at full light under
@@ -762,6 +841,7 @@ static void tick(lv_timer_t *t)
     for (int k = 0; k < steps; k++)
         for (int i = 0; i < NP; i++) spring_step(&P[i], dt / steps);
     if (!covered) render();
+    ring_step(awake, covered);
 #if BOARD_ROUND
     round_step(dt);
 #endif
@@ -998,6 +1078,7 @@ static void orient_task(void *arg)
         vTaskDelay(pdMS_TO_TICKS(25));
         float g[3];
         if (!imu_gravity(g)) continue;
+        nomad_motion(g, .025f);
         float all = sqrtf(g[0] * g[0] + g[1] * g[1] + g[2] * g[2]);
         if (all > 0.7f && all < 1.4f)                            // knocked or shaken: that's not gravity
             for (int i = 0; i < 3; i++) f[i] += (g[i] - f[i]) * .25f;
@@ -1074,6 +1155,7 @@ static void orient_task(void *arg)
         vTaskDelay(pdMS_TO_TICKS(150));
         float g[3];
         if (!imu_gravity(g)) continue;
+        nomad_motion(g, .15f);
         float all = sqrtf(g[0] * g[0] + g[1] * g[1] + g[2] * g[2]), flat = sqrtf(g[0] * g[0] + g[1] * g[1]);
         if (all < 0.3f || flat < 0.6f * all) { s_down = NAN; held = 0; continue; }   // lying down or moving: leave it
         s_down = atan2f(g[1], g[0]) * 180 / (float)M_PI;
@@ -1180,6 +1262,8 @@ esp_err_t face_init(void)
     lv_label_set_text(s_caption, "");
     lv_obj_align(s_caption, LV_ALIGN_BOTTOM_MID, 0, BOARD_ROUND ? -62 : -40);
 
+    ring_create(scr);
+
     // The picture: over everything, black around it; a tap closes it.
     s_pic = lv_obj_create(scr);
     lv_obj_remove_style_all(s_pic);
@@ -1224,6 +1308,7 @@ esp_err_t face_init(void)
 }
 
 void face_set_awake(bool awake) { s_awake_pending = awake; }
+int face_lit(void) { return s_lit; }
 void face_brightness_changed(void) { s_bright_dirty = true; }
 void face_set_persona(const persona_t *p) { s_settled = false; s_persona_pending = p; }
 bool face_settled(void) { return s_settled; }

@@ -101,7 +101,7 @@ lines wait. It goes by loudness, so a TV or a radio counts too. Nothing it hears
 
 One on a battery or on wheels has no steady room. *It moves around* on the **Devices** page (or a piFacet's
 dashboard) says so. Then its room can change, or be unknown, in which case it says so and asks when it
-matters, and makes no small talk. It learns its room two ways:
+matters. It learns its room two ways:
 
 - **Told**: "you're in the kitchen now", "we're in Sam's room". It counts when the room is one some device
   is in, or has a word for a room in it ("you're in the way" doesn't), and the persona answers in its own words.
@@ -109,6 +109,17 @@ matters, and makes no small talk. It learns its room two ways:
   one it hears loudest, once that's been clear for about ten seconds. They need their room set, and a room
   without any can only be told. What it's told stands until what it hears really changes. The Devices page
   shows what's near it. See [architecture](architecture.md#a-facet-that-moves-around).
+
+A board that moves around also:
+
+- **Says hello** when it comes close to another Facet, and gets an answer: about a metre, for a few seconds, in
+  any room or none. Two that both move can meet. It's once an hour for the same two, never in the quiet hours, not
+  while people are talking, and only where *Small talk* is on, on both.
+- **Doesn't mind rooms**: people coming and going don't wake it or put it to sleep.
+- **Saves its battery**: after five minutes without being touched or talked to, it sleeps. Touch it, or lift it to
+  look at it, and it wakes; left alone, it's asleep again after 20 seconds. Worn on a necklace or a keychain,
+  walking and swinging don't wake it: it has to be tilted toward a face and held still for a moment. Three looks in
+  a row that came to nothing, and it waits for a touch, or half an hour.
 
 Devices → This computer → Sound & display turns them off and sets how often and the quiet hours (the
 defaults are `idle:` in `_settings.yaml`). Send to device passes those choices on. Write them

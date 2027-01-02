@@ -309,17 +309,18 @@ class Stats:
             await self.refresh()
 
     async def refresh(self):
-        throttled, clock, services, hub, chat, mcp, models = await asyncio.gather(
+        throttled, clock, services, hub, chat, mcp, models, ups = await asyncio.gather(
             run("vcgencmd", "get_throttled"), run("vcgencmd", "measure_clock", "arm"),
             self.services(), self.json("http://127.0.0.1:1234/health"),
             self.json("http://127.0.0.1:8090/slots"), self.json("http://127.0.0.1:8282/stats", mcp_key()),
-            self.json("http://127.0.0.1:1234/v1/models"))
+            self.json("http://127.0.0.1:1234/v1/models"), self.json("http://127.0.0.1:8081/api/ups"))
         bits = int(throttled.split("=")[-1], 16) if "=" in throttled else 0
         hz = int(clock.split("=")[-1]) if "=" in clock else 0
         self.slow = {
             "power": {"now": [THROTTLE[b] for b in THROTTLE if bits >> b & 1],
                       "since_boot": [THROTTLE[b] for b in THROTTLE if bits >> (b + 16) & 1]},
             "clock_mhz": round(hz / 1e6),
+            "ups": ups if ups and "percent" in ups else None,
             "services": services,
             "models": self.models(models, self.since_clear_hub(hub), chat),
             "mcp": self.mcp(self.since_clear_mcp(mcp)),

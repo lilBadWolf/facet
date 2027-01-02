@@ -958,8 +958,8 @@ export class Brain extends EventTarget {
 
   // Reminders that came due (app.js asks the tool server). Spoken in the current persona's
   // voice and kept in the conversation, so "remind me again in ten minutes" makes sense.
-  async remind(texts) {
-    const line = texts.length === 1 ? `Reminder: ${texts[0]}.` : `Reminders: ${texts.join("; ")}.`;
+  async remind(texts, said = "") {       // said: these very words, for what isn't a reminder
+    const line = said || (texts.length === 1 ? `Reminder: ${texts[0]}.` : `Reminders: ${texts.join("; ")}.`);
     this.abort();
     const ctl = (this.abortCtl = new AbortController());
     const p = this.persona;

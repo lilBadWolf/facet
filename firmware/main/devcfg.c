@@ -91,6 +91,52 @@ esp_err_t dev_set_idle_volume(int pct)
     return ESP_OK;
 }
 
+// On battery the screen is no brighter than this, and half of it once left alone (face.c).
+static int s_bat_bright = -1;
+
+int dev_battery_brightness(void)
+{
+    if (s_bat_bright < 0) s_bat_bright = load("batbright", 60, DEV_BRIGHT_MIN, 100);
+    return s_bat_bright;
+}
+
+esp_err_t dev_set_battery_brightness(int pct)
+{
+    if (pct < DEV_BRIGHT_MIN || pct > 100) return ESP_ERR_INVALID_ARG;
+    if (pct == dev_battery_brightness()) return ESP_OK;
+    nvs_handle_t h;
+    esp_err_t err = nvs_open("dev", NVS_READWRITE, &h);
+    if (err != ESP_OK) return err;
+    err = nvs_set_u8(h, "batbright", pct);
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    if (err == ESP_OK) s_bat_bright = pct;
+    return err;
+}
+
+// Asleep on battery, the round board switches itself off after this many minutes (main.c).
+static int s_bat_sleep = -1;
+
+int dev_battery_sleep(void)
+{
+    if (s_bat_sleep < 0) s_bat_sleep = load("batsleep", 10, 5, 15);
+    return s_bat_sleep;
+}
+
+esp_err_t dev_set_battery_sleep(int minutes)
+{
+    if (minutes != 5 && minutes != 10 && minutes != 15) return ESP_ERR_INVALID_ARG;
+    if (minutes == dev_battery_sleep()) return ESP_OK;
+    nvs_handle_t h;
+    esp_err_t err = nvs_open("dev", NVS_READWRITE, &h);
+    if (err != ESP_OK) return err;
+    err = nvs_set_u8(h, "batsleep", minutes);
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    if (err == ESP_OK) s_bat_sleep = minutes;
+    return err;
+}
+
 // Idle lines' schedule, this board's own (Devices page): on or off, every min..max minutes, and
 // quiet hours. Kept as one blob ("idle"); until it's set, the pack's settings.idle rules (brain.c).
 // Plain ints: the idle task reads them while the web server may be writing them.

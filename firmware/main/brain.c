@@ -30,6 +30,8 @@
 #include "storage.h"
 #include "ready.h"
 #include "mcp.h"
+#include "pmu.h"
+#include "nomad.h"
 #include "room.h"
 
 static const char *TAG = "brain";
@@ -1629,6 +1631,38 @@ static bool is_secret(const char *text, const char *memory)
     return yes || (memory && strstr(memory, "(just between you and them"));
 }
 
+// Asked about its battery: how it is. Only then, so other questions have no more to read.
+static bool battery_line(const char *text, char *out, size_t n)
+{
+    static const char *const ABOUT[] = { "batter", "charg", "power", "plug", "juice", "running low" };
+    bool asked = false;
+    for (size_t i = 0; !asked && i < sizeof(ABOUT) / sizeof(*ABOUT); i++) asked = strcasestr(text, ABOUT[i]) != NULL;
+    if (!asked) return false;
+    pmu_state_t b = pmu_state();
+    if (!b.fitted) snprintf(out, n, "You run on USB power; you have no battery.");
+    else if (b.percent < 0) snprintf(out, n, "You have a battery, %s. Its level isn't known yet.", b.usb ? "and you're plugged in" : "and you're running on it");
+    else snprintf(out, n, "Your own battery is at %d%%%s.", b.percent, b.charging ? ", and charging" : b.usb ? ", and you're plugged in (not charging: it's full, or about to start)"
+                  : b.percent <= PMU_LOW ? ", you're running on it, and you need charging soon" : ", and you're running on it");
+    return true;
+}
+
+// Says once that the battery is low, when nothing else is being said and it isn't quiet hours.
+static int quiet_state(void);
+static void battery_low(void)
+{
+    static bool told;
+    pmu_state_t b = pmu_state();
+    if (!b.fitted || b.usb) { told = false; return; }
+    if (told || b.percent < 0 || b.percent > PMU_LOW) return;
+    if (ui_asleep() || room_busy() || quiet_state() == 1 || !net_connected() || face_get_state() != ST_IDLE || uxQueueMessagesWaiting(s_jobs)
+        || uxQueueMessagesWaiting(s_says) || s_tts_busy || audio_is_playing()) return;
+    char line[96];
+    snprintf(line, sizeof(line), "My battery is down to %d percent. Could you plug me in?", b.percent);
+    job_t j = { .kind = JOB_SAY, .text = strdup(line) };
+    if (j.text && xQueueSend(s_jobs, &j, 0) == pdTRUE) told = true;
+    else free(j.text);
+}
+
 // One reply, like web/brain.js chatTurn: the model may call tools (MCP, mcp.c) for up
 // to settings.tools.max_rounds rounds; the last round offers none, so it has to answer. Tool
 // calls and results live only in this turn's messages; the history keeps what was said.
@@ -1680,6 +1714,7 @@ static char *chat(const char *user_text, uint32_t gen)
                : s_told_at && esp_timer_get_time() - s_told_at < 15 * 1000000LL ? "They've just told you which room you're in."
                : "You move around the house, so that room can change.");
     }
+    if (battery_line(s_relaying ? "" : user_text, line, sizeof(line))) { if (nl) append(&note, &nl, "\n\n"); append(&note, &nl, line); }
     char others[sizeof(s_others)];
     others_copy(others, sizeof(others));
     if (others[0]) { if (nl) append(&note, &nl, "\n\n"); append(&note, &nl, "Other Facets on now: "); append(&note, &nl, others); append(&note, &nl, "."); }
@@ -1907,6 +1942,21 @@ static bool chat_quiet(void)
 
 static int quiet_state(void);
 static bool small_talk(void) { return dev_flag(DEV_SMALLTALK) != 0 && quiet_state() == 0; }
+
+// Hellos to a Facet that comes close (nomad.c).
+bool brain_sociable(void) { return s_persona && net_connected() && small_talk(); }
+bool brain_can_greet(void)
+{
+    return brain_sociable() && !room_chat_turn() && (ui_asleep() ? dev_moves() && nomad_dozing() : chat_quiet());
+}
+bool brain_greet_facet(const char *client, const char *name)
+{
+    room_chat_meet(client, name);
+    job_t j = { .kind = JOB_CHAT };
+    if (xQueueSend(s_jobs, &j, 0) == pdTRUE) return true;
+    room_chat_drop();
+    return false;
+}
 
 // The next line of small talk with another Facet in this room (room.c), written by the chat model.
 // Streamed, so a touch or a question stops it at once. Said like an idle line. ahead: the other one is
@@ -2276,6 +2326,11 @@ static void room_task(void *arg)
 void brain_room(const cJSON *event)
 {
     room_news_t news = room_hear(event);
+    if (news != ROOM_NEWS) {
+        const char *from = cJSON_GetStringValue(cJSON_GetObjectItem(event, "client"));
+        if (from) nomad_met(from);
+        if (dev_moves() && small_talk() && (!ui_asleep() || nomad_dozing())) nomad_wake_briefly(45);      // it was greeted: awake to answer
+    }
     if (ui_asleep()) { room_chat_drop(); return; }
     // Someone's talking to that one: hush, unless this is an answer.
     const char *state = cJSON_GetStringValue(cJSON_GetObjectItem(event, "state"));
@@ -2316,6 +2371,8 @@ static void reminder_task(void *arg)
                 place_due = tick + look_up_place();
             }
         }
+        nomad_tick();
+        if (tick % 10 == 0) battery_low();
         if (tick % 20 == 0 && net_connected()) mcp_check();   // a list from Devices; back to the first server
         // Check in when it comes on, wakes or changes persona (messages kept for this persona
         // come at once), then every 20 s (who else is on).
@@ -2603,6 +2660,7 @@ void brain_abort(void)
 
 void brain_voice_turn(int16_t *pcm, size_t samples)
 {
+    nomad_used();
     job_t j = { .kind = JOB_VOICE, .pcm = pcm, .samples = samples };
     if (xQueueSend(s_jobs, &j, 0) != pdTRUE) free(pcm);
 }
@@ -2639,6 +2697,7 @@ void brain_presence(const char *event, const char *names, int strangers, bool al
         strlcpy(s_room_names, names, sizeof(s_room_names));
         s_room_here_at = esp_timer_get_time();
         taskEXIT_CRITICAL(&s_others_mux);
+        if (dev_moves()) return;                     // it's only passing through: good to know, no more
         if (ui_asleep()) {
             if (quiet_state() == 1) return;          // night: it stays asleep
             ui_wake_quiet();
@@ -2662,7 +2721,7 @@ void brain_presence(const char *event, const char *names, int strangers, bool al
         s_room_here[0] = 0;
         s_room_names[0] = 0;
         taskEXIT_CRITICAL(&s_others_mux);
-        if (!ui_asleep() && face_get_state() == ST_IDLE) ui_sleep();
+        if (!dev_moves() && !ui_asleep() && face_get_state() == ST_IDLE) ui_sleep();
     }
 }
 
