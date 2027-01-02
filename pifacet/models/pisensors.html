@@ -101,14 +101,21 @@ header #layoutReset { margin-left:auto; }
 
   <div class="grid">
     <section class="card" id="lidarCard" data-id="lidar" data-w="7" data-min="5" hidden data-off="The lidar has stopped talking">
-      <h2>Room map <span class="note legend"><span><i style="background:var(--accent)"></i>room</span><span><i style="background:var(--cool)"></i>things</span><span><i style="background:var(--warn)"></i>moving</span></span></h2>
-      <canvas id="lidar" class="fill" style="--nat:460px;--min:240px;touch-action:none;cursor:grab" title="Drag to turn and tilt it, click a thing to name it"></canvas>
+      <h2>Room map <span class="note legend"><span><i style="background:var(--accent)"></i>room</span><span><i style="background:var(--cool)"></i>not named yet</span><span><i style="background:var(--warn)"></i>moving</span></span></h2>
+      <canvas id="lidar" class="fill" style="--nat:560px;--min:240px;touch-action:none;cursor:grab" title="Drag to turn and tilt it, click a thing to name it"></canvas>
       <form id="lidarPick" hidden style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <input id="lidarName" maxlength="40" placeholder="What is it?" autocomplete="off" style="flex:1 1 140px;min-width:0;background:#050905;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font:inherit">
-        <button type="submit">Save name</button> <span class="muted" id="lidarWhere"></span>
+        <button type="submit" id="lidarSave">Save name</button><button type="button" id="lidarWrong">No, it isn't</button> <span class="muted" id="lidarWhere"></span>
       </form>
       <div class="muted" id="lidarSub"></div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button type="button" id="lidarTop" style="margin-left:0">From above</button><button type="button" id="lidarForget">Start over</button><span class="muted" id="lidarNote"></span></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button type="button" id="lidarTop" style="margin-left:0">From above</button><button type="button" id="lidarIn">Closer</button><button type="button" id="lidarOut">Farther</button><button type="button" id="lidarForget">Start over</button><span class="muted" id="lidarNote"></span></div>
+      <div id="eyesRow" hidden style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button type="button" id="eyesLook" style="margin-left:0" title="One look through the camera: the vision model names what's on the map">Name things</button><button type="button" id="eyesAlign">Line up the camera</button><label class="muted" title="A look when something new has stood in view for a while"><input type="checkbox" id="eyesAuto"> by itself</label><label class="muted" title="Someone whose face the tool server knows gets their name on the map. No picture is kept"><input type="checkbox" id="eyesFaces"> names of people</label><span class="muted" id="eyesNote"></span></div>
+      <div id="eyesBox" hidden>
+        <div class="muted">Drag the dots until they sit on the things they measured: sideways for where the camera points, up and down for its tilt. Near things off but far ones right? Then it's where the camera stands, below.</div>
+        <canvas id="eyesPic" style="width:100%;display:block;margin:8px 0;border-radius:8px;touch-action:none;cursor:move"></canvas>
+        <div id="eyesSliders" class="muted" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:6px 16px"></div>
+        <div style="margin-top:8px"><button type="button" id="eyesSave" style="margin-left:0">Save</button><button type="button" id="eyesAgain">New picture</button><button type="button" id="eyesClose">Cancel</button></div>
+      </div>
     </section>
     <section class="card" id="peopleCard" data-id="people" data-w="7" data-min="5" hidden data-off="The LD2450 radar has stopped reporting">
       <h2>People <span class="note legend"><span><i style="background:var(--warn)"></i>moving</span><span><i style="background:var(--cool)"></i>still</span><span>from above</span></span></h2>
@@ -186,6 +193,7 @@ header #layoutReset { margin-left:auto; }
     <section class="card none muted" id="noneCard" hidden>No sensors are wired to this Pi.</section>
   </div>
 </div>
+<script src="room3d.js"></script>
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
@@ -316,19 +324,18 @@ function drawPeople(t) {
     c.save(); c.fillStyle = col; c.shadowColor = col; c.shadowBlur = 16;
     c.beginPath(); c.arc(x, y, 7, 0, Math.PI * 2); c.fill(); c.restore();
     if (p.speed_cms) { c.strokeStyle = col; c.globalAlpha = 1 - (t % 1000) / 1000; c.beginPath(); c.arc(x, y, 7 + 12 * (t % 1000) / 1000, 0, Math.PI * 2); c.stroke(); c.globalAlpha = 1; }
-    c.fillStyle = C.ink; c.textAlign = x > w - 60 ? "right" : "left"; c.fillText(`${(p.cm / 100).toFixed(1)} m`, x + (x > w - 60 ? -12 : 12), y + 4);
+    c.fillStyle = C.ink; c.textAlign = x > w - 60 ? "right" : "left"; c.fillText(`${p.name ? p.name + ", " : ""}${(p.cm / 100).toFixed(1)} m`, x + (x > w - 60 ? -12 : 12), y + 4);
   }
   c.fillStyle = C.accent; c.beginPath(); c.arc(ox, oy, 5, 0, Math.PI * 2); c.fill();
 }
 /* end people.js */
 
 // ---- the lidar's room, in 3D ---------------------------------------------------------------------
-// The bright line is measured, now: one flat slice, all the way round. What it has learned (roommap.py)
-// stands behind it: the room's edges, and things in it. How tall they are it can't know, so they're all
-// drawn the same and fade out upward. x is mm to the right of the lidar's front mark, y mm ahead, z up.
-const SLICE = 450, WALL_Z = 1100, THING_Z = 750;
+// What it has learned (roommap.py) as a place to look round in (room3d.js): the dots are what the lidar measures now,
+// the shapes are what the camera or you say things are, and people are where the radar has them.
 const lidarSaved = (() => { try { return JSON.parse(localStorage.getItem("lidarView")) || {}; } catch { return {}; } })();
-const view = { turn: lidarSaved.turn ?? 0, tilt: lidarSaved.tilt ?? 42 };
+const view = { turn: lidarSaved.turn ?? 335, tilt: lidarSaved.tilt ?? 42, zoom: lidarSaved.zoom ?? 1 };
+const zoomBy = (k) => { view.zoom = Math.max(0.5, Math.min(5, view.zoom * k)); keepView(); };
 let lidarM = 3, lidarMid = [0, 0], lidarGrab = null, lidarRoom = null, lidarPicked = null, lidarSpots = [];
 const keepView = () => localStorage.setItem("lidarView", JSON.stringify(view));
 {
@@ -344,16 +351,18 @@ const keepView = () => localStorage.setItem("lidarView", JSON.stringify(view));
   };
   cv.onpointerup = (e) => {
     if (lidarGrab?.far < 5) {
-      const best = lidarSpots.map((s) => [Math.hypot(s.x - e.offsetX, s.y - e.offsetY), s.id]).sort((a, b) => a[0] - b[0])[0];
+      const best = lidarSpots.filter((s) => s.id != null).map((s) => [Math.hypot(s.x - e.offsetX, s.y - e.offsetY), s.id]).sort((a, b) => a[0] - b[0])[0];
       pickThing(best && best[0] < 45 ? best[1] : null);
     } else keepView();
     lidarGrab = null; cv.style.cursor = "grab";
   };
   cv.onpointercancel = () => { lidarGrab = null; cv.style.cursor = "grab"; };
+  cv.addEventListener("wheel", (e) => { if (e.ctrlKey) { e.preventDefault(); zoomBy(Math.exp(-e.deltaY / 300)); } }, { passive: false });      // a pinch too
 }
+$("lidarIn").onclick = () => zoomBy(1.25); $("lidarOut").onclick = () => zoomBy(0.8);
 $("lidarTop").onclick = () => { view.tilt = view.tilt > 85 ? 42 : 90; keepView(); };
-const tellRoom = async (body) => {
-  const r = await fetch("api/sensors/room", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => null);
+const tellRoom = async (body, to = "room") => {
+  const r = await fetch(`api/sensors/${to}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => null);
   const j = await r?.json().catch(() => null);
   return r?.ok ? "" : j?.error || "That didn't get through";
 };
@@ -376,10 +385,86 @@ function pickThing(id) {
   lidarPicked = t ? id : null;
   $("lidarPick").hidden = !t; $("lidarPick").style.display = t ? "flex" : "none";
   if (!t) return;
-  $("lidarName").value = t.name; $("lidarWhere").textContent = `${wayTo(t)}, about ${Math.round(t.w / 10)} cm wide`;
+  $("lidarName").value = t.name || t.guess || ""; $("lidarSave").textContent = !t.name && t.guess ? "Yes, save" : "Save name"; $("lidarWrong").hidden = !!t.name || !t.guess; $("lidarWhere").textContent = `${wayTo(t)}, about ${Math.round(t.w / 10)} cm wide`;
   $("lidarName").focus();
 }
+$("lidarWrong").onclick = async () => {
+  const err = await tellRoom({ id: lidarPicked, wrong: true });
+  if (err) $("lidarWhere").textContent = err; else pickThing(null);
+};
 pickThing(null);
+
+// The camera beside the lidar names things (roomeyes.py), once it's known how it stands.
+let eyes = null, eyesPose = null, eyesPic = null, eyesGrab = null;
+const EYES = [["x", "Camera is right of the lidar", 10, -50, 50, "cm"], ["y", "ahead of it", 10, -50, 50, "cm"], ["z", "above its slice", 10, -50, 50, "cm"], ["fov", "Picture's width", 1, 50, 120, "°"]];
+async function askEyes() {
+  const r = await fetch("api/sensors/eyes", { cache: "no-store" }).catch(() => null);
+  eyes = r?.ok ? await r.json().catch(() => null) : null;
+  $("eyesRow").hidden = !eyes; $("eyesRow").style.display = eyes ? "flex" : "none";
+  if (!eyes) return;
+  $("eyesAuto").checked = eyes.auto; $("eyesFaces").checked = eyes.faces; $("eyesFaces").disabled = !eyes.aligned; $("eyesLook").disabled = eyes.busy || !eyes.aligned; $("eyesAuto").disabled = !eyes.aligned;
+  $("eyesNote").textContent = eyes.busy ? "Looking…" : !eyes.aligned ? "Line the camera up first, then it can name things." : eyes.last ? `${eyes.last} ${dur(eyes.last_s)} ago` : "";
+}
+const askEyesSoon = () => { if (!document.hidden && !$("lidarCard").hidden) askEyes(); };
+setInterval(askEyesSoon, 4000);
+const tellEyes = async (body) => { const err = await tellRoom(body, "eyes"); await askEyes(); if (err) $("eyesNote").textContent = err; return err; };
+$("eyesLook").onclick = () => tellEyes({ look: true });
+$("eyesAuto").onchange = (e) => tellEyes({ auto: e.target.checked });
+$("eyesFaces").onchange = (e) => tellEyes({ faces: e.target.checked });
+// where a point of the slice falls in the picture, as roomeyes.py's project()
+function inPicture([px, py], p, w, h, mirrored) {
+  const yaw = p.yaw * Math.PI / 180, pitch = p.pitch * Math.PI / 180, f = w / 2 / Math.tan(p.fov * Math.PI / 360);
+  const dx = px - p.x, dy = py - p.y, up = -p.z, right = dx * Math.cos(yaw) - dy * Math.sin(yaw), ahead = dx * Math.sin(yaw) + dy * Math.cos(yaw);
+  const deep = ahead * Math.cos(pitch) + up * Math.sin(pitch);
+  return deep < 50 ? null : [w / 2 + (mirrored ? -1 : 1) * f * right / deep, h / 2 - f * (up * Math.cos(pitch) - ahead * Math.sin(pitch)) / deep];
+}
+function drawEyes() {
+  const cv = $("eyesPic"), c = cv.getContext("2d");
+  if (!eyesPic || !eyesPose || !lidarRoom) return;
+  const w = cv.width = eyesPic.naturalWidth, h = cv.height = eyesPic.naturalHeight;
+  c.drawImage(eyesPic, 0, 0);
+  c.font = `600 ${Math.round(w / 64)}px ui-sans-serif, system-ui`; c.textAlign = "center";
+  lidarRoom.things.filter((t) => t.here && t.pts.length).sort((a, b) => Math.hypot(b.x, b.y) - Math.hypot(a.x, a.y)).forEach((t) => {
+    const far = Math.hypot(t.x, t.y) / 1000, col = `hsl(${Math.min(200, far * 45)} 95% 62%)`, pts = t.pts.map((p) => inPicture(p, eyesPose, w, h, eyes?.mirrored)).filter((p) => p && p[0] >= 0 && p[0] <= w);
+    if (!pts.length) return;
+    c.strokeStyle = c.fillStyle = col; c.lineWidth = w / 640;
+    const y = (p) => Math.max(8, Math.min(h - 8, p[1]));
+    for (const p of pts) { c.globalAlpha = 0.35; c.beginPath(); c.moveTo(p[0], y(p)); c.lineTo(p[0], y(p) - h / 7); c.stroke(); c.globalAlpha = 1; c.beginPath(); c.arc(p[0], y(p), w / 320, 0, 7); c.fill(); }
+    const mid = pts.reduce((a, p) => a + p[0], 0) / pts.length;
+    c.strokeStyle = "#000"; c.lineWidth = w / 320; c.strokeText(`${far.toFixed(1)} m`, mid, y(pts[0]) - h / 7 - 4); c.fillText(`${far.toFixed(1)} m`, mid, y(pts[0]) - h / 7 - 4);
+  });
+}
+function eyesSliders() {
+  $("eyesSliders").replaceChildren(...EYES.map(([k, label, per, lo, hi, unit]) => {
+    const l = document.createElement("label"), t = document.createElement("span"), i = Object.assign(document.createElement("input"), { type: "range", min: lo, max: hi, step: 1, value: eyesPose[k] / per });
+    i.style.width = "100%"; const say = () => { t.textContent = `${label}: ${i.value} ${unit}`; }; say();
+    i.oninput = () => { eyesPose[k] = i.value * per; say(); drawEyes(); };
+    l.append(t, i); return l;
+  }));
+}
+function eyesPicture() {
+  const im = new Image();
+  im.onload = () => { eyesPic = im; drawEyes(); };
+  im.onerror = () => { $("eyesNote").textContent = "The camera didn't answer."; };
+  im.src = `api/sensors/eyes?picture&${Date.now()}`;
+}
+$("eyesAlign").onclick = () => { if (!eyes) return; eyesPose = { ...eyes.pose }; $("eyesBox").hidden = false; eyesSliders(); eyesPicture(); };
+$("eyesAgain").onclick = eyesPicture;
+const closeEyes = () => { $("eyesBox").hidden = true; eyesPic = eyesPose = null; };
+$("eyesClose").onclick = closeEyes;
+$("eyesSave").onclick = async () => { if (!await tellEyes({ pose: eyesPose })) closeEyes(); };
+{
+  const cv = $("eyesPic");
+  cv.onpointerdown = (e) => { if (eyesPose) { cv.setPointerCapture(e.pointerId); eyesGrab = { x: e.clientX, y: e.clientY, ...{ yaw: eyesPose.yaw, pitch: eyesPose.pitch } }; } };
+  cv.onpointermove = (e) => {
+    if (!eyesGrab || !eyesPose) return;
+    const per = eyesPose.fov / cv.clientWidth;
+    eyesPose.yaw = Math.max(-180, Math.min(180, eyesGrab.yaw - (eyes?.mirrored ? -1 : 1) * (e.clientX - eyesGrab.x) * per));
+    eyesPose.pitch = Math.max(-60, Math.min(60, eyesGrab.pitch + (e.clientY - eyesGrab.y) * per));
+    drawEyes();
+  };
+  cv.onpointerup = cv.onpointercancel = () => { eyesGrab = null; };
+}
 function renderLidar(l) {
   $("lidarCard").classList.toggle("off", !l?.ok);
   if (!l?.ok) return;
@@ -387,83 +472,56 @@ function renderLidar(l) {
   const r = lidarRoom;
   if (!r) return;
   if (lidarPicked != null && !r.things.some((t) => t.id === lidarPicked)) pickThing(null);
-  const here = r.things.filter((t) => t.here), named = r.things.filter((t) => t.name);
-  $("lidarSub").textContent = [`${here.length} ${here.length === 1 ? "thing" : "things"}`, ...named.map((t) => t.here ? `${t.name}: ${wayTo(t)}${t.moving ? ", moving" : ""}` : `${t.name}: not in sight`)].join(" · ");
-  $("lidarNote").textContent = r.moved ? "Has the lidar been moved? Put it back, or start over." : `learned for ${dur(r.seconds)} · directions are from the lidar's front mark`;
+  const here = r.things.filter((t) => t.here && !t.part), named = r.things.filter((t) => t.name);
+  const on = live?.radar?.tracker?.people || [], who = on.length, known = on.map((p) => p.name).filter(Boolean);
+  $("lidarSub").textContent = [...(who ? [known.length === who ? known.join(", ") : `${who} ${who === 1 ? "person" : "people"}${known.length ? ` (${known.join(", ")})` : ""}`] : live?.radar?.present ? ["someone near, sitting still"] : []), `${here.length} ${here.length === 1 ? "thing" : "things"}`, `${here.filter((t) => t.guess).length} guessed`, ...named.map((t) => t.state ? `${t.name}: ${t.state}` : t.here ? `${t.name}: ${wayTo(t)}${t.moving ? ", moving" : ""}` : `${t.name}: not in sight`)].join(" · ");
+  $("lidarNote").textContent = r.moved ? "Has the lidar been moved? Put it back, or start over." : `learned for ${dur(r.seconds)} · from the lidar, the people radars and the camera`;
   $("lidarNote").style.color = r.moved ? C.warm : "";
   $("lidarTop").textContent = view.tilt > 85 ? "In 3D" : "From above";
   // look at the middle of what it knows, from far enough to see it; both follow gently
   const pts = r.mm.map((mm, i) => [mm, (i + 0.5) * Math.PI / 180]).filter(([mm]) => mm).sort((a, b) => a[0] - b[0]);
-  const near = pts.slice(0, Math.ceil(pts.length * 0.97)).map(([mm, a]) => [Math.sin(a) * mm, Math.cos(a) * mm]);
+  const near = pts.slice(0, Math.ceil(pts.length * 0.93)).map(([mm, a]) => [Math.sin(a) * mm, Math.cos(a) * mm]);
   if (!near.length) return;
   const mid = [0, 1].map((k) => (Math.min(0, ...near.map((p) => p[k])) + Math.max(0, ...near.map((p) => p[k]))) / 2);
   const want = Math.min(12, Math.max(1, Math.max(Math.hypot(...mid), ...near.map((p) => Math.hypot(p[0] - mid[0], p[1] - mid[1]))) / 1000 * 1.06));
   const go = Math.abs(want - lidarM) > 2 || lidarRoom.seconds < 5 ? 1 : 0.15;
   lidarM += (want - lidarM) * go; lidarMid = lidarMid.map((v, k) => v + (mid[k] - v) * go);
 }
-function drawLidar() {
+const room3d = (() => { try { return new Room3D(); } catch (e) { console.error(e); return {}; } })();
+let roomShown = null, peopleAt = new Map();
+function drawLidar(t) {
   const l = live?.lidar, r = lidarRoom;
   if ($("lidarCard").hidden || !l?.ok || !r) return;
   const [c, w, h] = ctx2d($("lidar"));
   c.clearRect(0, 0, w, h);
-  const T = view.turn * Math.PI / 180, P = view.tilt * Math.PI / 180, ct = Math.cos(T), st = Math.sin(T), cp = Math.cos(P), sp = Math.sin(P);
-  const D = lidarM * 3200, k = Math.min(w / 2, h / 2 / Math.max(0.55, sp)) / (lidarM * 1000), ox = w / 2, oy = h / 2 + h * 0.06 * cp;
-  // where a point is on the screen, and how far back
-  const at = (x, y, z = 0) => {
-    x -= lidarMid[0]; y -= lidarMid[1];
-    const a = x * ct + y * st, b = y * ct - x * st, back = b * cp - z * sp, f = D / (D + back);
-    return [ox + a * k * f, oy - (b * sp + z * cp) * k * f, back];
-  };
-  const round = (deg, mm, z) => { const a = (deg + 0.5) * Math.PI / 180; return at(Math.sin(a) * mm, Math.cos(a) * mm, z); };
-  const path = (pts, close) => { c.beginPath(); pts.forEach((p, i) => i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1])); if (close) c.closePath(); };
-  // the floor it knows, with rings every so many metres
-  path(r.mm.map((mm, i) => round(i, mm, 0)), true);
-  c.fillStyle = "rgba(127,224,122,0.07)"; c.fill();
-  c.strokeStyle = C.line; c.lineWidth = 1; c.fillStyle = C.muted; c.font = "11px ui-monospace, monospace"; c.textAlign = "center";
-  const ring = lidarM > 6 ? 2 : lidarM > 2.5 ? 1 : 0.5;
-  for (let m = ring; m <= lidarM + Math.hypot(...lidarMid) / 1000; m += ring) {
-    path(Array.from({ length: 72 }, (_, i) => round(i * 5 - 0.5, m * 1000, 0)), true); c.stroke();
-    const p = round(-view.turn - 0.5, m * 1000, 0); c.fillText(`${m} m`, p[0], p[1] + 11);
+  if (!room3d.g) { c.fillStyle = C.muted; c.textAlign = "center"; c.fillText("This browser can't draw in 3D (WebGL is off)", w / 2, h / 2); return; }
+  const slice = r.height || 900, robot = { x: 0, y: 0, turn: 0, ...r.at };
+  if (roomShown?.r !== r || roomShown.picked !== lidarPicked) { room3d.set([r], slice, lidarPicked); roomShown = { r, picked: lidarPicked }; }
+  // people glide between the radar's reports
+  const who = live?.radar?.tracker?.people || [], seen = new Map();
+  for (const p of who) {
+    const to = [p.x_cm * 10, p.y_cm * 10], was = peopleAt.get(p.id) || to, near = Math.hypot(to[0] - was[0], to[1] - was[1]) < 1500 ? 0.12 : 1;
+    seen.set(p.id, [was[0] + (to[0] - was[0]) * near, was[1] + (to[1] - was[1]) * near]);
   }
-  // everything that stands up, farthest first: walls, then the seen sides of things
-  const panels = [];
-  const stand = (a, b, z, rgb, strong) => { const p = at(...a), q = at(...b); panels.push({ back: (p[2] + q[2]) / 2, p, q, a, b, z, rgb, strong }); };
-  for (const [x1, y1, x2, y2] of r.walls) {
-    const n = Math.max(1, Math.round(Math.hypot(x2 - x1, y2 - y1) / 400));
-    for (let i = 0; i < n; i++) stand([x1 + (x2 - x1) * i / n, y1 + (y2 - y1) * i / n], [x1 + (x2 - x1) * (i + 1) / n, y1 + (y2 - y1) * (i + 1) / n], WALL_Z, "127,224,122", 0.38);
-  }
-  lidarSpots = [];
-  for (const t of r.things) {
-    if (!t.here) continue;
-    const rgb = t.moving ? "240,179,90" : "90,209,240", on = t.id === lidarPicked;
-    const pts = t.pts.slice().sort((a, b) => Math.atan2(a[0] * t.y - a[1] * t.x, a[0] * t.x + a[1] * t.y) - Math.atan2(b[0] * t.y - b[1] * t.x, b[0] * t.x + b[1] * t.y));
-    for (let i = 1; i < pts.length; i++) if (Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]) < 300) stand(pts[i - 1], pts[i], THING_Z, rgb, on ? 0.9 : 0.6);
-    const s = at(t.x, t.y, THING_Z); lidarSpots.push({ id: t.id, x: s[0], y: s[1], name: t.name, rgb, on });
-  }
-  panels.sort((a, b) => b.back - a.back);
-  for (const { p, q, a, b, z, rgb, strong } of panels) {
-    const P2 = at(...a, z), Q2 = at(...b, z), g = c.createLinearGradient(0, (p[1] + q[1]) / 2, 0, (P2[1] + Q2[1]) / 2 - 0.01);
-    g.addColorStop(0, `rgba(${rgb},${strong})`); g.addColorStop(1, `rgba(${rgb},0.02)`);
-    path([p, q, Q2, P2], true); c.fillStyle = g; c.fill();
-    path([p, q]); c.strokeStyle = `rgba(${rgb},${Math.min(1, strong + 0.3)})`; c.stroke();
-  }
-  // what it sees this moment
-  c.strokeStyle = c.fillStyle = "#d8ffd5"; c.lineWidth = 1.6;
-  l.mm.forEach((mm, i) => {
-    if (!mm) return;
-    const p = round(i, mm, SLICE), next = l.mm[(i + 1) % 360];
-    c.fillRect(p[0] - 1, p[1] - 1, 2, 2);
-    if (next && Math.abs(next - mm) < 60 + mm * 0.05) { path([p, round(i + 1, next, SLICE)]); c.stroke(); }
-  });
-  // the lidar on its pole, and which way its front mark points
-  const foot = at(0, 0, 0), head = at(0, 0, SLICE), nose = at(0, lidarM * 70, SLICE);
-  c.strokeStyle = C.ink; c.lineWidth = 2; path([foot, head, nose]); c.stroke(); c.lineWidth = 1;
-  c.fillStyle = C.ink; c.beginPath(); c.arc(head[0], head[1], 5, 0, Math.PI * 2); c.fill();
-  c.font = "600 12px ui-sans-serif, system-ui";
+  peopleAt = seen;
+  const people = who.map((p) => ({ x: seen.get(p.id)[0], y: seen.get(p.id)[1], moving: !!p.speed_cms, trail: (paths.get(p.id) || []).map((q) => [q.x * 10, q.y * 10]) }));
+  const dpr = window.devicePixelRatio || 1, cam = { turn: view.turn, tilt: view.tilt, mid: lidarMid, reach: lidarM * 1000 / view.zoom };
+  const at = room3d.draw(Math.round(w * dpr), Math.round(h * dpr), cam, Room3D.living(robot, l.mm, people, slice, eyes?.aligned && eyes.pose, t, !who.length && live?.radar?.present ? (live.radar.still_cm ?? live.radar.move_cm) * 10 : 0));
+  c.drawImage(room3d.cv, 0, 0, w, h);
+  // names: the picked one first, then those given by hand, settled, and near; one that would cover another is only a dot
+  lidarSpots = room3d.spots.map((s) => { const [x, y] = at(s.x, s.y, s.z), o = s.t; return { id: s.id, x: x / dpr, y: y / dpr, on: s.id === lidarPicked, mine: !!o.name, rank: (s.id === lidarPicked) * 100 + !!o.name * 50 + o.votes * 5 - Math.hypot(o.x, o.y) / 2000,
+    name: o.name ? o.name : o.guess ? o.guess + "?" : "", state: o.state, rgb: o.moving ? "240,179,90" : o.name || o.guess ? "216,255,213" : "90,209,240" }; }).sort((a, b) => b.rank - a.rank);
+  who.forEach((p, i) => { const [x, y] = at(people[i].x, people[i].y, 1700); lidarSpots.unshift({ id: null, x: x / dpr, y: y / dpr, name: p.name || "someone", rgb: p.speed_cms ? "240,179,90" : "90,209,240", mine: true }); });
+  c.font = "600 12px ui-sans-serif, system-ui"; c.textAlign = "center"; c.textBaseline = "middle";
+  const taken = [];
   for (const s of lidarSpots) {
-    c.fillStyle = `rgb(${s.rgb})`; c.beginPath(); c.arc(s.x, s.y, s.on ? 5 : 3, 0, Math.PI * 2); c.fill();
-    if (s.name) { c.fillStyle = C.ink; c.fillText(s.name, s.x, s.y - 9); }
+    const text = s.name + (s.state ? ` · ${s.state}` : ""), half = c.measureText(text).width / 2 + 8, x = Math.max(half + 2, Math.min(w - half - 2, s.x)), y = Math.max(12, s.y - 10), box = [x - half, y - 10, x + half, y + 10];
+    if (!s.name || taken.some((b) => b[0] < box[2] && box[0] < b[2] && b[1] < box[3] && box[1] < b[3])) { c.fillStyle = `rgba(${s.rgb},0.9)`; c.beginPath(); c.arc(s.x, s.y, s.on ? 5 : 2.5, 0, Math.PI * 2); c.fill(); continue; }
+    taken.push(box);
+    c.beginPath(); c.roundRect(box[0], box[1], half * 2, 20, 10); c.fillStyle = "rgba(4,10,7,0.82)"; c.fill(); c.strokeStyle = `rgba(${s.rgb},${s.on ? 1 : 0.35})`; c.stroke();
+    c.fillStyle = s.mine ? C.ink : C.muted; c.fillText(text, x, y + 0.5);
   }
+  c.textBaseline = "alphabetic";
 }
 
 // ---- range over time: a waterfall, one row each reading (4 a second, 2 minutes kept) ----------

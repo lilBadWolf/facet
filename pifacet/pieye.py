@@ -44,6 +44,8 @@ from near import Beacon
 from senseusb import RadarWatch, SenseUsb
 from tracker import Tracker, merged
 from lidar import Lidar
+from roomeyes import Eyes, house_servers
+from whois import Who
 from ups import Ups
 
 log = logging.getLogger("pieye")
@@ -1004,13 +1006,27 @@ LOCATION = Location(os.path.expanduser("~/.config/pieye/location.json"))
 class Announcer:
     def __init__(self, cfg, http_port, rtsp_port, path):
         self.cfg, self.http_port, self.rtsp_port, self.path = cfg, http_port, rtsp_port, path
+        # What was here before a restart is announced until it has had the time to be found again: a lidar
+        # left out for a few seconds can stay left out on the other side, where the second change got lost.
+        self.before = []
+        try:
+            with open(path) as f:
+                self.before = (re.search(r"caps=([^<]*)", f.read()) or ["", ""])[1].split(",")
+        except OSError:
+            pass
+        self.update()
+        threading.Timer(30, self.settled).start()
+
+    def settled(self):
+        self.before = []
         self.update()
 
     def update(self):
         d, c, e = self.cfg.dev, self.cfg.cam, html.escape
         caps = "camera,stream,rtsp" + (",motion" if c["motion"] else "") + (",climate" if CLIMATE.dev else "") \
             + (",location" if LOCATION.available() else "")
-        caps = ",".join(dict.fromkeys(caps.split(",") + usb_caps(announce=True) + (["lidar"] if LIDAR.at else [])))
+        caps = ",".join(dict.fromkeys(caps.split(",") + usb_caps(announce=True) + (["lidar"] if LIDAR.at else [])
+                                      + [c for c in self.before if c]))
         txt = {"kind": "camera", "room": d["room"], "desc": d["desc"], "caps": caps, "snap": "/capture", "api": "1",
                "facet": socket.gethostname()}      # the face on this Pi's screen looks through it first
         records = "".join(f"<txt-record>{e(k)}={e(v)}</txt-record>" for k, v in txt.items())
@@ -1068,11 +1084,19 @@ class App:
         threading.Thread(target=watch_radar, args=(self.cfg,), daemon=True, name="radar").start()
         self.pin = Pin(self.cfg)
         Beacon(lambda: self.cfg.dev["name"])         # a Facet passing by knows it's near this one
+        LIDAR.room.people = lambda: [(p["x_cm"] * 10, p["y_cm"] * 10) for p in (TRACKER.json() or {}).get("tracker", {}).get("people", [])]
+        self.eyes = Eyes(LIDAR.room, self.cam.fresh_jpeg, self.view, os.path.expanduser("~/.config/pieye/eyes.json"), house_servers).start()
+        self.who = Who(lambda: TRACKER.who if TRACKER.ok else [], self.cam.fresh_jpeg, self.view, lambda: self.eyes.cfg).start()
         self.streams = 0
         self.lock = threading.Lock()
         self.port = args.port
         with open(os.path.join(HERE, "dashboard.html"), "rb") as f:
             self.dashboard = f.read()
+
+    def view(self):
+        """The camera's picture, as roomeyes needs it. Turned upside down isn't mirrored; only one of the two is."""
+        c = self.cfg.cam
+        return {"ok": self.cam.ok, "size": self.cam.size, "mirrored": bool(c["hmirror"]) != bool(c["vflip"])}
 
     def info(self, host_ip):
         d = self.cfg.dev
@@ -1216,12 +1240,16 @@ def make_handler(app):
                 self.send(200, {**LOCATION.read(), "room": app.cfg.dev["room"], "name": app.cfg.dev["name"]})
             elif path in ("/api/radar", "/api/distance"):
                 r = merged(USB.get("radar"), TRACKER.json()) if path == "/api/radar" else USB.get("distance")
+                if r and r.get("tracker"):
+                    r = {**r, "tracker": {**r["tracker"], "people": app.who.named(r["tracker"]["people"])}}
                 self.send(200 if r else 503, r or {"error": "no such sensor on this Pi or a SenseBot on its USB, or it isn't reading"})
             elif path == "/api/lidar":
                 r = LIDAR.json()
                 if r and "room" in urllib.parse.urlsplit(self.path).query:
                     r = {**r, "room": LIDAR.room.json()}
                 self.send(200 if r else 503, r or {"error": "no lidar on this Pi's USB, or it has never been heard"})
+            elif path == "/api/eyes":                    # how the camera stands by the lidar, and how its last look went
+                self.send(200, app.eyes.json())
             elif path == "/api/scan":
                 self.send(400, {"error": "Wi-Fi on a Pi is NetworkManager's: use nmcli or raspi-config"})
             else:
@@ -1246,15 +1274,19 @@ def make_handler(app):
                         raise ValueError("wifi is 0 to 60 minutes")
                     USB.free(n)
                     self.send(200, {"wifi_s": USB.free_s})
-                elif path == "/api/room":                # {"id", "name"}: what a thing on the map is called; {"forget": true}: start over
+                elif path == "/api/room":                # {"id", "name"}: what a thing on the map is called; {"id", "wrong": true}: not what the camera guessed; {"forget": true}
                     b = self.body()
-                    if b.get("forget") is True:
+                    if isinstance(b.get("id"), int) and b.get("wrong") is True:
+                        LIDAR.room.refuse(b["id"])
+                    elif b.get("forget") is True:
                         LIDAR.room.forget()
                     elif isinstance(b.get("id"), int) and isinstance(b.get("name"), str):
                         LIDAR.room.name(b["id"], b["name"])
                     else:
                         raise ValueError("id and name, or forget")
                     self.send(200, {"ok": True})
+                elif path == "/api/eyes":                # {"pose": {...}}, {"auto": bool}, {"look": true}
+                    self.send(200, app.eyes.set(self.body()))
                 elif path == "/api/wifi":
                     self.send(400, {"error": "Wi-Fi on a Pi is NetworkManager's: use nmcli or raspi-config"})
                 elif path == "/api/restart":

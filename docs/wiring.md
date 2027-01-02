@@ -167,7 +167,8 @@ walls. It goes well with a SenseBot's LD2410C: that one notices people sitting s
 An LD19 (also sold as FHL-LD19 or D300; the LD06 and D500 talk the same way) goes on any USB port by the small
 USB board in its kit. Nothing to set: `lidar.py` (inside `pieye`) finds it, and the Sensors page shows the room
 in 3D, with the things in it (click one to name it). It learns the room from where it stands: after moving the
-lidar, press **Start over**. It can't tell how tall anything is. Keep it level, with nothing around its spinning top; it sees one flat slice at its own height. It
+lidar, press **Start over**. With the camera fixed beside it, press **Line up the camera** once, and it can name things,
+doors and windows by itself; line it up again if either gets bumped. It can't tell how tall anything is. Keep it level, with nothing around its spinning top; it sees one flat slice at its own height. It
 turns whenever it has power.
 
 ### Sound: INMP441 and MAX98357A

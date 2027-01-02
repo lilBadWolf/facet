@@ -605,6 +605,19 @@ async def sensors_wifi(request):
         return web.json_response({"error": f"the Pi's sensor service isn't answering ({type(e).__name__})"}, status=502)
 
 
+async def sensors_eyes(request):
+    """How the camera stands by the lidar, a look through it, or what it's lined up with."""
+    try:
+        async with ClientSession(timeout=ClientTimeout(total=8)) as s:
+            if request.method == "POST":
+                async with s.post(PIEYE + "/api/eyes", json=await request.json()) as r:
+                    return web.json_response(await r.json(content_type=None), status=r.status)
+            async with s.get(PIEYE + ("/capture" if "picture" in request.query else "/api/eyes")) as r:
+                return web.Response(body=await r.read(), status=r.status, content_type=r.content_type, headers={"Cache-Control": "no-store"})
+    except Exception as e:
+        return web.json_response({"error": f"the Pi's sensor service isn't answering ({type(e).__name__})"}, status=502)
+
+
 async def sensors_room(request):
     """A name for a thing on the lidar's map, or the map begun again."""
     try:
@@ -639,6 +652,10 @@ async def start_sampler(app):
     app["climate_sampler"] = asyncio.create_task(climate_sampler())
 
 
+async def room3d(request):
+    return web.FileResponse(HERE / "room3d.js", headers={"Cache-Control": "no-cache"})
+
+
 async def sensors_page(request):
     return web.FileResponse(HERE / "pisensors.html", headers={"Cache-Control": "no-cache"})
 
@@ -653,7 +670,7 @@ def main():
     app.on_startup.append(s.start)
     app.on_cleanup.append(s.stop)
     app.on_startup.append(start_sampler)
-    app.add_routes([web.get("/", page), web.get("/api/sensors", sensors), web.post("/api/sensors/wifi", sensors_wifi), web.post("/api/sensors/room", sensors_room), web.get("/sensors", sensors_page), web.get("/api/stats", s.api), web.post("/api/clear", s.api_clear), web.get("/api/music/copy", s.music_copy), web.post("/api/music/copy", s.music_copy), *Face().routes(), *People().routes(), *Models().routes()])
+    app.add_routes([web.get("/", page), web.get("/api/sensors", sensors), web.post("/api/sensors/wifi", sensors_wifi), web.post("/api/sensors/room", sensors_room), web.get("/api/sensors/eyes", sensors_eyes), web.post("/api/sensors/eyes", sensors_eyes), web.get("/sensors", sensors_page), web.get("/room3d.js", room3d), web.get("/api/stats", s.api), web.post("/api/clear", s.api_clear), web.get("/api/music/copy", s.music_copy), web.post("/api/music/copy", s.music_copy), *Face().routes(), *People().routes(), *Models().routes()])
     asyncio.run(serve(app, a.host, a.port or [8000]))
 
 

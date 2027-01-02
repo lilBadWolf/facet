@@ -12,7 +12,7 @@ import re
 import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
-PI = HERE.parents[1] / "claude-tools" / "pifacet"
+PI = HERE.parent / "pifacet" / "models"
 PAGES = [HERE.parent / "firmware-sensebot/main/dashboard.html", HERE.parent / "firmware-eyebot/main/dashboard.html",
          PI / "pisensors.html", PI / "pistats.html"]
 

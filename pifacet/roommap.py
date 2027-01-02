@@ -5,19 +5,24 @@ someone gave it one.
 It's fed a turn a second (360 distances in mm, 0 = nothing seen; clockwise from the front mark). For
 each degree it keeps the farthest distance it has seen for a while: once a chair has moved, what was
 behind it is the room, and the chair, wherever it goes, is a thing in it. Everything is one flat slice
-at the lidar's height: how tall anything is, it can't know. x is mm to the right of the front mark, y
-mm ahead. Pure Python, no lidar needed: tests/test_roommap.py.
+at the lidar's height: how tall anything is, it can't know. What a camera makes of them (roomeyes.py) is
+kept by place, as guesses; a door's place also tells if it's open. x is mm to the right of the front mark, y
+mm ahead. Where the device itself is on the map goes along with it ("at"): in the middle, facing the front
+mark, as long as it stays put; one that drives will be somewhere else. Pure Python, no lidar needed: tests/test_roommap.py.
 """
 import json
 import logging
 import math
 import os
+import re
 import threading
 
 log = logging.getLogger("roommap")
 BIN, BINS = 50, 260
 ENOUGH = 15                # seconds something must be seen before it's the room's
 WALL = 700                 # mm: a straight piece this long is a wall (or something as good as one)
+HEIGHT = 900               # mm from the floor to the lidar, about: on a desk
+FIXED = ("wall", "door", "window")
 SINCOS = [(math.sin(math.radians(d + 0.5)), math.cos(math.radians(d + 0.5))) for d in range(360)]
 
 
@@ -124,9 +129,35 @@ def wide(pts):
     return max((math.dist(a, b) for a in pts for b in pts[::max(1, len(pts) // 12)]), default=0)
 
 
+def ends(pts):
+    """The two points farthest apart: the line a flat thing stands on."""
+    return max(((a, b) for a in pts for b in pts), key=lambda l: math.dist(*l), default=((0, 0), (0, 0)))
+
+
+def kind_of(name):
+    """What a name given by hand says about the thing."""
+    words = name.lower().replace("-", " ").split()
+    return next((k for k in FIXED if words and words[-1] == k), "")
+
+
+KITS = re.compile(r"drum (kit|set)")
+KIT_PIECE = re.compile(r"drum|cymbal|snare|hi.?hat|\btom\b")
+
+
+def words(t):
+    return (t["name"] or t["guess"]).lower().split()
+
+
+def belongs(t, whole):
+    """Whether what t is called can be a piece of the other: the same thing, in the same or fewer words, or a kit's."""
+    a, b = words(t), words(whole)
+    return set(a) <= set(b) or bool(KITS.search(" ".join(b)) and KIT_PIECE.search(" ".join(a)))
+
+
 class RoomMap:
     def __init__(self, path=None):
         self.path, self.lock = path, threading.Lock()
+        self.people = list                            # () -> [(x, y)]: where a radar has people right now
         self._fresh()
         try:
             with open(path or "") as f:
@@ -134,13 +165,15 @@ class RoomMap:
             if len(k["room"]) == 360:
                 self.room, self.seconds, self.next = [float(v) for v in k["room"]], k["seconds"], k["next"]
                 self.tracks = [{**self._track(t["id"], t["x"], t["y"], t["w"]), "name": t["name"]} for t in k["things"]]
+                self.guesses = [g for g in k.get("guesses", []) if {"x", "y", "w", "name", "kind", "votes", "line", "no", "key"} <= set(g)]
         except (OSError, ValueError, KeyError, TypeError):
             pass
 
     def _fresh(self):
         self.room, self.count = [0.0] * 360, [bytearray(BINS) for _ in range(360)]
         self.seconds, self.next, self.tracks, self.walls = 0, 1, [], []
-        self.now, self.odd = 0.0, 0
+        self.now, self.odd, self.mm = 0.0, 0, [0] * 360
+        self.guesses = []                             # by place: {"x", "y", "w", "name", "kind", "votes", "line", "no": names turned down}
         self.free = [False] * 360                     # the room's edge here is a thing that has been seen to move
 
     @staticmethod
@@ -150,7 +183,7 @@ class RoomMap:
     def step(self, mm, now):
         """A turn, once a second; now in seconds, only ever growing."""
         with self.lock:
-            self.now = now
+            self.now, self.mm = now, mm
             both = [(r, c) for r, c in zip(self.room, mm) if r and c]
             same = sum(abs(r - c) < tol(r) for r, c in both)
             # Hardly anything where it was: it's the lidar that moved. Nothing is learned from that.
@@ -221,23 +254,128 @@ class RoomMap:
 
     def json(self):
         with self.lock:
-            things = []
+            things, people = [], self.people()
             for t in self.tracks:
                 here = self.now - t["seen"] < 5
                 if not here and not t["name"] or here and not t["name"] and self.now - t["first"] < 2:
                     continue                          # gone, or only just there: a flicker
-                things.append({"id": t["id"], "name": t["name"], "x": round(t["x"]), "y": round(t["y"]), "w": round(t["w"]), "here": here,
-                               "loose": t["loose"], "moving": here and self.now - t["moved"] < 6, "pts": [[round(a), round(b)] for a, b in t["pts"]] if here else []})
-            return {"seconds": self.seconds, "moved": self.odd > 30, "mm": [round(r) for r in self.room],
+                g = self._guess_at(t["x"], t["y"], t["w"]) or {}
+                kind = kind_of(t["name"]) if t["name"] else g.get("kind", "")
+                things.append({"id": t["id"], "name": t["name"], "guess": "" if t["name"] else g.get("name", ""), "votes": g.get("votes", 0) if not t["loose"] or g.get("id") == t["id"] else 0, "kind": kind,
+                               "state": self._door(g["line"]) if kind == "door" and g.get("line") else "", "part": 0,
+                               "stood": round(self.now - max(t["first"], t["moved"])), "x": round(t["x"]), "y": round(t["y"]), "w": round(t["w"]), "here": here,
+                               "loose": t["loose"], "moving": here and self.now - t["moved"] < 6,
+                               "person": here and not t["name"] and g.get("votes", 0) < 2 and any(math.dist(p, q) < 300 for p in people for q in t["pts"]), "pts": [[round(a), round(b)] for a, b in t["pts"]] if here else []})
+            # doors and windows in a wall aren't things to the lidar: they're on the map because the camera saw them
+            for g in self.guesses:
+                if g["name"] and g["kind"] in ("door", "window") and g["line"] and not any(
+                        t["kind"] == g["kind"] and math.dist((t["x"], t["y"]), (g["x"], g["y"])) < (t["w"] + g["w"]) / 2 for t in things):
+                    things.append({"id": -g["key"], "name": g["name"] if g.get("sure") else "", "guess": "" if g.get("sure") else g["name"],
+                                   "votes": g["votes"], "kind": g["kind"], "state": self._door(g["line"]) if g["kind"] == "door" else "", "part": 0,
+                                   "stood": 0, "x": g["x"], "y": g["y"], "w": g["w"], "here": True, "loose": False, "moving": False, "person": False, "pts": [], "line": g["line"]})
+            self._parts(things)
+            walls = [(w, self._guess_at((w[0][0] + w[1][0]) / 2, (w[0][1] + w[1][1]) / 2, math.dist(*w)) or {}) for w in self.walls]
+            return {"at": {"x": 0, "y": 0, "turn": 0}, "height": HEIGHT, "wall_kinds": [{"name": g.get("name", ""), "kind": g.get("kind", "")} for _, g in walls], "seconds": self.seconds, "moved": self.odd > 30, "mm": [round(r) for r in self.room],
                     "walls": [[round(v) for p in w for v in p] for w in self.walls], "things": things}
+
+    @staticmethod
+    def _parts(things):
+        """Pieces of one thing (both sides of a chair, the drums of a drum kit, an open door beside its doorway): they
+        say which they belong to, the one with the fullest name. A name given by hand is never taken for a piece."""
+        told = sorted((t for t in things if t["guess"] or t["name"]), key=lambda t: (not t.get("line"), not t["name"], -len(words(t)), -t["w"]))
+        whole = []                                    # [thing, its points and its pieces']
+        for t in told:
+            pts = t["pts"] or ([t["line"][:2], t["line"][2:]] if t.get("line") else [])
+            near = [] if t["name"] or not pts else sorted((min(math.dist(a, b) for a in pts for b in have), i) for i, (o, have) in enumerate(whole) if have and belongs(t, o))
+            if near and near[0][0] < (1000 if KITS.search(" ".join(words(whole[near[0][1]][0]))) else 700):
+                t["part"] = whole[near[0][1]][0]["id"]
+                whole[near[0][1]][1].extend(pts)
+            else:
+                whole.append([t, list(pts)])
+
+    def _guess_at(self, x, y, w, named=True):
+        near = [(math.dist((g["x"], g["y"]), (x, y)), i) for i, g in enumerate(self.guesses)
+                if (g["name"] or not named) and 0.4 < (g["w"] + 80) / (w + 80) < 2.5]
+        far, i = min(near, default=(1e9, 0))
+        return self.guesses[i] if far < 200 + w / 4 else None
+
+    def _door(self, line):
+        """open when it sees well past where the door stands, closed when it's there, "" when something's in the way."""
+        (x1, y1), (x2, y2) = line[:2], line[2:]
+        past = there = all_ = 0
+        for k in range(1, 20):                        # not the very ends: that's the frame
+            x, y = x1 + (x2 - x1) * k / 20, y1 + (y2 - y1) * k / 20
+            v, r = self.mm[int(math.degrees(math.atan2(x, y)) % 360)], math.hypot(x, y)
+            all_ += 1
+            past += v > r + 300
+            there += bool(v) and abs(v - r) < tol(r) + 60
+        return "open" if past > 0.5 * all_ else "closed" if there > 0.5 * all_ else ""
+
+    def _noted(self):
+        g = {"key": self.next, "name": "", "kind": "", "votes": 0, "no": []}
+        self.next += 1
+        self.guesses = self.guesses[-199:] + [g]
+        return g
+
+    def guess(self, name, kind, i=None, wall=None):
+        """What the camera makes of a thing (by its id) or a piece of wall (x1, y1, x2, y2). Said twice, it's settled."""
+        with self.lock:
+            if wall:
+                x, y, w, line = (wall[0] + wall[2]) / 2, (wall[1] + wall[3]) / 2, math.dist(wall[:2], wall[2:]), list(wall)
+            else:
+                t = next((t for t in self.tracks if t["id"] == i), None)
+                if not t or not t["pts"]:
+                    return
+                x, y, w = t["x"], t["y"], t["w"]
+                line = [round(v) for p in ends(t["pts"]) for v in p] if kind in FIXED else []
+            g = self._guess_at(x, y, w, named=False)
+            if g is None:
+                g = self._noted()
+            if name in g["no"] or g.get("sure"):
+                return
+            a, b = set(g["name"].split()), set(name.split())
+            if a and (a <= b or b <= a):              # "guitar", then "bass guitar": agreed, and the longer one tells more
+                g["votes"] = min(5, g["votes"] + 1)
+                name = max(name, g["name"], key=len)
+            elif g["votes"] > 1:
+                g["votes"] -= 1                       # one odd answer doesn't change a settled one
+                return
+            else:
+                g["votes"] = 1
+            g.update(id=i, name=name, kind=kind, x=round(x), y=round(y), w=round(w), line=line)
+
+    def refuse(self, i):
+        """That isn't what it is."""
+        with self.lock:
+            t = next((t for t in self.tracks if t["id"] == i), None)
+            g = t and self._guess_at(t["x"], t["y"], t["w"]) or next((g for g in self.guesses if g["key"] == -i), None)
+            if not g:
+                raise ValueError("that isn't on the map any more")
+            g.update(no=[*g["no"], g["name"]][-10:], name="", kind="", votes=0, sure=False)
+            self._save()
+
+    def keep(self):
+        with self.lock:
+            self._save()
 
     def name(self, i, name):
         name = " ".join(str(name).split())[:40]
         with self.lock:
+            g = next((g for g in self.guesses if g["key"] == -i), None)
+            if g:                                     # a door or window of the camera's
+                g.update(name=name or g["name"], sure=bool(name), votes=5 if name else 1)
+                self._save()
+                return
             t = next((t for t in self.tracks if t["id"] == i), None)
             if not t:
                 raise ValueError("that isn't on the map any more")
             t["name"] = name
+            if kind_of(name) and t["pts"]:            # a door's place is kept: it's the way out, open or not
+                g = self._guess_at(t["x"], t["y"], t["w"], named=False)
+                if g is None:
+                    g = self._noted()
+                g.update(name=name.lower(), sure=True, kind=kind_of(name), votes=5, x=round(t["x"]), y=round(t["y"]), w=round(t["w"]),
+                         line=[round(v) for p in ends(t["pts"]) for v in p])
             self._save()
 
     def forget(self):
@@ -251,7 +389,7 @@ class RoomMap:
         try:
             os.makedirs(os.path.dirname(self.path), exist_ok=True)
             with open(self.path + ".new", "w") as f:
-                json.dump({"room": [round(r) for r in self.room], "seconds": self.seconds, "next": self.next,
+                json.dump({"room": [round(r) for r in self.room], "seconds": self.seconds, "next": self.next, "guesses": self.guesses,
                            "things": [{k: t[k] for k in ("id", "name", "x", "y", "w")} for t in self.tracks if t["name"]]}, f)
             os.replace(self.path + ".new", self.path)
         except OSError as e:

@@ -428,7 +428,7 @@ function drawPeople(t) {
     c.save(); c.fillStyle = col; c.shadowColor = col; c.shadowBlur = 16;
     c.beginPath(); c.arc(x, y, 7, 0, Math.PI * 2); c.fill(); c.restore();
     if (p.speed_cms) { c.strokeStyle = col; c.globalAlpha = 1 - (t % 1000) / 1000; c.beginPath(); c.arc(x, y, 7 + 12 * (t % 1000) / 1000, 0, Math.PI * 2); c.stroke(); c.globalAlpha = 1; }
-    c.fillStyle = C.ink; c.textAlign = x > w - 60 ? "right" : "left"; c.fillText(`${(p.cm / 100).toFixed(1)} m`, x + (x > w - 60 ? -12 : 12), y + 4);
+    c.fillStyle = C.ink; c.textAlign = x > w - 60 ? "right" : "left"; c.fillText(`${p.name ? p.name + ", " : ""}${(p.cm / 100).toFixed(1)} m`, x + (x > w - 60 ? -12 : 12), y + 4);
   }
   c.fillStyle = C.accent; c.beginPath(); c.arc(ox, oy, 5, 0, Math.PI * 2); c.fill();
 }

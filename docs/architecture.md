@@ -565,7 +565,26 @@ dashboard, and its offline models and wake word, which a script of their own set
   moved, the wall behind it is known and the chair is a thing in the room. Walls are its long straight pieces;
   things have a place, a width, whether they're moving, and a name (`POST /api/room` `{"id", "name"}`, or
   `{"forget": true}`). Kept in `~/.config/pieye/room.json`. It only holds while the lidar stays put.
-  The tool servers read it every 30 s (`lidar` in the `caps`) and keep it, so `find_object` and `describe_room`
+  **Names from the camera** (`roomeyes.py`): once the Sensors page's **Line up the camera** has told it how the
+  camera stands by the lidar, each thing on the map has its place in the picture. Those are numbered on a still, with
+  their measured width and distance, and the vision model of the house's model server (`servers.json`; `"vision"` names
+  the model, else it picks one) says what each is. A second question finds the doors and windows, which to a lidar
+  are just wall. The answers are guesses kept by place: shown with a question mark, settled when given twice,
+  and replaced by any name given by hand. People are left out, what something nearer hides isn't
+  believed, and no picture is kept. It looks when asked (**Name things**), or by itself when something new has stood
+  in view for 90 s, every 10 minutes at most and not while someone fills the view. A door is *open* when the
+  lidar sees well past it. `GET /api/eyes`; `POST` `{"pose": {...}}`, `{"auto": bool}` or `{"look": true}`, and
+  `/api/room` `{"id", "wrong": true}` turns a guess down.
+  **People** are the LD2450 radar's, whose front is the lidar's too: what stands where it has someone is marked
+  `person`, drawn as one, and never named. With only the LD2410C's word for it, the map says someone's near.
+  **Who they are** (`whois.py`): while the radar has someone without a name, a still goes to this Pi's own tool server
+  (`POST /faces/peek`, which keeps nothing) every 6 s, less often after a while, and a face it knows names whoever the radar
+  has that way. The name stays with them as they move, is checked every minute, lives only in memory, and comes as
+  `name` on `/api/radar`'s people. `/api/eyes` `{"faces": false}` turns it off.
+  **The picture** (`models/room3d.js`, WebGL) gives a named thing that thing's shape, at its measured place and width but a
+  usual height; one without a name is drawn only as measured. It draws a world: rooms and the device each have their own
+  place in it (`at`: x, y, turn). For now `at` is always the middle, since the map holds only while the lidar stays put.
+  The tool servers read the map every 30 s (`lidar` in the `caps`) and keep it, so `find_object` and `describe_room`
   tell every Facet where the named things are; things without a name stay on the piFacet.
 - **An LD2450 on the Pi's own pins** (`tracker.py`, inside `pieye`): where up to three people are. With a
   SenseBot's LD2410C on USB too, `/api/radar` is both: either can say someone's there, `tracker` says where.

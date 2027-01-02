@@ -143,6 +143,9 @@ Audio never leaves the device until the wake word is heard.
 - [ ] One persona asking another what they talked about
 - [x] A Facet that moves around: told its room by voice, or by Bluetooth from the devices near it (boards)
 - [ ] The same by Bluetooth on a piFacet, and by the robot's lidar map
+- [x] piFacet's room map in 3D, from the lidar, the people radars and the camera
+- [ ] A world map for a Facet that drives: where it is, kept by matching each lidar turn to the map (with the wheels'
+      counts); rooms joined through their doors; the map kept as it's explored instead of as distances from one spot
 - [x] A short summary of the conversation when the thread starts over, so long chats keep their thread
 
 ## M5: Body (ESP32-C3 Super Minis)
