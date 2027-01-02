@@ -477,7 +477,9 @@ function renderLidar(l) {
   const on = live?.radar?.tracker?.people || [], who = on.length, known = on.map((p) => p.name).filter(Boolean);
   $("lidarSub").textContent = [...(who ? [known.length === who ? known.join(", ") : `${who} ${who === 1 ? "person" : "people"}${known.length ? ` (${known.join(", ")})` : ""}`] : live?.radar?.present ? ["someone near, sitting still"] : []), `${here.length} ${here.length === 1 ? "thing" : "things"}`, `${here.filter((t) => t.guess).length} guessed`, ...named.map((t) => t.state ? `${t.name}: ${t.state}` : t.here ? `${t.name}: ${wayTo(t)}${t.moving ? ", moving" : ""}` : `${t.name}: not in sight`)].join(" · ");
   const line = (text, soft) => Object.assign(document.createElement("div"), { textContent: text[0].toUpperCase() + text.slice(1), className: soft ? "muted" : "" });
-  $("lidarNow").replaceChildren(...(r.now || []).map((n) => line(`${n.name || "someone"} is ${n.doing}, for ${dur(n.since_s)}`)), ...(r.lately || []).slice(0, 4).map((e) => line(`${e.text}, ${dur(e.ago_s)} ago`, true)));
+  $("lidarNow").replaceChildren(...(r.now || []).map((n) => line(`${n.name || "someone"} is ${n.doing}, for ${dur(n.since_s)}`)), ...(r.lately || []).filter((e) => e.ago_s < 300).slice(0, 4).map((e) => line(`${e.text}, ${dur(e.ago_s)} ago`, true)));      // five minutes, then only on hover
+  $("lidarNow").hidden = !$("lidarNow").children.length;
+  $("lidarSub").title = $("lidarNow").title = (r.lately || []).map((e) => `${e.text}, ${dur(e.ago_s)} ago`).join("\n");
   $("lidarNote").textContent = r.moved ? "Has the lidar been moved? Put it back, or start over." : `learned for ${dur(r.seconds)} · from the lidar, the people radars and the camera`;
   $("lidarNote").style.color = r.moved ? C.warm : "";
   $("lidarTop").textContent = view.tilt > 85 ? "In 3D" : "From above";
