@@ -1088,7 +1088,7 @@ class App:
         LIDAR.room.people = lambda: [(p["x_cm"] * 10, p["y_cm"] * 10) for p in (TRACKER.json() or {}).get("tracker", {}).get("people", [])]
         self.eyes = Eyes(LIDAR.room, self.cam.fresh_jpeg, self.view, os.path.expanduser("~/.config/pieye/eyes.json"), house_servers).start()
         self.who = Who(lambda: TRACKER.who if TRACKER.ok else [], self.cam.fresh_jpeg, self.view, lambda: self.eyes.cfg).start()
-        self.world = World(self.who.here, LIDAR.room.json, lambda: (USB.get("radar") or {}).get("present"), self.eyes.posture, LIDAR.room.seat).start()
+        self.world = World(self.who.here, LIDAR.room.json, lambda: (USB.get("radar") or {}).get("present"), self.eyes.posture, LIDAR.room.seat, self.who.left).start()
         self.streams = 0
         self.lock = threading.Lock()
         self.port = args.port

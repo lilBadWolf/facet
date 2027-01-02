@@ -1,6 +1,6 @@
 """Who the people on the radar are: the camera's picture goes to the tool server now and then, and a face it knows
 gives its name to whoever the radar has in that direction. The name stays with them while the radar can follow
-them (and a while after: it loses people who sit still), and is checked again every minute.
+them (and a while after when they kept still: it loses people who sit), goes when they do, and is checked again every minute.
 
 Names are only ever in memory, no picture is kept, here or by the tool server (POST /faces/peek), and a face
 nobody knows stays "someone". The camera has to be lined up with the lidar (roomeyes.py), whose front is the
@@ -15,7 +15,7 @@ import time
 import urllib.request
 
 log = logging.getLogger("whois")
-STEP, LOST = 900, 600              # mm one person moves between two steps at most; seconds someone lost is remembered
+STEP, LOST, GONE = 900, 600, 8     # mm one person moves between two steps at most; seconds someone lost is remembered: sitting still, and when they walked
 SOON, LATER, AGAIN = 6, 25, 60     # seconds between looks: someone new, after TRIES without luck, and to be sure it's still them
 TRIES = 8
 
@@ -71,6 +71,8 @@ class Who:
         """Keeps up with who's who on the radar, whatever number it gives them."""
         seen = self.people()
         with self.lock:
+            # lost on their feet, they've left: the next one there is somebody else
+            self.tracks = {k: t for k, t in self.tracks.items() if now - t["seen"] < (LOST if t["name"] and t["seen"] - t.get("walked", -1e9) > 3 else GONE if t["name"] else 5)}
             pairs = sorted((math.dist((p["x_cm"] * 10, p["y_cm"] * 10), t["at"]), k, i) for i, p in enumerate(seen) for k, t in self.tracks.items())
             mine, taken = {}, set()
             for far, k, i in pairs:
@@ -83,13 +85,14 @@ class Who:
                     k, self.next = self.next, self.next + 1
                     self.tracks[k] = {"name": None, "tries": 0, "asked": -1e9, "born": now}
                 self.tracks[k].update(at=(p["x_cm"] * 10, p["y_cm"] * 10), seen=now, id=p["id"], moving=bool(p.get("speed_cms")))
+                if p.get("speed_cms"):
+                    self.tracks[k]["walked"] = now
             if len(seen) == 1:                        # an echo off a wall had their name, and it's gone: the one who's left is them
                 one = next(t for t in self.tracks.values() if t["seen"] == now)
                 was = next((t for t in self.tracks.values() if t["name"] and 2 <= now - t["seen"] < 60 and t["seen"] - one["born"] < 6 and math.dist(t["at"], one["at"]) < 2000), None)
                 if was and not one["name"]:
                     one.update(name=was["name"], asked=-1e9)
                     was["name"] = None
-            self.tracks = {k: t for k, t in self.tracks.items() if now - t["seen"] < (LOST if t["name"] else 5)}
             return {k: t for k, t in self.tracks.items() if t["seen"] == now}
 
     def step(self, now):
@@ -117,6 +120,11 @@ class Who:
                     t.update(name=found[k], tries=0)
                 else:
                     t["tries"] += 1                     # turned away, or nobody it knows: keeps the name it had
+
+    def left(self, key):
+        """They went out: whoever the radar has there next isn't them."""
+        with self.lock:
+            self.tracks.pop(key, None)
 
     def here(self):
         """Everybody the radar has right now, each with a key that stays theirs: [{"key", "id", "name", "x", "y", "moving"}] (mm)."""

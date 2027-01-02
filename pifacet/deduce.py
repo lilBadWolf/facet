@@ -68,7 +68,8 @@ class World:
     """who() -> [{"key", "id", "name", "x", "y", "moving"}], the people the radar has right now; room() -> RoomMap.json();
     present() -> whether the presence radar has anybody, None without one."""
 
-    def __init__(self, who, room, present=lambda: None, look=None, seat=lambda name, x, y: None):
+    def __init__(self, who, room, present=lambda: None, look=None, seat=lambda name, x, y: None, left=lambda key: None):
+        self.left = left                                        # told the key of whoever went out
         self.look, self.seat, self.looked = look, seat, -1e9    # look() -> ("sitting" | "standing" | "lying", on what) or None
         self.who, self.room, self.present, self.lock = who, room, present, threading.Lock()
         self.people, self.doors, self.stood, self.events, self.empty = {}, {}, {}, deque(maxlen=30), 0.0
@@ -134,6 +135,12 @@ class World:
             elif now - p["first"] > 15:
                 p["came"] = False
             self._spot(now, p, things)
+            if s["name"]:                                # nobody's in two places: the other was them before, or never was
+                for k, q in list(self.people.items()):
+                    if q is not p and q["name"] == s["name"]:
+                        q["name"] = None
+                        if now - q["seen"] > 2:
+                            del self.people[k]
             for e in self.events:
                 if e["key"] == p["key"]:
                     e["name"] = p["name"] or e["name"]
@@ -146,6 +153,9 @@ class World:
             elif lost > 4:
                 if not p.get("out") and p["real"] and at_door(p["at"]):
                     self.tell(now, "{} went out through the door", p)
+                    self.left(k)
+                    del self.people[k]
+                    continue
                 p["out"], p["spot"] = True, None
                 if lost > GHOST:
                     del self.people[k]

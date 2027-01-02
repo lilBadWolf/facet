@@ -113,6 +113,22 @@ def test_in_and_out_by_the_door():
     assert shut.lately == [], "nobody comes through a closed door"
 
 
+def test_the_next_one_is_not_who_left():
+    left = []
+    s = Scene(DOOR("open"), thing(1, "chair", 100, 2600))
+    s.w.left = left.append
+    s.go(5, (1, "Ana", 800, 1500, 100, 3300)).go(6)
+    assert left == [1] and s.lately[-1] == "Ana went out through the door"
+    s.go(3, (2, None, 300, 1500, 100, 2600)).go(8, (2, None, 100, 2600))
+    assert s.doing == [("", "sitting in the chair")]
+
+
+def test_nobody_is_in_two_places():
+    s = Scene(thing(1, "chair", 0, 1000), thing(2, "couch", 2500, 1000)).go(8, (1, "Sam", 0, 1000)).go(3)
+    s.go(8, (2, "Sam", 2500, 1000))                          # a wrong name, or they got there unseen: either way not in both
+    assert s.doing == [("Sam", "sitting on the couch")]
+
+
 def test_doors_and_moved_things():
     s = Scene(DOOR("closed"), thing(1, "chair", 1500, 1500)).go(5)
     s.things[0]["state"] = "open"

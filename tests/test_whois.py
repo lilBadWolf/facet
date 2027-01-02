@@ -45,6 +45,34 @@ def test_an_echo_does_not_keep_the_name():
     assert [t["name"] for t in w.tracks.values() if t["seen"] == 5] == ["Sam"]
 
 
+def test_a_name_goes_when_they_do():
+    at, speed = [(0, 1500)], [0]
+    w = Who(lambda: [{"id": 1, "x_cm": x / 10, "y_cm": y / 10, "speed_cms": speed[0]} for x, y in at], lambda: None, lambda: {"ok": False},
+            lambda: {"pose": LOOK, "aligned": True, "faces": True}, lambda j: [])
+    now = lambda s: [t["name"] for t in w.tracks.values() if t["seen"] == s]
+
+    def lost(s, how, key=None):
+        at[:], speed[0] = [(0, 1500)], how
+        w.step(s)
+        next(t for t in w.tracks.values() if t["seen"] == s)["name"] = "Ana"
+        at[:] = []
+        w.step(s + 1)
+        if key:
+            w.left(max(w.tracks))
+    lost(0, 40)                                              # on their feet when the radar lost them
+    at[:] = [(0, 1600)]
+    w.step(20)
+    assert now(20) == [None]
+    lost(100, 0)                                             # sat still
+    at[:] = [(0, 1600)]
+    w.step(200)
+    assert now(200) == ["Ana"]
+    lost(300, 0, key=True)                                   # seen going out by the door
+    at[:] = [(0, 1600)]
+    w.step(303)
+    assert now(303) == [None]
+
+
 def test_close_by_the_radar_is_well_off():
     assert match([face("Sam", 450, 550)], {1: (70, 500), 2: (0, 2230)}, LOOK, W, H) == {1: "Sam"}
 
