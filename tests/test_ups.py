@@ -18,20 +18,38 @@ def test_percent_rises_with_the_voltage():
 
 
 def test_states_and_the_warning():
-    now = [(12.3, -.3)]
+    now = [(12.3, -.9)]
     u = Ups(read=lambda: now[0])
     assert u.json(0) is None
     u.step(1)
     assert u.json(1)["state"] == "battery" and not u.json(1)["low"]
-    now[0] = (10.5, -.3)
+    now[0] = (10.5, -.9)
     for t in range(2, 60):
         u.step(t)
     assert u.json(60)["low"]
-    now[0] = (10.9, 1.5)
-    for t in range(60, 70):
+    now[0] = (10.5, -.08)                                    # plugged in, and only just held: still worth saying
+    for t in range(60, 90):
         u.step(t)
-    assert u.json(70)["state"] == "charging" and not u.json(70)["low"]
+    assert u.json(90)["state"] == "held" and u.json(90)["low"]
+    now[0] = (10.9, 1.5)
+    for t in range(90, 100):
+        u.step(t)
+    assert u.json(100)["state"] == "charging" and not u.json(100)["low"]
     assert u.json(200) is None                               # its wires came off
+
+
+def test_a_trickle_is_charging():
+    now = [(12.1, .04)]
+    u = Ups(read=lambda: now[0])
+    for t in range(60):
+        now[0] = (12.1, .04 + (.1 if t % 2 else -.1))        # the sensor's own jitter
+        u.step(t)
+        if t > 20:
+            assert u.json(t)["state"] == "charging"
+    now[0] = (12.0, -.95)                                    # pulled out: seen within 20 seconds
+    for t in range(60, 64):
+        u.step(t)
+    assert u.json(64)["state"] == "battery"
 
 
 def test_something_else_at_that_address():

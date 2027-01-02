@@ -37,6 +37,7 @@ class Ups:
         self.path, self.addr, self.fd = f"/dev/i2c-{bus}", addr, None
         self.read = read or self._read
         self.volts = self.amps = None
+        self.filling = False
         self.at = 0.0
 
     def _reg(self, n):
@@ -61,18 +62,23 @@ class Ups:
             return
         fresh = self.volts is None or now - self.at > self.STALE
         self.volts = v if fresh else self.volts + (v - self.volts) * .2     # a busy moment pulls it down: smoothed
-        self.amps = a if fresh else self.amps + (a - self.amps) * .4
+        # One reading jumps about 0.1 A either way: averaged over a minute or so, but quick to see a plug
+        self.amps = a if fresh else self.amps + (a - self.amps) * (.5 if abs(a - self.amps) > .3 else .08)
+        self.filling = self.amps > (-.02 if self.filling else .01)      # doesn't flip back and forth at the balance
         self.at = now
 
     def json(self, now=None):
-        """{"percent", "volts", "amps", "state": charging | battery | full, "low"}, or None: no UPS."""
+        """{"percent", "volts", "amps", "state": charging | battery (not plugged in) | full | held
+        (plugged in, the charger just carrying the Pi), "low"}, or None: no UPS."""
         now = time.monotonic() if now is None else now
         if self.volts is None or now - self.at > self.STALE:
             return None
-        state = "charging" if self.amps > .05 else "battery" if self.amps < -.05 else "full"
+        # This is the battery's own current. A piFacet takes 0.6 to 1 A from it alone, so a small one
+        # means the charger is carrying most of that, without much left to charge with.
         p = percent(self.volts)
+        state = "charging" if self.filling else "battery" if self.amps < -.3 else "full" if p >= 97 else "held"
         return {"percent": p, "volts": round(self.volts, 2), "amps": round(self.amps, 2), "state": state,
-                "low": state == "battery" and p <= LOW}
+                "low": state != "charging" and p <= LOW}
 
     def run(self):
         while True:

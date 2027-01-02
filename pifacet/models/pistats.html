@@ -721,10 +721,10 @@ function render(s) {
     }).join("") + "</table>";
 
   const nets = Object.entries(s.net || {}).filter(([k, v]) => v.rx || v.tx || k.startsWith("wlan") || k.startsWith("eth"));
-  const ups = s.ups, upsSays = { charging: "charging", battery: "on battery", full: "plugged in, full" };
+  const ups = s.ups, upsSays = { charging: "charging", battery: "on battery", full: "plugged in, full", held: "plugged in, holding steady" };
   $("power-kv").innerHTML = [
-    ups && ["Battery", pill(ups.low ? "bad" : ups.state === "battery" && ups.percent <= 30 ? "warn" : "good", `about ${ups.percent}%`)
-      + ` <span class="muted">${upsSays[ups.state]} · ${ups.volts.toFixed(2)} V · ${Math.abs(ups.volts * ups.amps).toFixed(1)} W</span>`],
+    ups && ["Battery", pill(ups.low ? "bad" : ups.state !== "charging" && ups.percent <= 30 ? "warn" : "good", `about ${ups.percent}%`)
+      + ` <span class="muted">${upsSays[ups.state]} · ${ups.volts.toFixed(2)} V · ${Math.abs(ups.volts * ups.amps).toFixed(1)} W ${ups.amps > 0 ? "in" : "out"}</span>`],
     ["Power now", power.now.length ? pill("bad", power.now.join(", ")) : pill("good", "OK")],
     ["Since boot", power.since_boot.length ? pill("warn", power.since_boot.join(", ")) : pill("good", "never throttled")],
     ["CPU clock", s.clock_mhz ? s.clock_mhz + " MHz" : "–"],

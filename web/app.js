@@ -1702,16 +1702,16 @@ async function checkBattery() {
     const r = await fetch("http://127.0.0.1:8081/api/ups", { signal: AbortSignal.timeout(3000) });
     battery = r.ok ? await r.json() : null;
   } catch { battery = null; }
-  if (battery && !battery.low) batteryTold = battery.state === "battery" && batteryTold;      // plugged in: may be said again
+  if (battery && !battery.low) batteryTold = battery.percent <= 20 && battery.state !== "charging" && batteryTold;      // charged: may be said again
   if (!battery?.low || batteryTold || !powered || inQuietHours(idleCfg.quiet_hours, new Date())) return;
   batteryTold = true;
-  batterySays = `My battery is down to ${battery.percent} percent. Could you plug me in?`;
+  batterySays = `My battery is down to ${battery.percent} percent${battery.state === "held" ? ", and I'm plugged in. Could you check my charger?" : ". Could you plug me in?"}`;
   sayReminders();
 }
 if (new URLSearchParams(location.search).get("kiosk") && location.hostname === "127.0.0.1") { checkBattery(); setInterval(checkBattery, 30000); }
 function batteryLine(text) {
   if (!battery || !/batter|charg|power|plug|juice|running low/i.test(text || "")) return "";
-  return `Your own battery is at about ${battery.percent}%, ${{ charging: "and charging", full: "and you're plugged in" }[battery.state]
+  return `Your own battery is at about ${battery.percent}%, ${{ charging: "and charging", full: "and you're plugged in", held: "and you're plugged in, holding steady" }[battery.state]
     || (battery.low ? "you're running on it, and you need charging soon" : "and you're running on it")}.`;
 }
 // How warm and humid this face's room is, from a sensor there (room_climate on the tool server: a

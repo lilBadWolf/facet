@@ -173,7 +173,12 @@ turns whenever it has power.
 ### Sound: INMP441 and MAX98357A
 
 Two microphones and two amplifiers share one set of I2S pins: the clocks go to all four boards, and sound goes
-in on one pin and out on another. One of each works too.
+in on one pin and out on another. One of each works too:
+
+![One microphone, one amplifier and one speaker on the Pi 5: pins 12 and 35 go to both boards](img/pifacet-sound-wiring.svg)
+
+With one microphone its L/R goes to GND (pin 30 is free), and its VDD can use pin 1. Split pins 12 and 35 on a
+small breadboard. For two of each:
 
 | INMP441 | Left microphone | Right microphone |
 |---|---|---|
