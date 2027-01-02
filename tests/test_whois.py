@@ -31,6 +31,20 @@ def test_each_gets_their_own_name():
     assert match([face("Sam", -900, 1800)], {2: (800, 2000)}, LOOK, W, H) == {}            # the radar hasn't got them
 
 
+def test_an_echo_does_not_keep_the_name():
+    at = [(0, 1500)]
+    w = Who(lambda: [{"id": i + 1, "x_cm": x / 10, "y_cm": y / 10} for i, (x, y) in enumerate(at)], lambda: b"jpg", lambda: {"ok": True, "size": (W, H), "mirrored": False},
+            lambda: {"pose": LOOK, "aligned": True, "faces": True}, lambda j: [])
+    w.step(0)
+    w.tracks[1]["name"] = "Sam"
+    at[:] = [(300, 500), (-100, 1700)]                       # the echo is nearer to where they were
+    w.step(1)
+    at[:] = [(300, 500)]
+    for s in range(2, 6):
+        w.step(s)
+    assert [t["name"] for t in w.tracks.values() if t["seen"] == 5] == ["Sam"]
+
+
 def test_close_by_the_radar_is_well_off():
     assert match([face("Sam", 450, 550)], {1: (70, 500), 2: (0, 2230)}, LOOK, W, H) == {1: "Sam"}
 

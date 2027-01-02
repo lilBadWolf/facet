@@ -134,6 +134,12 @@ def ends(pts):
     return max(((a, b) for a in pts for b in pts), key=lambda l: math.dist(*l), default=((0, 0), (0, 0)))
 
 
+def alike(a, b):
+    """chair and office chair: the same thing, one name only tells more."""
+    a, b = set(a.split()), set(b.split())
+    return bool(a) and (a <= b or b <= a)
+
+
 def kind_of(name):
     """What a name given by hand says about the thing."""
     words = name.lower().replace("-", " ").split()
@@ -251,6 +257,12 @@ class RoomMap:
                 t["from"] = (x, y)
             t.update(x=x, y=y, w=w, loose=loose, pts=p, seen=self.now)
         self.tracks = [t for t in self.tracks if t["name"] or self.now - t["seen"] < 5]
+        for g in self.guesses:                        # seen through for a minute, it isn't there any more
+            if g["name"] and not g["line"]:
+                v, r = mm[int(math.degrees(math.atan2(g["x"], g["y"])) % 360)], math.hypot(g["x"], g["y"])
+                g["through"] = g.get("through", 0) + 1 if v > r + tol(r) + 300 else 0 if v else g.get("through", 0)
+                if g["through"] > 60:
+                    g["gone"] = 1
 
     def json(self):
         with self.lock:
@@ -262,6 +274,7 @@ class RoomMap:
                 g = self._guess_at(t["x"], t["y"], t["w"]) or {}
                 kind = kind_of(t["name"]) if t["name"] else g.get("kind", "")
                 things.append({"id": t["id"], "name": t["name"], "guess": "" if t["name"] else g.get("name", ""), "votes": g.get("votes", 0) if not t["loose"] or g.get("id") == t["id"] else 0, "kind": kind,
+                               "settled": bool(t["name"]) or g.get("votes", 0) >= 2,       # what stands in this place, also while someone stirs it
                                "state": self._door(g["line"]) if kind == "door" and g.get("line") else "", "part": 0,
                                "stood": round(self.now - max(t["first"], t["moved"])), "x": round(t["x"]), "y": round(t["y"]), "w": round(t["w"]), "here": here,
                                "loose": t["loose"], "moving": here and self.now - t["moved"] < 6,
@@ -271,11 +284,12 @@ class RoomMap:
                 if g["name"] and g["kind"] in ("door", "window") and g["line"] and not any(
                         t["kind"] == g["kind"] and math.dist((t["x"], t["y"]), (g["x"], g["y"])) < (t["w"] + g["w"]) / 2 for t in things):
                     things.append({"id": -g["key"], "name": g["name"] if g.get("sure") else "", "guess": "" if g.get("sure") else g["name"],
-                                   "votes": g["votes"], "kind": g["kind"], "state": self._door(g["line"]) if g["kind"] == "door" else "", "part": 0,
+                                   "votes": g["votes"], "settled": bool(g.get("sure")) or g["votes"] >= 2, "kind": g["kind"], "state": self._door(g["line"]) if g["kind"] == "door" else "", "part": 0,
                                    "stood": 0, "x": g["x"], "y": g["y"], "w": g["w"], "here": True, "loose": False, "moving": False, "person": False, "pts": [], "line": g["line"]})
             self._parts(things)
             walls = [(w, self._guess_at((w[0][0] + w[1][0]) / 2, (w[0][1] + w[1][1]) / 2, math.dist(*w)) or {}) for w in self.walls]
-            return {"at": {"x": 0, "y": 0, "turn": 0}, "height": HEIGHT, "wall_kinds": [{"name": g.get("name", ""), "kind": g.get("kind", "")} for _, g in walls], "seconds": self.seconds, "moved": self.odd > 30, "mm": [round(r) for r in self.room],
+            places = [{k: g[k] for k in ("name", "kind", "x", "y", "w")} for g in self.guesses if g["name"] and g["votes"] >= 2 and not g["line"] and not g.get("gone")]
+            return {"places": places, "at": {"x": 0, "y": 0, "turn": 0}, "height": HEIGHT, "wall_kinds": [{"name": g.get("name", ""), "kind": g.get("kind", "")} for _, g in walls], "seconds": self.seconds, "moved": self.odd > 30, "mm": [round(r) for r in self.room],
                     "walls": [[round(v) for p in w for v in p] for w in self.walls], "things": things}
 
     @staticmethod
@@ -329,12 +343,16 @@ class RoomMap:
                 x, y, w = t["x"], t["y"], t["w"]
                 line = [round(v) for p in ends(t["pts"]) for v in p] if kind in FIXED else []
             g = self._guess_at(x, y, w, named=False)
+            if not wall and kind not in FIXED and (g is None or g["votes"] < 2 and not g["no"]):       # a chair rolled along a bit is still that chair
+                near = [o for o in self.guesses if o is not g and o["name"] and not o["line"] and alike(o["name"], name) and math.dist((o["x"], o["y"]), (x, y)) < 1000
+                        and not any(k is not t and math.dist((k["x"], k["y"]), (o["x"], o["y"])) < 300 for k in self.tracks)]
+                g = max(near, key=lambda o: o["votes"], default=g)
             if g is None:
                 g = self._noted()
+            g["gone"] = g["through"] = 0
             if name in g["no"] or g.get("sure"):
                 return
-            a, b = set(g["name"].split()), set(name.split())
-            if a and (a <= b or b <= a):              # "guitar", then "bass guitar": agreed, and the longer one tells more
+            if alike(g["name"], name):              # "guitar", then "bass guitar": agreed, and the longer one tells more
                 g["votes"] = min(5, g["votes"] + 1)
                 name = max(name, g["name"], key=len)
             elif g["votes"] > 1:
@@ -343,6 +361,14 @@ class RoomMap:
             else:
                 g["votes"] = 1
             g.update(id=i, name=name, kind=kind, x=round(x), y=round(y), w=round(w), line=line)
+
+    def seat(self, name, x, y):
+        """Somebody was seen sitting there, in that: so it stands there, whatever the lidar makes of the two of them."""
+        with self.lock:
+            g = next((g for g in self.guesses if alike(g["name"], name) and math.dist((g["x"], g["y"]), (x, y)) < 1000), None)
+            if g is None:
+                g = self._noted()
+            g.update(name=max(name, g["name"], key=len), kind="furniture", votes=max(2, g["votes"]), x=round(x), y=round(y), w=g.get("w", 550), line=[], gone=0, through=0)
 
     def refuse(self, i):
         """That isn't what it is."""

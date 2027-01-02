@@ -581,6 +581,11 @@ dashboard, and its offline models and wake word, which a script of their own set
   (`POST /faces/peek`, which keeps nothing) every 6 s, less often after a while, and a face it knows names whoever the radar
   has that way. The name stays with them as they move, is checked every minute, lives only in memory, and comes as
   `name` on `/api/radar`'s people. `/api/eyes` `{"faces": false}` turns it off.
+  **What's going on** (`deduce.py`) is worked out from all of it together, each conclusion only with its proof: who
+  sits in which chair (kept while the presence radar has somebody, though the LD2450 loses whoever sits still), stands at
+  the desk, came in or went out through the door, that a door was opened, or a thing moved. `now` and `lately` beside the
+  map in `/api/lidar?room`, only in memory; the tool servers say them in `people_where` and `describe_room`. A new
+  conclusion is a rule there and a test in `tests/test_deduce.py`.
   **The picture** (`models/room3d.js`, WebGL) gives a named thing that thing's shape, at its measured place and width but a
   usual height; one without a name is drawn only as measured. It draws a world: rooms and the device each have their own
   place in it (`at`: x, y, turn). For now `at` is always the middle, since the map holds only while the lidar stays put.

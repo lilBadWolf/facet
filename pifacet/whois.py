@@ -81,8 +81,14 @@ class Who:
                 k = mine.get(i)
                 if k is None:
                     k, self.next = self.next, self.next + 1
-                    self.tracks[k] = {"name": None, "tries": 0, "asked": -1e9}
-                self.tracks[k].update(at=(p["x_cm"] * 10, p["y_cm"] * 10), seen=now, id=p["id"])
+                    self.tracks[k] = {"name": None, "tries": 0, "asked": -1e9, "born": now}
+                self.tracks[k].update(at=(p["x_cm"] * 10, p["y_cm"] * 10), seen=now, id=p["id"], moving=bool(p.get("speed_cms")))
+            if len(seen) == 1:                        # an echo off a wall had their name, and it's gone: the one who's left is them
+                one = next(t for t in self.tracks.values() if t["seen"] == now)
+                was = next((t for t in self.tracks.values() if t["name"] and 2 <= now - t["seen"] < 60 and t["seen"] - one["born"] < 6 and math.dist(t["at"], one["at"]) < 2000), None)
+                if was and not one["name"]:
+                    one.update(name=was["name"], asked=-1e9)
+                    was["name"] = None
             self.tracks = {k: t for k, t in self.tracks.items() if now - t["seen"] < (LOST if t["name"] else 5)}
             return {k: t for k, t in self.tracks.items() if t["seen"] == now}
 
@@ -111,6 +117,11 @@ class Who:
                     t.update(name=found[k], tries=0)
                 else:
                     t["tries"] += 1                     # turned away, or nobody it knows: keeps the name it had
+
+    def here(self):
+        """Everybody the radar has right now, each with a key that stays theirs: [{"key", "id", "name", "x", "y", "moving"}] (mm)."""
+        with self.lock:
+            return [{"key": k, "id": t["id"], "name": t["name"], "x": t["at"][0], "y": t["at"][1], "moving": t["moving"]} for k, t in self.tracks.items() if time.monotonic() - t["seen"] < 1.2]
 
     def named(self, people):
         """The radar's people, with "name" on those it knows."""

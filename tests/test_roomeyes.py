@@ -8,7 +8,7 @@ import tempfile
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "pifacet"), str(ROOT / "tests")]
 import roomeyes  # noqa: E402
-from roomeyes import POSE, Eyes, answers, marks, openings, project, question  # noqa: E402
+from roomeyes import POSE, Eyes, answers, marks, muddled, openings, project, question, sits  # noqa: E402
 from roommap import RoomMap  # noqa: E402
 from test_roommap import box, scan, watch  # noqa: E402
 
@@ -78,6 +78,19 @@ def test_a_person_on_the_radar_is_not_a_thing():
     assert not one()["person"], "someone in a chair: it's still the chair"
 
 
+def test_a_name_follows_a_thing_that_shifts():
+    m = room_with(box(0, 1500, 400))
+    one = lambda: next(t for t in m.json()["things"] if t["y"] > 0 and t["w"] < 900)
+    for _ in range(2):
+        m.guess("chair", "furniture", i=one()["id"])
+    assert one()["settled"] and [p["name"] for p in m.json()["places"]] == ["chair"]
+    watch(m, 30, 300, box(650, 1500, 400))
+    m.guess("office chair", "furniture", i=one()["id"])
+    assert one()["settled"] and one()["guess"] == "office chair" and len(m.json()["places"]) == 1
+    watch(m, 90, 400)                                        # taken away: seen through
+    assert m.json()["places"] == []
+
+
 def test_pieces_go_with_the_whole():
     def t(i, name, x, y, w=300, **k):
         return {"id": i, "name": "", "guess": name, "w": w, "part": 0, "pts": [[x - w / 2, y], [x + w / 2, y]], **k}
@@ -85,6 +98,20 @@ def test_pieces_go_with_the_whole():
               t(6, "drum", 2500, 3000), t(7, "door", 300, 3400), t(8, "door", 0, 0, pts=[], line=[500, 3500, 1300, 3500]), {**t(9, "", -700, 2400), "name": "snare drum"}]
     RoomMap._parts(things)
     assert {t["id"]: t["part"] for t in things} == {1: 2, 2: 0, 3: 2, 4: 5, 5: 0, 6: 0, 7: 8, 8: 0, 9: 0}
+
+
+def test_a_chair_with_somebody_in_it_is_still_named():
+    found = [{"id": 1, "left": 0, "right": 50, "mm": 900, "wide": 500, "moving": True}]
+    said = lambda name: answers(json.dumps([{"n": 1, "name": name, "kind": "furniture", "sure": 90}]), found)
+    assert [n for _, n, _ in said("office chair")] == ["office chair"] and said("jacket") == []
+
+
+def test_how_somebody_sits():
+    assert sits('{"posture": "sitting", "on": "an office chair", "sure": 90}') == ("sitting", "office chair")
+    assert sits('{"posture": "standing", "on": "nothing", "sure": 90}') == ("standing", "")
+    assert sits('{"posture": "sitting", "on": "chair", "sure": 40}') is None and sits("no idea") is None
+    found = [{}] * 8
+    assert muddled('"name": "drum" ' * 6 + '"name": "door" ' * 2, found) and not muddled('"name": "drum" ' * 3 + '"name": "door" ' * 5, found * 2)
 
 
 def test_a_door_opens():

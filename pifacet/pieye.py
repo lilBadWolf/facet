@@ -46,6 +46,7 @@ from tracker import Tracker, merged
 from lidar import Lidar
 from roomeyes import Eyes, house_servers
 from whois import Who
+from deduce import World
 from ups import Ups
 
 log = logging.getLogger("pieye")
@@ -1087,6 +1088,7 @@ class App:
         LIDAR.room.people = lambda: [(p["x_cm"] * 10, p["y_cm"] * 10) for p in (TRACKER.json() or {}).get("tracker", {}).get("people", [])]
         self.eyes = Eyes(LIDAR.room, self.cam.fresh_jpeg, self.view, os.path.expanduser("~/.config/pieye/eyes.json"), house_servers).start()
         self.who = Who(lambda: TRACKER.who if TRACKER.ok else [], self.cam.fresh_jpeg, self.view, lambda: self.eyes.cfg).start()
+        self.world = World(self.who.here, LIDAR.room.json, lambda: (USB.get("radar") or {}).get("present"), self.eyes.posture, LIDAR.room.seat).start()
         self.streams = 0
         self.lock = threading.Lock()
         self.port = args.port
@@ -1246,7 +1248,7 @@ def make_handler(app):
             elif path == "/api/lidar":
                 r = LIDAR.json()
                 if r and "room" in urllib.parse.urlsplit(self.path).query:
-                    r = {**r, "room": LIDAR.room.json()}
+                    r = {**r, "room": {**LIDAR.room.json(), **app.world.json()}}
                 self.send(200 if r else 503, r or {"error": "no lidar on this Pi's USB, or it has never been heard"})
             elif path == "/api/eyes":                    # how the camera stands by the lidar, and how its last look went
                 self.send(200, app.eyes.json())

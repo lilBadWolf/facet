@@ -26,6 +26,7 @@ SETTLED = 90                       # seconds a thing stands before it's worth a 
 GAP, BACKOFF = 600, 3600           # between looks of its own: after one that taught it something, and after one that didn't
 MOST = 18                          # marks in one picture
 PEOPLE = re.compile(r"\b(person|people|man|woman|boy|girl|child|kid|baby|human|face|someone|somebody|guy|lady)\b", re.I)
+SEATS = re.compile(r"\b(chair|sofa|couch|recliner|stool|bed)\b")      # named with somebody in it too: it only stirs because of them
 NOT_EYES = re.compile(r"embed|tts|stt|speech|whisper|parakeet|kokoro|rerank|markitdown", re.I)
 
 # One question each: asked both at once, the model names the things noticeably worse.
@@ -37,6 +38,9 @@ Answer with JSON only: [{{"n": number, "name": "short everyday name", "kind": "w
 "person" | "unknown", "sure": 0 to 100}}], one for each number. Use unknown rather than guessing."""
 ASK_WAYS = """This is a picture from a camera in a room. Where are the room's own doors, doorways and windows? Answer with JSON only: \
 [{"name": "door" | "window", "box": [left, top, right, bottom] in thousandths of the picture}], or [] if there are none."""
+ASK_SITS = """This is a picture from a camera in a room, with one person in it. Is the person sitting, standing or lying, and on what? A chair's \
+back or arms behind or beside them tell too, when only a part of them is in the picture. Answer with JSON only: \
+{"posture": "sitting" | "standing" | "lying" | "unknown", "on": "chair, office chair, couch... or nothing", "sure": 0 to 100}. Say nothing else about them."""
 WIDTHS = {"door": (450, 1700), "window": (300, 3500)}      # mm: anything else isn't one
 
 
@@ -105,6 +109,21 @@ def question(found):
     return ASK.format(rows="\n".join(f"{n}: {m['wide'] / 10:.0f} cm wide, {m['mm'] / 1000:.1f} m away" for n, m in enumerate(found, 1)))
 
 
+def sits(text):
+    """The model's words -> ("sitting" | "standing" | "lying", what on or ""), or None when it isn't sure."""
+    m = re.search(r'"posture"\s*:\s*"(sitting|standing|lying)"\s*,\s*"on"\s*:\s*"([^"]*)"\s*,\s*"sure"\s*:\s*(\d+)', text)
+    if not m or int(m[3]) < 70:
+        return None
+    on = " ".join(m[2].lower().split())[:40]
+    return m[1], re.sub(r"^(the|a|an) ", "", on) if SEATS.search(on) else ""
+
+
+def muddled(text, found):
+    """One answer for nearly everything: something's in front of the camera, and it's only guessing."""
+    said = re.findall(r'"name"\s*:\s*"([^"]*)"', text)
+    return len(found) >= 6 and max((said.count(n) for n in set(said) if n != "unknown"), default=0) > 0.5 * len(found)
+
+
 def answers(text, found):
     """The model's words -> [(mark, name, kind)]: the sure ones, without people or what something nearer hides."""
     got = {}
@@ -118,7 +137,7 @@ def answers(text, found):
 
         def hides(o, other):                          # the same thing, at the same place in the picture, well in front of it
             return other[0] == name and o["mm"] < m["mm"] - 500 and o["left"] - 90 < m["right"] and m["left"] < o["right"] + 90
-        if kind in KINDS and name != "unknown" and not m.get("moving") and not any(hides(found[j], g) for j, g in got.items() if j != i):
+        if kind in KINDS and name != "unknown" and (not m.get("moving") or SEATS.search(name)) and not any(hides(found[j], g) for j, g in got.items() if j != i):
             out.append((m, name, kind))
     return out
 
@@ -244,7 +263,11 @@ class Eyes:
             if not picture:
                 self.last, self.at, self.wait = found, time.monotonic(), GAP
                 return
-            got = answers(self._ask(question(found), picture), found)
+            said = self._ask(question(found), picture)
+            if muddled(said, found):
+                self.last, self.at, self.wait = "Something's in the way of the camera.", time.monotonic(), GAP
+                return
+            got = answers(said, found)
             ways = openings(self._ask(ASK_WAYS, plain), room, self.cfg["pose"], *cam["size"], cam["mirrored"])
             now = time.monotonic()
             for m in found:
@@ -258,6 +281,22 @@ class Eyes:
             self.room.keep()
             self.last, self.at, self.wait = f"Made out {len(got)} of {len(found)} things" + (f", and {len(ways)} {'door or window' if len(ways) == 1 else 'doors and windows'}." if ways else "."), now, GAP if got else BACKOFF
             log.info("looked: %d of %d things", len(got), len(found))
+
+    def posture(self):
+        """Whether the one person in view sits, and on what (see sits()); None when it can't tell. Nothing of it is kept."""
+        from PIL import Image, ImageStat
+        if not (self.cfg["auto"] and self.cfg["aligned"]) or not self.camera()["ok"] or self.busy:
+            return None
+        jpeg = self.picture()
+        if not jpeg:
+            return None
+        im = Image.open(io.BytesIO(jpeg)).convert("RGB")
+        if ImageStat.Stat(im.convert("L")).mean[0] < DARK:
+            return None
+        im.thumbnail((1024, 1024))
+        b = io.BytesIO()
+        im.save(b, "JPEG", quality=85)
+        return sits(self._ask(ASK_SITS, base64.b64encode(b.getvalue()).decode()))
 
     def _ask(self, text, picture):
         bad = None

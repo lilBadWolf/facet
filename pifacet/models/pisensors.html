@@ -108,6 +108,7 @@ header #layoutReset { margin-left:auto; }
         <button type="submit" id="lidarSave">Save name</button><button type="button" id="lidarWrong">No, it isn't</button> <span class="muted" id="lidarWhere"></span>
       </form>
       <div class="muted" id="lidarSub"></div>
+      <div id="lidarNow" style="margin:6px 0;font-size:13px"></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button type="button" id="lidarTop" style="margin-left:0">From above</button><button type="button" id="lidarIn">Closer</button><button type="button" id="lidarOut">Farther</button><button type="button" id="lidarForget">Start over</button><span class="muted" id="lidarNote"></span></div>
       <div id="eyesRow" hidden style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button type="button" id="eyesLook" style="margin-left:0" title="One look through the camera: the vision model names what's on the map">Name things</button><button type="button" id="eyesAlign">Line up the camera</button><label class="muted" title="A look when something new has stood in view for a while"><input type="checkbox" id="eyesAuto"> by itself</label><label class="muted" title="Someone whose face the tool server knows gets their name on the map. No picture is kept"><input type="checkbox" id="eyesFaces"> names of people</label><span class="muted" id="eyesNote"></span></div>
       <div id="eyesBox" hidden>
@@ -475,6 +476,8 @@ function renderLidar(l) {
   const here = r.things.filter((t) => t.here && !t.part), named = r.things.filter((t) => t.name);
   const on = live?.radar?.tracker?.people || [], who = on.length, known = on.map((p) => p.name).filter(Boolean);
   $("lidarSub").textContent = [...(who ? [known.length === who ? known.join(", ") : `${who} ${who === 1 ? "person" : "people"}${known.length ? ` (${known.join(", ")})` : ""}`] : live?.radar?.present ? ["someone near, sitting still"] : []), `${here.length} ${here.length === 1 ? "thing" : "things"}`, `${here.filter((t) => t.guess).length} guessed`, ...named.map((t) => t.state ? `${t.name}: ${t.state}` : t.here ? `${t.name}: ${wayTo(t)}${t.moving ? ", moving" : ""}` : `${t.name}: not in sight`)].join(" · ");
+  const line = (text, soft) => Object.assign(document.createElement("div"), { textContent: text[0].toUpperCase() + text.slice(1), className: soft ? "muted" : "" });
+  $("lidarNow").replaceChildren(...(r.now || []).map((n) => line(`${n.name || "someone"} is ${n.doing}, for ${dur(n.since_s)}`)), ...(r.lately || []).slice(0, 4).map((e) => line(`${e.text}, ${dur(e.ago_s)} ago`, true)));
   $("lidarNote").textContent = r.moved ? "Has the lidar been moved? Put it back, or start over." : `learned for ${dur(r.seconds)} · from the lidar, the people radars and the camera`;
   $("lidarNote").style.color = r.moved ? C.warm : "";
   $("lidarTop").textContent = view.tilt > 85 ? "In 3D" : "From above";
@@ -496,7 +499,8 @@ function drawLidar(t) {
   c.clearRect(0, 0, w, h);
   if (!room3d.g) { c.fillStyle = C.muted; c.textAlign = "center"; c.fillText("This browser can't draw in 3D (WebGL is off)", w / 2, h / 2); return; }
   const slice = r.height || 900, robot = { x: 0, y: 0, turn: 0, ...r.at };
-  if (roomShown?.r !== r || roomShown.picked !== lidarPicked) { room3d.set([r], slice, lidarPicked); roomShown = { r, picked: lidarPicked }; }
+  const settled = r.now || [], seated = settled.filter((n) => n.sits && n.thing != null).map((n) => n.thing);
+  if (roomShown?.r !== r || roomShown.picked !== lidarPicked) { room3d.set([r], slice, lidarPicked, seated); roomShown = { r, picked: lidarPicked }; }
   // people glide between the radar's reports
   const who = live?.radar?.tracker?.people || [], seen = new Map();
   for (const p of who) {
@@ -504,14 +508,17 @@ function drawLidar(t) {
     seen.set(p.id, [was[0] + (to[0] - was[0]) * near, was[1] + (to[1] - was[1]) * near]);
   }
   peopleAt = seen;
-  const people = who.map((p) => ({ x: seen.get(p.id)[0], y: seen.get(p.id)[1], moving: !!p.speed_cms, trail: (paths.get(p.id) || []).map((q) => [q.x * 10, q.y * 10]) }));
+  const sitting = settled.filter((n) => n.sits), doing = new Map(settled.map((n) => [n.id, n.doing]));
+  // whoever sits stays drawn in their seat, also while the radar has lost them
+  const people = [...who.filter((p) => !sitting.some((n) => n.id === p.id)).map((p) => ({ x: seen.get(p.id)[0], y: seen.get(p.id)[1], moving: !!p.speed_cms, name: p.name, doing: doing.get(p.id), trail: (paths.get(p.id) || []).map((q) => [q.x * 10, q.y * 10]) })),
+    ...sitting.map((n) => ({ x: n.x, y: n.y, moving: false, name: n.name, doing: n.doing, seat: n.sits }))];
   const dpr = window.devicePixelRatio || 1, cam = { turn: view.turn, tilt: view.tilt, mid: lidarMid, reach: lidarM * 1000 / view.zoom };
-  const at = room3d.draw(Math.round(w * dpr), Math.round(h * dpr), cam, Room3D.living(robot, l.mm, people, slice, eyes?.aligned && eyes.pose, t, !who.length && live?.radar?.present ? (live.radar.still_cm ?? live.radar.move_cm) * 10 : 0));
+  const at = room3d.draw(Math.round(w * dpr), Math.round(h * dpr), cam, Room3D.living(robot, l.mm, people, slice, eyes?.aligned && eyes.pose, t, !people.length && live?.radar?.present ? (live.radar.still_cm ?? live.radar.move_cm) * 10 : 0));
   c.drawImage(room3d.cv, 0, 0, w, h);
   // names: the picked one first, then those given by hand, settled, and near; one that would cover another is only a dot
   lidarSpots = room3d.spots.map((s) => { const [x, y] = at(s.x, s.y, s.z), o = s.t; return { id: s.id, x: x / dpr, y: y / dpr, on: s.id === lidarPicked, mine: !!o.name, rank: (s.id === lidarPicked) * 100 + !!o.name * 50 + o.votes * 5 - Math.hypot(o.x, o.y) / 2000,
     name: o.name ? o.name : o.guess ? o.guess + "?" : "", state: o.state, rgb: o.moving ? "240,179,90" : o.name || o.guess ? "216,255,213" : "90,209,240" }; }).sort((a, b) => b.rank - a.rank);
-  who.forEach((p, i) => { const [x, y] = at(people[i].x, people[i].y, 1700); lidarSpots.unshift({ id: null, x: x / dpr, y: y / dpr, name: p.name || "someone", rgb: p.speed_cms ? "240,179,90" : "90,209,240", mine: true }); });
+  people.forEach((p) => { const [x, y] = at(p.x, p.y, p.seat ? 1450 : 1700); lidarSpots.unshift({ id: null, x: x / dpr, y: y / dpr, name: (p.name || "someone") + (p.doing ? `, ${p.doing}` : ""), rgb: p.moving ? "240,179,90" : "90,209,240", mine: true }); });
   c.font = "600 12px ui-sans-serif, system-ui"; c.textAlign = "center"; c.textBaseline = "middle";
   const taken = [];
   for (const s of lidarSpots) {

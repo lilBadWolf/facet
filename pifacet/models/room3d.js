@@ -108,7 +108,7 @@
 
   const joined = (p, q, far) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 90 + far * 0.07;
   /** One room, standing in the world at room.at, its lidar's slice `slice` above the floor. */
-  function build(rooms, slice, picked) {
+  function build(rooms, slice, picked, taken = []) {
     const solid = new Mesh(), floor = new Mesh(), shade = new Mesh(), walls = new Mesh(), spots = [];
     for (const room of rooms) {
       const at = room.at || { x: 0, y: 0, turn: 0 }, c = Math.cos(at.turn * RAD), s = Math.sin(at.turn * RAD);     // turn: clockwise, as the lidar counts
@@ -153,7 +153,8 @@
         }
         const pts = [t, ...room.things.filter((o) => o.part === t.id)].flatMap((o) => o.pts).map(W);
         if (!pts.length) continue;
-        if (name && t.kind !== "wall" && !t.person) {
+        if (taken.includes(t.id)) mark(...W([t.x, t.y]), slice);          // somebody's sitting in it: drawn with them
+        else if (name && t.kind !== "wall" && !t.person) {
           const shape = shapeOf(name), at3 = standing(pts, eye, shape), h = shape[4];
           shape[5](solid.put(at3.x, at3.y, at3.turn), at3.w, at3.d, h);
           shade.put(at3.x, at3.y, at3.turn).flat(0, 0, at3.w * 0.75, at3.d * 0.85, 6, [0, 0, 0], 0.6, 0);
@@ -192,7 +193,13 @@
     }
     for (const p of people) {
       const [x, y] = W(p.x, p.y), col = p.moving ? WARM : COOL;
-      solid.put(x, y, 0); solid.round(0, 0, 150, 210, 60, 1150, col, 16); solid.round(0, 0, 210, 90, 1150, 1330, col, 16); solid.ball(0, 0, 1490, 125, col, 14);
+      if (p.seat) {                                                   // in it, facing the device: which way they really face isn't known
+        const seat = shapeOf(p.seat), far = Math.hypot(x - robot.x, y - robot.y) || 1, soft = /bed|sofa|couch/i.test(p.seat);
+        seat[5](solid.put(x, y, Math.atan2(-(x - robot.x) / far, (y - robot.y) / far)), Math.min(seat[2], seat[1] * 1.15), seat[3], seat[4]);
+        const up = soft ? 430 : 500;
+        solid.round(0, 30, 165, 200, up, up + 480, col, 16); solid.round(0, 30, 200, 85, up + 480, up + 620, col, 16); solid.ball(0, 20, up + 770, 125, col, 14);
+        for (const k of [-1, 1]) { solid.box(k * 95, -190, 130, 400, up, up + 130, col); solid.box(k * 95, -350, 115, 120, 50, up, col); }
+      } else { solid.put(x, y, 0); solid.round(0, 0, 150, 210, 60, 1150, col, 16); solid.round(0, 0, 210, 90, 1150, 1330, col, 16); solid.ball(0, 0, 1490, 125, col, 14); }
       glow.put(0, 0, 0).flat(x, y, 480, 480, 9, col, 0.5, 0);
       if (p.moving) { const k = t % 1400 / 1400; glow.ring(x, y, 220 + 480 * k, 16, 10, col, 1 - k); }
       (p.trail || []).forEach((q, i, all) => { if (i) { const [a, b] = [W(...all[i - 1]), W(...q)], al = 0.6 * i / all.length, dx = b[0] - a[0], dy = b[1] - a[1], n = Math.hypot(dx, dy) || 1, ox = -dy / n * 22, oy = dx / n * 22;
@@ -253,7 +260,7 @@
       g.bindBuffer(g.ARRAY_BUFFER, to.buf); g.bufferData(g.ARRAY_BUFFER, f, g.DYNAMIC_DRAW);
     }
     /** The rooms, when they've changed. */
-    set(rooms, slice, picked) { const { spots, ...m } = build(rooms, slice, picked); this.spots = spots; this.load(this.still, m); }
+    set(rooms, slice, picked, taken) { const { spots, ...m } = build(rooms, slice, picked, taken); this.spots = spots; this.load(this.still, m); }
     /** A picture w x h (in screen dots), and where a point of the world is in it. cam: {turn, tilt (degrees), mid [x, y], reach (mm)}. */
     draw(w, h, cam, now) {
       const g = this.g, T = cam.turn * RAD, P = cam.tilt * RAD, D = cam.reach * 4.5, k = Math.min(w / 2, h / 2 / Math.max(0.7, Math.sin(P) + 0.1)) / cam.reach / 1.06, low = -0.3 * Math.cos(P);

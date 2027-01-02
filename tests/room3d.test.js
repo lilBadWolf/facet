@@ -29,3 +29,10 @@ test("rooms and the device have their own place in the world", () => {
   const dot = living({ x: 5000, y: 0, turn: 90 }, scan, [{ x: 0, y: 1000, moving: true, trail: [[0, 900], [0, 1000]] }], 900, { yaw: 0, fov: 100 }, 0).dots.v;
   assert.ok(Math.abs(dot[0] - 6000) < 5 && Math.abs(dot[1]) < 30, String(dot.slice(0, 3)));
 });
+
+test("somebody in a chair is drawn with it, and the chair isn't drawn twice", () => {
+  const r = [room([thing({ name: "chair" })])], up = (v) => Math.max(...v.filter((_, i) => i % 11 === 2));
+  assert.equal(build(r, 900, null, [1]).solid.v.length, 0); assert.equal(build(r, 900, null, [1]).spots.length, 1);
+  const at = { x: 0, y: 0, turn: 0 }, sits = living(at, [], [{ x: 0, y: 1500, seat: "office chair" }], 900, null, 0).solid.v, stands = living(at, [], [{ x: 0, y: 1500 }], 900, null, 0).solid.v;
+  assert.ok(sits.every(Number.isFinite) && up(sits) < up(stands) - 150);
+});
