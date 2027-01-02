@@ -26,6 +26,7 @@ In [`printables/little-robot/`](../printables/little-robot/):
 | File | For |
 |---|---|
 | `little-robot-plate-1` to `-5` (`.3mf`) | Printing at home in PETG, one color to a plate, already laid out with walls and infill set. See [Print it at home](#print-it-at-home) |
+| `little-robot-plates-4-and-5` (`.3mf`) | Optional: plates 4 and 5 as one two-color plate, for printers with more than one print head |
 | [`little-facet-robot.step`](../printables/little-robot/little-facet-robot.step) | The whole assembly, bought parts included. Use this one to change or measure the design |
 | [`print/`](../printables/little-robot/print/) | One STEP file per printed part, in mm, to send to a print service or lay out yourself. Order two of the arm and two of the hand, one of everything else |
 
@@ -65,7 +66,8 @@ Gray `#7F7E82`, Dark Beige `#DBC8B7`, and black.
 ## Print it at home
 
 Any filament printer with a 0.4 mm nozzle and a bed of about 220 × 220 mm or larger should do. **No
-part needs supports.** Nobody has printed this yet, so start with the head.
+part needs supports.** We've printed plates 1 and 2 so far, and haven't put a whole one together yet, so
+start with the head.
 
 | Plate | Parts | Color | PETG |
 |---|---|---|---|
@@ -77,6 +79,14 @@ part needs supports.** Nobody has printed this yet, so start with the head.
 
 That's about 290 g in all. The plates are arranged for a 256 mm bed. On a 220 mm
 bed, plate 1 is too big: print the base and the cover separately. Keep each part the same way up.
+
+**Optional, for a printer with more than one print head:**
+[plates 4 and 5 together](../printables/little-robot/little-robot-plates-4-and-5-gray-and-dark-beige.3mf),
+both colors in one go, instead of those two plates. It's sliced for a Bambu Lab P3C with 0.4 mm nozzles
+and the textured plate, so for any other printer pick yours and slice it again. It saves a trip to the
+printer, not time: about 2 h 25 min and 52 g, against 2 h 10 min and 48 g for the two apart. With a
+single nozzle, print them apart: every color change would waste time and plastic. We're printing it for
+the first time now.
 
 ### Settings
 
