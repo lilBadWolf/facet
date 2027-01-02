@@ -65,9 +65,9 @@ Gray `#7F7E82`, Dark Beige `#DBC8B7`, and black.
 
 ## Print it at home
 
-Any filament printer with a 0.4 mm nozzle and a bed of about 220 × 220 mm or larger should do. **No
-part needs supports.** We've printed plates 1 and 2 so far, and haven't put a whole one together yet, so
-start with the head.
+Any filament printer with a 0.4 mm nozzle and a bed of about 220 × 220 mm or larger should do. **Only
+the wheel needs any support**, and little of it. We've printed every part (the wheel in PLA), and haven't put a whole one
+together yet, so start with the head.
 
 | Plate | Parts | Color | PETG |
 |---|---|---|---|
@@ -85,8 +85,8 @@ bed, plate 1 is too big: print the base and the cover separately. Keep each part
 both colors in one go, instead of those two plates. It's sliced for a Bambu Lab P3C with 0.4 mm nozzles
 and the textured plate, so for any other printer pick yours and slice it again. It saves a trip to the
 printer, not time: about 2 h 25 min and 52 g, against 2 h 10 min and 48 g for the two apart. With a
-single nozzle, print them apart: every color change would waste time and plastic. We're printing it for
-the first time now.
+single nozzle, print them apart: every color change would waste time and plastic. Ours came
+out well (2027-01-02).
 
 ### Settings
 
@@ -98,7 +98,7 @@ The files carry the walls and infill. Some slicers drop them, so check.
 | Layers | 0.2 mm |
 | Walls | 4 on every part, because screws cut their threads into them |
 | Infill | 15% base, head and wheel; 25% cover and waist; 30% fork and arms; 40% screen frame and hands |
-| Supports | off |
+| Supports | off, except for the wheel: six tread blocks low on its sides start in the air. Use normal supports from the build plate only, at a 15° threshold, and block them in the two screw holes |
 | Bed | textured, or a smooth one with glue stick, since PETG can stick too hard |
 
 If you lay out the STEP files yourself, put these on the bed:
@@ -121,7 +121,8 @@ If you lay out the STEP files yourself, put these on the bed:
    holes are 2.7 mm; if the screw is very stiff, run a 2.7 mm drill through by hand.
 3. Then print the rest.
 
-Roughen the arm and hand pegs, and their sockets, with sandpaper before gluing.
+Roughen the arm pegs and their sockets with sandpaper before gluing, and the hands' too if yours are
+loose enough to need glue.
 
 ## Or use a print service
 
@@ -178,7 +179,8 @@ Then print or order the head alone, and try the unit in it before the rest.
 
 1. Screw the waist to the head, then the fork to the waist. Do both before the wheel goes in: it
    hides these screws.
-2. Glue the hands into the arms and the arms into the shoulders. Leave it upside down to set.
+2. Push the hands into the arms: ours are snug enough to stay without glue. Glue the arms into the
+   shoulders, and leave it upside down to set.
 3. Screw the wheel to the base with the two inner screws, then the base to the fork with the two
    outer ones.
 4. Push the USB-C plug up through the base, wheel, fork and waist. Plug in the unit, check that it
