@@ -157,7 +157,9 @@ glass face; left and right are as you look at the screen.
 ### Measure before printing
 
 - **Unit**: the case, and the starred positions above. The head leaves about 0.3 mm on each side.
-- **USB-C plug**: its body must be under 14 × 12 mm to pass through the wheel.
+  Ours measures 45.8 mm wide, 22.4 mm deep, and 46.5 mm tall with the buttons, and it fits the printed head well.
+- **USB-C plug**: its body must be under 14 × 12 mm to pass through the wheel. Ours is 11 mm wide and 16.4 mm
+  long, so it goes through end first.
 - **Weight of the unit**: 60 g is a guess, and it's up high.
 
 Then print or order the head alone, and try the unit in it before the rest.
@@ -186,8 +188,9 @@ small children, because of the small screws and feet.
 
 ## Still to do
 
-- [ ] Measure a real unit and a USB-C plug, and correct the model
-- [ ] Print or order the head as a test piece
+- [x] Measure a real unit: it matches the drawing to about 0.2 mm, so the model stays as it is
+- [x] Measure a USB-C plug: 11 mm wide, 16.4 mm long
+- [x] Print the head as a test piece: the unit fits (2027-01-01)
 - [ ] Have someone qualified look over the design
 - [ ] Compare how well it hears with and without the scoops
 - [ ] Battery (optional): none is designed yet. It needs a protected cell, and the unit's battery
